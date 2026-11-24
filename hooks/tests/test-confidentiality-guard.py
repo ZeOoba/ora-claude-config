@@ -58,23 +58,10 @@ GUARD = os.path.join(HOOK_DIR, "confidentiality-guard.py")
 TERMS_FILE = os.path.join(HOOK_DIR, "confidential-terms.json")
 
 
-def _git_common_dir(start_dir):
-    """Absolute path to the repo's shared .git dir (identical for every worktree
-    of the same repo), or None on any failure. Uses _clean_env() so a leaked
-    GIT_COMMON_DIR from the outer pre-push invocation cannot redirect it."""
-    try:
-        p = subprocess.run(["git", "-C", start_dir, "rev-parse", "--git-common-dir"],
-                           capture_output=True, text=True, timeout=5, env=_clean_env())
-    except Exception:
-        return None
-    if p.returncode != 0:
-        return None
-    out = p.stdout.strip()
-    if not out:
-        return None
-    if not os.path.isabs(out):
-        out = os.path.normpath(os.path.join(start_dir, out))
-    return out
+_tr_spec = importlib.util.spec_from_file_location(
+    "terms_resolver_for_tests", os.path.join(HOOK_DIR, "lib", "terms_resolver.py"))
+_terms_resolver = importlib.util.module_from_spec(_tr_spec)
+_tr_spec.loader.exec_module(_terms_resolver)
 
 
 def _main_worktree_terms_file():
@@ -84,21 +71,10 @@ def _main_worktree_terms_file():
     WHY (2026-08-10): hooks/confidential-terms.json is gitignored, so
     `git worktree add` never checks it out -- this suite therefore printed
     "CANNOT RUN" and ENV-SKIPped on EVERY push from a linked worktree, which is
-    now how most pushes happen. The production code under test,
-    git-prepush-confidential-scan.py, solved exactly this on 2026-07-12 by
-    falling back to the main worktree's copy; the TEST never inherited that
-    fallback, so the guard's own suite quietly stopped running while the guard
-    itself stayed fully covered. Deliberately mirrors that function so both
-    resolve the roster identically -- change them together."""
-    common_dir = _git_common_dir(HOOK_DIR)
-    if common_dir is None:
-        return None
-    # Assumes <repo-root>/hooks/confidential-terms.json -- the same layout
-    # TERMS_FILE itself relies on.
-    candidate = os.path.join(os.path.dirname(common_dir), "hooks", "confidential-terms.json")
-    if os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(os.path.abspath(TERMS_FILE)):
-        return None  # already the file we just tried
-    return candidate
+    now how most pushes happen. Since audit 2026-11-23 #10 this is the SAME code both gates
+    use (hooks/lib/terms_resolver.py) rather than a hand-kept mirror; _clean_env() keeps a
+    GIT_COMMON_DIR leaked from the outer pre-push invocation from redirecting it."""
+    return _terms_resolver.main_worktree_terms_file(HOOK_DIR, TERMS_FILE, env=_clean_env())
 
 
 def _load_guard_module():
@@ -664,9 +640,15 @@ with tempfile.TemporaryDirectory() as td:
         site_markers_src = f.read()
     with open(os.path.join(main_repo, "hooks", "lib", "site_markers.py"), "w", encoding="utf-8") as f:
         f.write(site_markers_src)
+    # hooks/lib/terms_resolver.py (2026-11-24, audit #10) holds the main-worktree fallback itself;
+    # without it the guard fails CLOSED (no fallback), so it must be seeded for this repro too.
+    with open(os.path.join(real_lib_dir, "terms_resolver.py"), encoding="utf-8") as f:
+        terms_resolver_src = f.read()
+    with open(os.path.join(main_repo, "hooks", "lib", "terms_resolver.py"), "w", encoding="utf-8") as f:
+        f.write(terms_resolver_src)
     subprocess.run(
         ["git", "-C", main_repo, "add", "README.md",
-         "hooks/confidentiality-guard.py", "hooks/lib/site_markers.py"],
+         "hooks/confidentiality-guard.py", "hooks/lib/site_markers.py", "hooks/lib/terms_resolver.py"],
         check=True, env=_clean_env(),
     )
     subprocess.run(["git", "-C", main_repo, "commit", "-q", "-m", "seed"], check=True, env=_clean_env())

@@ -1503,40 +1503,25 @@ def _read_stdin_text():
     return sys.stdin.buffer.read().decode("utf-8")
 
 
-def _git_common_dir(start_dir):
-    """Absolute path to the repo's shared .git dir (same for every worktree of
-    the same repo), or None on any failure -- not a git repo, git missing, etc."""
-    try:
-        p = subprocess.run(
-            ["git", "-C", start_dir, "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5,
-        )
-    except Exception:
-        return None
-    if p.returncode != 0:
-        return None
-    out = p.stdout.strip()
-    if not out:
-        return None
-    if not os.path.isabs(out):
-        out = os.path.normpath(os.path.join(start_dir, out))
-    return out
+try:
+    import terms_resolver as _terms_resolver  # noqa: E402  (hooks/lib, on sys.path above)
+except Exception:
+    # FAIL-CLOSED: without the shared resolver there is no main-worktree fallback, so an
+    # unreadable local roster stays unreadable and load_terms() raises -> main() blocks. Never
+    # let a missing module crash the hook (exit 1 = non-blocking = a leak).
+    _terms_resolver = None
 
 
 def _main_worktree_terms_file():
-    """confidential-terms.json in the MAIN worktree, or None if it can't be
-    resolved or doesn't exist there. hooks/confidential-terms.json is gitignored
-    (see .gitignore), so `git worktree add` never checks it out into a linked
-    worktree -- this lets a linked worktree fall back to the main checkout's
-    copy instead of failing closed on every egress call from a fresh worktree
-    (2026-07-12, mirrors the same fix in git-prepush-confidential-scan.py)."""
-    common_dir = _git_common_dir(HOOK_DIR)
-    if common_dir is None:
+    """confidential-terms.json in the MAIN worktree, or None (hooks/lib/terms_resolver.py, shared
+    with git-prepush-confidential-scan.py so the two gates cannot resolve the roster differently --
+    audit 2026-11-23 #10). hooks/confidential-terms.json is gitignored, so `git worktree add` never
+    checks it out; this lets a linked worktree fall back to the main checkout's copy instead of
+    failing closed on every egress call from a fresh worktree (2026-07-12). Reads HOOK_DIR and
+    TERMS_FILE at call time (tests repoint them)."""
+    if _terms_resolver is None:
         return None
-    candidate = os.path.join(os.path.dirname(common_dir), "hooks", "confidential-terms.json")
-    if os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(os.path.abspath(TERMS_FILE)):
-        return None  # already the file we just tried
-    return candidate
+    return _terms_resolver.main_worktree_terms_file(HOOK_DIR, TERMS_FILE)
 
 
 def load_terms():
