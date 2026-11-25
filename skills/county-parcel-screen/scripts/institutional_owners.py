@@ -231,7 +231,7 @@ if __name__ == '__main__':
         ('[owner redacted] INDUS', 'VERIFY'),            # truncation
         ('[owner redacted] PARTNERSHIP LLP', None),
         ('[owner redacted] ENTERPRISES LLC', None),
-        ('INDUSTRIAL MILE PROPERTIES LLC', None),          # INDUSTR... must NOT hit INDUS token
+        ('INDUSTRIAL ROW PROPERTIES LLC', None),          # INDUSTR... must NOT hit INDUS token
         ('BROOKFIELD PROPERTIES LOGISTICS LP', 'EXCLUDE'),
         ('[owner redacted] VA PROPERTIES LLC', None),
     ]
