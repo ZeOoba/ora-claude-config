@@ -1,5 +1,5 @@
 {
- "ts": "2026-11-28T11:30:36Z",
+ "ts": "2026-11-30T14:15:21Z",
  "probe_version": "emit-fleet-heartbeat v1.0 (2026-07-09)",
  "fleets": {
   "cc": 18,
@@ -9,7 +9,7 @@
   "cc": {
    "path": "C:\\Users\\Owner\\AppData\\Roaming\\Claude\\claude-code-sessions\\a6ad2c61-c3c8-4a48-98a5-e40c1db22ad3\\583f08bc-0123-4111-8158-8fe3d927e350\\scheduled-tasks.json",
    "exists": true,
-   "sha256": "a02f1c343daad79e833410370665c7ed36d5dd70144c1c818748e3dc0e896f22"
+   "sha256": "9b64c00b80c1cd75407468c8037e3e9eb9b82d037877a4ceb75f0cb32347f215"
   },
   "lams": {
    "path": "C:\\Users\\Owner\\AppData\\Roaming\\Claude\\local-agent-mode-sessions\\a6ad2c61-c3c8-4a48-98a5-e40c1db22ad3\\583f08bc-0123-4111-8158-8fe3d927e350\\scheduled-tasks.json",
