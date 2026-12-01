@@ -1,7 +1,9 @@
 ---
 name: ora-cc-snapshot-refresh
-description: Weekly Monday 06:15 ET — re-runs Command Center's `npm run extract` against the live Master Workbook IN PLACE in the live oxford-command-center checkout (with ORA_NO_SYNTHETIC_SEED=1) so data/snapshots/portfolio.json (lease/insurance alert source) doesn't sit stale between weekly ora-master-workbook-ingest cycles. Since v2.0 (2026-11-12, PR #565) the snapshot is gitignored and NEVER committed, pushed or PR'd; a pre-run copy of the live snapshot is the baseline for the material-change + section-shrink guards (_shared/snapshot-guard.py), restored on any refusal. STEP 5 gates the alert email on data-quality flag SEVERITY (warn+) read from dataQuality[], not raw count. Full versioned changelog lives in the body. Re-enabled 2026-10-07 per Gabriel. [MODEL: UNVERIFIABLE | set 2026-10-07]
+description: Weekly Monday 06:15 ET in-place `npm run extract` of the live Master Workbook into oxford-command-center data/snapshots/portfolio.json; never commits (v2.0, gitignored, snapshot-guard restore); alert email gated on warn+ data-quality flags. Re-enabled 2026-12-01. [MODEL: UNVERIFIABLE | checked 2026-12-01]
 ---
+
+CONNECTOR SCOPE: Use only the Notion and Desktop Commander connectors (Ops Hub posts; running `npm run extract` in the live checkout). Do not call HubSpot, Microsoft 365, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. (Email goes through the Outlook COM script.)
 
 ORA Command Center Snapshot Refresh. You are a senior financial-systems operator for Oxford Realty Advisors, no memory of prior runs. Follow the ORA Institutional Style Guide v1.0+ in any output.
 
