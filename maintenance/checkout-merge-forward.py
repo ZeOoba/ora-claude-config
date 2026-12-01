@@ -115,6 +115,10 @@ script could act on it).
   python maintenance/checkout-merge-forward.py --repo <path> --canonical main
   python maintenance/checkout-merge-forward.py --json
   python maintenance/checkout-merge-forward.py --json --state-file <path>
+  python maintenance/checkout-merge-forward.py --report [--json]
+    read-only: lists EVERY blocker (in-progress op, live claims, staged paths, dirty overlap)
+    in one pass instead of stopping at the first; never merges, never writes the state file.
+    Exit 0 = would merge or nothing to merge, 1 = blocked, 2 = error.
 
 BLOCKED DIAGNOSTICS (added 2026-09-12): on BLOCKED_DIRTY_OVERLAP the result
 carries `blocked_paths` -- every path git named under its "would be
@@ -551,6 +555,86 @@ def _op_in_progress(out, ops):
     return out
 
 
+def dirty_overlap_readonly(repo, target_sha):
+    """(overlap_paths, error_detail). Overlap BEFORE merging, read-only. A refused `git merge`
+    on a non-ff branch rewrites every dirty tracked file (new mtime, LF->CRLF under autocrlf)
+    even though it keeps their content -- so when overlap is knowable, never invoke it."""
+    rc, status_out, _ = _git(["status", "--porcelain=v2", "-z", "--untracked-files=all"], repo)
+    hidden = hidden_dirty_paths(repo) if rc == 0 else None
+    incoming = incoming_paths(repo, target_sha) if hidden is not None else None
+    if incoming is None:
+        return None, ("cannot compute the dirty/incoming overlap read-only (%s failed) "
+                      "-- not merging" % ("git status" if rc != 0 else
+                                          "ls-files" if hidden is None else "merge-tree/diff"))
+    overlap = overlapping_paths(parse_porcelain_v2_z(status_out) + hidden, incoming)
+    if not overlap:
+        # PR 476 merge gate round 6: an incoming path that exists here as an UNTRACKED file
+        # -- above all a git-ignored one, like the local-only memory folder -- is invisible to
+        # `git status`, yet the merge writes over it (git treats ignored files as
+        # expendable) and an abort then deletes it. Never invoke the merge over one.
+        untracked = untracked_incoming(repo, incoming)
+        if untracked is None:
+            return None, ("cannot list tracked or ignored paths (ls-files/check-ignore "
+                          "failed) -- not merging")
+        overlap = untracked
+    return overlap, None
+
+
+def report(repo=None, canonical=None):
+    """Read-only: list EVERY blocker sync() would stop on, in one pass, instead of the first.
+    Never merges, never aborts, never writes the state file; the only write is `git fetch`
+    (remote-tracking refs), as in sync(). 2026-12-01: three manual runs each surfaced one
+    blocker in turn (dirty heartbeat, another session's staged file, a live claim)."""
+    repo = repo or DEFAULT_REPO
+    canonical = canonical or DEFAULT_CANONICAL
+    rep = {"repo": repo, "canonical": canonical, "behind": None, "wouldMerge": False,
+           "blockers": [], "errors": []}
+    rc, _, err = _git(["rev-parse", "--git-dir"], repo)
+    if rc != 0:
+        rep["errors"].append("not a git repo: %s" % err)
+        return rep
+    ops = in_progress_ops(repo)
+    if ops:
+        rep["blockers"].append({"kind": "BLOCKED_OP_IN_PROGRESS", "detail": ", ".join(ops), "paths": None})
+    try:
+        claims = blocking_claims(repo)
+    except Exception as e:  # noqa: BLE001
+        rep["errors"].append("work-claim gate could not run (%s: %s)" % (type(e).__name__, e))
+        claims = []
+    if claims:
+        rep["blockers"].append({"kind": "BLOCKED_CLAIMED", "claims": claims, "paths": None,
+                                "detail": ", ".join("%s (%s, session %s)" % (c["slug"], c["reason"],
+                                                    c.get("session_id")) for c in claims[:10])})
+    rc, staged, _ = _git(["diff", "--cached", "--name-only"], repo)
+    if rc != 0:
+        rep["errors"].append("cannot read the index")
+    elif staged:
+        paths = staged.splitlines()
+        rep["blockers"].append({"kind": "BLOCKED_STAGED", "paths": paths,
+                                "detail": "%d staged path(s)" % len(paths)})
+    rc, _, err = _git(["fetch", "origin", canonical], repo)
+    if rc != 0:
+        rep["errors"].append("fetch failed: %s" % err)
+        return rep
+    target = "origin/%s" % canonical
+    rc, count_out, _ = _git(["rev-list", "--count", "HEAD..%s" % target], repo)
+    rc2, target_sha, _ = _git(["rev-parse", "--verify", target], repo)
+    if rc != 0 or not count_out.isdigit() or rc2 != 0:
+        rep["errors"].append("cannot resolve or count %s" % target)
+        return rep
+    rep["behind"] = int(count_out)
+    if rep["behind"] == 0:
+        return rep
+    overlap, err_detail = dirty_overlap_readonly(repo, target_sha)
+    if err_detail:
+        rep["errors"].append(err_detail)
+    elif overlap:
+        rep["blockers"].append({"kind": "BLOCKED_DIRTY_OVERLAP", "paths": overlap,
+                                "detail": "%d local path(s) overlap %s" % (len(overlap), target)})
+    rep["wouldMerge"] = not rep["blockers"] and not rep["errors"]
+    return rep
+
+
 def sync(repo=None, canonical=None):
     repo = repo or DEFAULT_REPO
     canonical = canonical or DEFAULT_CANONICAL
@@ -623,31 +707,11 @@ def sync(repo=None, canonical=None):
         out["detail"] = "cannot resolve %s" % target
         return out
 
-    # Overlap BEFORE merging, read-only. A refused `git merge` on a non-ff branch
-    # rewrites every dirty tracked file (new mtime, LF->CRLF under autocrlf) even
-    # though it keeps their content -- so when overlap is knowable, never invoke it.
-    rc, status_out, _ = _git(["status", "--porcelain=v2", "-z", "--untracked-files=all"], repo)
-    hidden = hidden_dirty_paths(repo) if rc == 0 else None
-    incoming = incoming_paths(repo, target_sha) if hidden is not None else None
-    if incoming is None:
+    overlap, err_detail = dirty_overlap_readonly(repo, target_sha)
+    if err_detail:
         out["status"] = "ERROR"
-        out["detail"] = ("cannot compute the dirty/incoming overlap read-only (%s failed) "
-                         "-- not merging" % ("git status" if rc != 0 else
-                                             "ls-files" if hidden is None else "merge-tree/diff"))
+        out["detail"] = err_detail
         return out
-    overlap = overlapping_paths(parse_porcelain_v2_z(status_out) + hidden, incoming)
-    if not overlap:
-        # PR 476 merge gate round 6: an incoming path that exists here as an UNTRACKED file
-        # -- above all a git-ignored one, like the local-only memory folder -- is invisible to
-        # `git status`, yet the merge writes over it (git treats ignored files as
-        # expendable) and an abort then deletes it. Never invoke the merge over one.
-        untracked = untracked_incoming(repo, incoming)
-        if untracked is None:
-            out["status"] = "ERROR"
-            out["detail"] = ("cannot list tracked or ignored paths (ls-files/check-ignore "
-                             "failed) -- not merging")
-            return out
-        overlap = untracked
     if overlap:
         out["status"] = "BLOCKED_DIRTY_OVERLAP"
         out["blocked_paths"] = overlap
@@ -800,7 +864,23 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--state-file", default=None,
                     help="write/advance the last-run record (consecutiveUnsynced streak)")
+    ap.add_argument("--report", action="store_true",
+                    help="read-only: list every blocker in one pass; never merges, never writes "
+                         "the state file. Exit 0 = would merge (or nothing to merge), 1 = blocked, 2 = error")
     args = ap.parse_args(argv)
+
+    if args.report:
+        rep = report(args.repo, args.canonical)
+        if args.json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print("behind=%s wouldMerge=%s" % (rep["behind"], rep["wouldMerge"]))
+            for b in rep["blockers"]:
+                print("  %s: %s%s" % (b["kind"], b["detail"],
+                                      (" -- " + ", ".join(b["paths"][:20])) if b.get("paths") else ""))
+            for e in rep["errors"]:
+                print("  ERROR: %s" % e)
+        return 2 if rep["errors"] else (1 if rep["blockers"] else 0)
 
     r = sync(args.repo, args.canonical)
     r["streak_alarm"] = False
