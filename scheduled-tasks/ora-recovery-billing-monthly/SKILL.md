@@ -16,7 +16,12 @@ Closing is step 7, and only the claim holder closes it. Contract: `_shared/READM
 
 **DATA FRESHNESS:** read `meta.generatedAt` from `portfolio.json` on every run and compute its age against the run date. Never take the age from this text. When it is more than 7 days old, lead the report with STALE and that date. Its producers were paused as of 2026-12-01.
 
-**MODEL NOTE:** the registry exposes no model pin for this task. The step 2 arithmetic is therefore done by running `pl2.py` / `pool_model.py`, never by mental math. The judgment step (3) is pinned to Opus.
+**MODEL NOTE:** the registry exposes no model pin for this task, so the session model cannot be guaranteed to be Opus. All step 2 money math therefore runs in code, never mental math:
+- `pl2.py` / `pool_model.py` supply the pools and booked recovery income.
+- Expected billing, the YTD pro-rating and the gap are computed by a Python script this run writes into its working folder (`ora-recovery-billing-<date>\gap.py`). Keep that script with the outputs.
+- For every flagged property, the report shows the formula and inputs (share, pool, base year, months elapsed), so any figure can be re-derived by hand.
+
+Step 3's Opus-pinned scout reviews those tables.
 
 You are running ORA's monthly expense-recovery BILLING check. Each run starts fresh with no memory. Report-only: never write Notion, HubSpot, QuickBooks, the Master Workbook or any tenant ledger; never bill, invoice or contact a tenant, property manager, vendor or counterparty; never send external mail. Never fabricate a figure, share, base year or lease term: a gap is reported as a gap. Never modify financial models or governor constants.
 
