@@ -20,7 +20,7 @@ CONNECTOR SCOPE: none (local files plus the Outlook COM send script only).
 
 Source spec: C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Claude outputs\skill-assets\rent-roll-snapshot\TASK_SPEC_ora-rent-roll-snapshot.md
 
-1. Compute the run date once: `date '+%A %Y-%m-%d'`; reuse it everywhere below.
+1. Compute the run date once: `date '+%A %Y-%m-%d'`; reuse it everywhere below. Also take the run id once, to the second: `rr-$(date '+%Y%m%d-%H%M%S')`.
 2. Refresh the lease-terms overlay first (adds new tenants; never overwrites rows whose source starts with "Manual" or "Lease -"). Run it WITHOUT `--no-workbook`: when the newest RentRollCompilation version lacks the Base Year / Recovery Structure / Deposit columns (a new version was just published), it publishes the next version with the columns and sheet 5b_Lease_Terms; otherwise it leaves the workbook alone:
    `python "C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Claude outputs\skill-assets\rent-roll-snapshot\lease_terms_overlay.py" --business "C:\Users\Owner\OneDrive - Oxford Capital Partners\Business"`
    Then run:
@@ -28,13 +28,29 @@ Source spec: C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Claude o
    Guard: if no `RentRollCompilation_AllProperties*.xlsx` exists or the script exits 1, do not touch `_current\`; go to step 4 with the error.
 3. Outputs (written by the script; prior copies moved to `_current\archive\`, never deleted):
    `Data Accumulated\_current\RentRoll_Latest.json`, `RentRoll_Latest.csv`, `RentRoll_Latest_STATUS.md` (rows carry base year, recovery structure and security deposit from `LeaseTerms_Overlay.xlsx`).
-4. Exit 0 = fresh: no email. Exit 2 (any owned asset older than 45 days) or exit 1 (error): send ONE email via
-   `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1`, TO ggoldberg@oxfordra.net only (no cc),
-   subject `Rent roll snapshot STALE - <run date>` (or `FAILED`), body = the STATUS.md table (or the error) plus:
+4. Exit 0 = fresh: no email, no claim; go to step 5. Exit 2 (any owned asset older than 45 days) or exit 1 (error):
+   DOUBLE-FIRE GUARD on the email only (fleet standard `_shared/README-DOUBLE-FIRE-GUARD.md`). The export is idempotent; the
+   email is the one side effect a catch-up double fire would duplicate. Use the step 1 run id. The block is per email KIND, chosen by the
+   export's exit code: `email-stale` for exit 2, `email-failed` for exit 1. Use the same block in claim, complete and fail. Separate blocks
+   keep a STALE email from suppressing a later same-day FAILED email (and the reverse). Before sending (shown for exit 2; for exit 1 swap in `email-failed`):
+   ```
+   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-rent-roll-snapshot --block email-stale --run-id <run_id> --period day --ttl-min 60
+   ```
+   - Exit 10 → today's email of this kind already went out. Send nothing; report it as a NORMAL skip.
+   - Exit 11 → another fire is sending today's email of this kind. Stand down identically.
+   - Exit 0 → send. A fresh exit-0 re-run after a STALE email never reaches this claim, so "re-run this task" stays usable.
+   Send ONE email, TO ggoldberg@oxfordra.net only (no cc), in contract mode (dedup flags below; the period key is the ET date from PowerShell `Get-Date -Format yyyy-MM-dd`):
+   ```
+   powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1" -To "ggoldberg@oxfordra.net" -Subject "<subject>" -Body "<body>" -DedupTaskId ora-rent-roll-snapshot -DedupPeriodKey <ET date>
+   ```
+   Subject `Rent roll snapshot STALE - <run date>` (or `FAILED`), body = the STATUS.md table (or the error) plus:
    "Refresh: update the RentRollCompilation workbook (5_Latest_Snapshot) from the current PM rolls, then re-run this task."
-   Contract mode: pass `-DedupTaskId ora-rent-roll-snapshot -DedupPeriodKey <ET date from PowerShell Get-Date -Format yyyy-MM-dd>`.
    The script dedups and retries exit 2/4 once itself; the caller never retries any exit code. On a non-zero send exit,
    flag it loudly in the run summary (quote the send-log line for exit 6); do not halt.
+   Close the claim with the SAME block you claimed (`email-stale` shown): send exit 0 →
+   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-rent-roll-snapshot --block email-stale --run-id <run_id> --period day --email-sent-at <ISO8601>
+   any non-zero send exit, or the run aborts before sending →
+   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py fail --task ora-rent-roll-snapshot --block email-stale --run-id <run_id> --period day
 5. Never edit the source workbook. Never fabricate a row or an as-of date. If a field is missing, it stays null.
 6. Event log only via `python ~/.claude/maintenance/append-event-log.py` with a `## YYYY-MM-DD — Rent roll snapshot` header, one line: source workbook, rows, assets, stale count.
 
