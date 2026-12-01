@@ -235,6 +235,13 @@ ORDERING_VERIFIED_BY_HAND = {
     # The side effects are the STEP 4 report write at :51 and the STEP 5 probe and send at
     # :60-61, all after the claim.
     "ora-listing-syndication-audit": "claim@20 (STEP 0) precedes write@51 and send@61; :17 is prose",
+    # Read by hand 2026-12-01 (new task, guard added before its first fire, Gabriel in-turn
+    # "Do the three improvements"): the sole claim is the STEP 0b line at :17 (--period month).
+    # STEP 0 before it only computes dates and exits silently on days 1-3. STEP 1 runs the
+    # read-only verify-billing-fire.py, STEP 2 only calls list_task_runs. The side effects all
+    # follow the claim: the FAIL-only send-via-outlook.ps1 email at :32, the event-log append
+    # at :36, and the complete/fail close at :40.
+    "ora-billing-fire-verify": "claim@17 (STEP 0b) precedes email@32, event-log@36, complete@40; steps 0-2 read-only",
     # Read by hand 2026-11-25 (guard added the same day, Gabriel in-turn "Apply it here"): the
     # sole claim is the Step 0 line at :9, the run's first action. Step 1 (:18) only READS the
     # GitHub Support ticket in Chrome and never types or clicks anything that changes it. Step 2
