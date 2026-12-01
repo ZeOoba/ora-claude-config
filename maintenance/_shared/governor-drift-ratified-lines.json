@@ -336,6 +336,14 @@
       "sha256": "54a9f565d2d3a018c6cd5bc791c2dbb7f63ae21e2ac475519c49b0512760bebd",
       "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228; refi rate basis v4.37); line text as of ora-skills origin/main 2026-12-01 (IC memo section 7, Debt & Capital Structure) added on Gabriel's in-turn 'Fix the governor drift probe false positive' 2026-12-01 -- effective only on Gabriel's approval of the ora-claude-config PR that adds it",
       "excerpt": "7. **Debt & Capital Structure** -- all-cash close + per-property refi terms (... LESSER of 65% LTV and 1.25x DSCR ...) ... portfolio-aggregate LTV governor"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "lease-renewal-pipeline/SKILL.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "e339e514f115536822bf479b995c50a6ab8f66605ba1557a6b9adea73cab41af",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228), CLAUDE.md Invariant 4; line text as of ora-skills origin/main 2026-12-01 (lease-renewal-pipeline v1.4 changelog, ora-skills#320, restating it as an overridable loan-sizing default with NO governor change) added on Gabriel's in-turn 'Yes, fix it' 2026-12-01 -- effective only on Gabriel's approval of the ora-claude-config PR that adds it",
+      "excerpt": "- v1.4 (2026-12-01): added `references/renewal_economics.py` (... loan capacity as the lesser of LTV and DSCR sizing) ... The script's 65% LTV, 1.25x DSCR ... defaults restate existing ORA defaults ... NO change to scored or governor constants."
     }
   ]
 }

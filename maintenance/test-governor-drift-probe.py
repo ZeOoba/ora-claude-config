@@ -4139,6 +4139,26 @@ def test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit():
     print("  PASS test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit")
 
 
+# 2026-12-01, second pass (Gabriel in-turn "Yes, fix it"): ora-skills#320's
+# lease-renewal-pipeline v1.4 changelog restates the 65% per-property refi sizing as an
+# overridable default. Same canon: one exact-line entry, LTV-65% reason only.
+_2026_12_01_LRP_ENTRY = ("ora-skills/lease-renewal-pipeline/skill.md",
+                         "e339e514f115536822bf479b995c50a6ab8f66605ba1557a6b9adea73cab41af")
+
+
+def test_shipped_allowlist_covers_lease_renewal_pipeline_line_unit():
+    """The lease-renewal-pipeline v1.4 line is exempt only by exact hash, only for the LTV-65%
+    reason, only at its own path."""
+    m = _load_probe_module()
+    shipped = m.load_ratified_lines(os.path.join(HERE, "_shared", "governor-drift-ratified-lines.json"))
+    rel, sha = _2026_12_01_LRP_ENTRY
+    assert (rel, _R34_7_REASON, sha) in shipped, "missing allowlist entry %s %s" % (rel, sha[:12])
+    assert ("ora-skills/other/" + rel.split("/", 1)[1], _R34_7_REASON, sha) not in shipped, rel
+    assert not any(r == rel and s == sha and reason != _R34_7_REASON for r, reason, s in shipped), (
+        "entry must exempt only the LTV-65%% reason: %s" % rel)
+    print("  PASS test_shipped_allowlist_covers_lease_renewal_pipeline_line_unit")
+
+
 def main():
     assert os.path.isfile(PROBE), "probe not found: %s" % PROBE
     test_fleet_roots_are_scanned_unit()
@@ -4302,6 +4322,7 @@ def main():
     test_section_provenance_honoured_only_in_the_memory_sidecar_e2e()
     test_shipped_allowlist_covers_r34_7_skills_lines_unit()
     test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit()
+    test_shipped_allowlist_covers_lease_renewal_pipeline_line_unit()
     print("ALL GOVERNOR-PROBE TESTS PASS")
 
 
