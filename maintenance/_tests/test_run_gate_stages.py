@@ -187,6 +187,44 @@ with tempfile.TemporaryDirectory() as tmp:
                          capture_output=True, text=True)
     check("missing --cwd -> exit 2", bad.returncode == 2, bad.stderr)
 
+# ---------------------------------------------------------------- checkout freshness
+# Regression target (2026-12-01): an ad-hoc gate run in the primary checkout was 35 commits behind
+# origin/main, so a test already fixed upstream (#622) read as a fresh failure.
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, check=True).stdout.strip()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    origin = os.path.join(tmp, "origin")
+    os.makedirs(origin)
+    git(origin, "init", "-q", "-b", "main")
+    git(origin, "config", "user.email", "t@example.invalid")
+    git(origin, "config", "user.name", "t")
+    git(origin, "commit", "-q", "--allow-empty", "-m", "c1")
+    clone = os.path.join(tmp, "clone")
+    subprocess.run(["git", "clone", "-q", origin, clone], check=True, capture_output=True)
+    fresh = rgs.git_freshness(clone)
+    check("freshness: up-to-date clone reads behind 0", fresh.get("behind") == 0, fresh)
+    git(origin, "commit", "-q", "--allow-empty", "-m", "c2")
+    git(origin, "commit", "-q", "--allow-empty", "-m", "c3")
+    stale_nofetch = rgs.git_freshness(clone)
+    check("freshness: without fetch, origin ref is as of last fetch (0)", stale_nofetch.get("behind") == 0, stale_nofetch)
+    stale = rgs.git_freshness(clone, fetch=True)
+    check("freshness: with fetch, clone reads 2 behind", stale.get("behind") == 2, stale)
+    check("freshness: head sha reported", len(stale.get("head") or "") >= 7, stale)
+    notgit = rgs.git_freshness(os.path.join(tmp))
+    check("freshness: non-git dir -> behind None with an error", notgit.get("behind") is None and notgit.get("error"), notgit)
+
+    base = {"verdict": "FAILING", "runDate": "d", "logDir": "x", "stages": [], "heartbeat": None,
+            "totals": {"passed": 0, "failed": 0, "missing": 0, "run": 0}}
+    body = rgs.build_body(dict(base, freshness={"head": "abc1234", "behind": 35, "error": None}))
+    check("body: stale checkout warning names the gap", "STALE CHECKOUT" in body and "35" in body, body)
+    body0 = rgs.build_body(dict(base, freshness={"head": "abc1234", "behind": 0, "error": None}))
+    check("body: no stale warning when current", "STALE CHECKOUT" not in body0, body0)
+    check("subject: stale suffix when behind", "35 behind" in rgs.stale_suffix({"behind": 35}))
+    check("subject: no suffix when current or unknown",
+          rgs.stale_suffix({"behind": 0}) == "" and rgs.stale_suffix({"behind": None}) == "" and rgs.stale_suffix(None) == "")
+
 # ---------------------------------------------------------------- spec conformance
 SPEC = os.path.join(os.path.dirname(MAINT), "scheduled-tasks", "ora-full-gate-weekly", "SKILL.md")
 with open(SPEC, encoding="utf-8") as fh:
