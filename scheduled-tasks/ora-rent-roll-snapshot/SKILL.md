@@ -1,0 +1,39 @@
+---
+name: ora-rent-roll-snapshot
+description: Weekly export of the latest RentRollCompilation snapshot (owned assets) to one shared copy for disposition-om, rent-roll-qc and tenant skills; flags any asset older than 45 days. [MODEL: UNVERIFIABLE | checked 2026-12-01]
+output_contract:
+  version: 1
+  blocks:
+    - id: block-rent-roll-status-file
+      artifact:
+        type: file
+        path: "C:\\Users\\Owner\\OneDrive - Oxford Capital Partners\\Business\\Data Accumulated\\_current\\RentRoll_Latest_STATUS.md"
+      freshness_window_hours: 180
+      expected_on:
+        cron: "41 10 * * 1"
+      on_missing_severity: alarm
+      is_primary_health_signal: true
+      notes: "RentRoll_Latest_STATUS.md is the ONLY every-run artifact: the exit-0 (fresh) path sends no email. The script rewrites it on exit 0 and exit 2; on exit 1 (no source workbook / script error) it leaves _current untouched, so the file goes stale and this contract alarms, which is intended (the FAILED email also goes out). Window 180h = weekly cadence (168h) plus slack. Added by hand 2026-12-01: create_scheduled_task does not carry custom frontmatter and any update_scheduled_task call will drop this block; reapply it."
+---
+
+CONNECTOR SCOPE: none (local files plus the Outlook COM send script only).
+
+Source spec: C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Claude outputs\skill-assets\rent-roll-snapshot\TASK_SPEC_ora-rent-roll-snapshot.md
+
+1. Compute the run date once: `date '+%A %Y-%m-%d'`; reuse it everywhere below.
+2. Run:
+   `python "C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Claude outputs\skill-assets\rent-roll-snapshot\rentroll_snapshot_export.py" --root "C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\Data Accumulated" --stale-days 45`
+   Guard: if no `RentRollCompilation_AllProperties*.xlsx` exists or the script exits 1, do not touch `_current\`; go to step 4 with the error.
+3. Outputs (written by the script; prior copies moved to `_current\archive\`, never deleted):
+   `Data Accumulated\_current\RentRoll_Latest.json`, `RentRoll_Latest.csv`, `RentRoll_Latest_STATUS.md`.
+4. Exit 0 = fresh: no email. Exit 2 (any owned asset older than 45 days) or exit 1 (error): send ONE email via
+   `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1`, TO ggoldberg@oxfordra.net only (no cc),
+   subject `Rent roll snapshot STALE - <run date>` (or `FAILED`), body = the STATUS.md table (or the error) plus:
+   "Refresh: update the RentRollCompilation workbook (5_Latest_Snapshot) from the current PM rolls, then re-run this task."
+   Contract mode: pass `-DedupTaskId ora-rent-roll-snapshot -DedupPeriodKey <ET date from PowerShell `Get-Date -Format yyyy-MM-dd`>`.
+   The script dedups and retries exit 2/4 once itself; the caller never retries any exit code. On a non-zero send exit,
+   flag it loudly in the run summary (quote the send-log line for exit 6); do not halt.
+5. Never edit the source workbook. Never fabricate a row or an as-of date. If a field is missing, it stays null.
+6. Event log only via `python ~/.claude/maintenance/append-event-log.py` with a `## YYYY-MM-DD — Rent roll snapshot` header, one line: source workbook, rows, assets, stale count.
+
+QUESTIONS FOR GABRIEL (put in the email when present): any asset in the snapshot whose ownership changed (new or missing vs prior `_current` run).
