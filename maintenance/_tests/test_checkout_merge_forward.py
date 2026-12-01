@@ -1279,6 +1279,69 @@ with tempfile.TemporaryDirectory() as td:
           run(local, "rev-parse", "HEAD").stdout.strip()
           != run(local, "rev-parse", "origin/main").stdout.strip())
 
+# --- report(): every blocker in ONE read-only pass (2026-12-01: three separate manual runs
+# each found one blocker -- dirty heartbeat, then another session's staged file, then a claim).
+with tempfile.TemporaryDirectory() as td:
+    local, origin = make_pair(td)
+    commit(origin, "origin edits shared", fname="shared.txt")
+    write(local, "shared.txt", "local dirty edit\n")          # dirty overlap with incoming
+    write(local, "staged.txt", "someone else's work\n")
+    run(local, "add", "staged.txt")                             # staged by another session
+    cdir = os.path.join(td, "claims")
+    os.makedirs(cdir)
+    claim_work.write_claim("hooks-override-auth", "sess-b", "governor edit", base_dir=cdir, paths=[local])
+    head0 = run(local, "rev-parse", "HEAD").stdout.strip()
+    index0 = run(local, "diff", "--cached", "--name-only").stdout
+    merges = []
+    real = cmf._git
+
+    def spy(args, repo):
+        if args and args[0] == "merge":
+            merges.append(args)
+        return real(args, repo)
+    cmf._git = spy
+    cmf.CLAIMS_DIR_OVERRIDE = cdir
+    try:
+        rep = cmf.report(local, "main")
+    finally:
+        cmf._git = real
+        cmf.CLAIMS_DIR_OVERRIDE = _EMPTY_CLAIMS
+    kinds = sorted(b["kind"] for b in rep["blockers"])
+    check("report: lists claim, staged and dirty-overlap together",
+          kinds == ["BLOCKED_CLAIMED", "BLOCKED_DIRTY_OVERLAP", "BLOCKED_STAGED"], repr(rep))
+    check("report: names the staged path",
+          any("staged.txt" in (b.get("paths") or []) for b in rep["blockers"]), repr(rep))
+    check("report: names the overlapping path",
+          any("shared.txt" in (b.get("paths") or []) for b in rep["blockers"]), repr(rep))
+    check("report: behind count", rep["behind"] == 1, repr(rep))
+    check("report: would not merge", rep["wouldMerge"] is False, repr(rep))
+    check("report: HEAD unchanged", run(local, "rev-parse", "HEAD").stdout.strip() == head0)
+    check("report: index unchanged", run(local, "diff", "--cached", "--name-only").stdout == index0)
+    check("report: git merge never invoked", merges == [], repr(merges))
+
+with tempfile.TemporaryDirectory() as td:
+    local, origin = make_pair(td)
+    commit(origin, "clean drift for report", fname="r.txt")
+    rep = cmf.report(local, "main")
+    check("report clean: no blockers, would merge", rep["blockers"] == [] and rep["wouldMerge"] is True, repr(rep))
+    check("report clean: did not merge",
+          run(local, "rev-parse", "HEAD").stdout.strip() != run(local, "rev-parse", "origin/main").stdout.strip())
+
+with tempfile.TemporaryDirectory() as td:
+    local, origin = make_pair(td)
+    rep = cmf.report(local, "main")
+    check("report up to date: behind 0, no blockers, nothing to merge",
+          rep["behind"] == 0 and rep["blockers"] == [] and rep["wouldMerge"] is False, repr(rep))
+
+with tempfile.TemporaryDirectory() as td:
+    local, origin = make_pair(td)
+    commit(origin, "drift", fname="d.txt")
+    open(os.path.join(local, ".git", "MERGE_HEAD"), "w").write(run(local, "rev-parse", "HEAD").stdout)
+    rep = cmf.report(local, "main")
+    check("report: an in-progress op is listed",
+          any(b["kind"] == "BLOCKED_OP_IN_PROGRESS" for b in rep["blockers"]), repr(rep))
+    check("report: in-progress op left in place", os.path.exists(os.path.join(local, ".git", "MERGE_HEAD")))
+
 passed = sum(1 for ok, _ in _results if ok)
 print("\ncheckout-merge-forward tests: %d/%d passed" % (passed, len(_results)))
 sys.exit(0 if passed == len(_results) else 1)

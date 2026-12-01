@@ -265,8 +265,48 @@ def test_error_with_merge_head_present_does_not_claim_restore():
           not os.path.exists(os.path.join(repo, UNTRACKED[0])))
 
 
+def test_defaults_carry_no_stale_drafts_and_ignore_heartbeat_hash():
+    """2026-12-01: the 09-14 drafts are tracked on main now, so defaulting to them made
+    every bare CLI run REFUSE; and the heartbeat also differs by registries.*.sha256."""
+    mod = load_module()
+    check("DEFAULT_UNTRACKED is empty", tuple(mod.DEFAULT_UNTRACKED) == (), mod.DEFAULT_UNTRACKED)
+    check("registries ignored by default", "registries" in mod.DEFAULT_IGNORE_JSON_KEYS, mod.DEFAULT_IGNORE_JSON_KEYS)
+
+
+def _run_cli(mod, argv):
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = mod.main(argv)
+    return rc, json.loads(buf.getvalue())
+
+
+def test_cli_with_no_untracked_flag_restores_only():
+    mod = load_module()
+    repo = make_repo()
+    rc, r = _run_cli(mod, ["--repo", repo, "--restore", RESTORE[0], "--dry-run", "--json"])
+    check("CLI without --untracked -> DRY_RUN (no stale default drafts)", rc == 0 and r["status"] == "DRY_RUN", r)
+
+
+def test_registries_hash_drift_is_restorable_by_default():
+    mod = load_module()
+    repo = make_repo()
+    hb = os.path.join(repo, RESTORE[0])
+    write(hb, json.dumps({"ts": "2026-11-30T14:20:50Z", "fleets": {"cc": 38},
+                          "registries": {"cc": {"sha256": "aaa"}}}, indent=1) + "\n")
+    rc, r = _run_cli(mod, ["--repo", repo, "--restore", RESTORE[0], "--dry-run", "--json"])
+    check("ts + registries-only drift -> DRY_RUN", rc == 0 and r["status"] == "DRY_RUN", r)
+    write(hb, json.dumps({"ts": "x", "fleets": {"cc": 99}}, indent=1) + "\n")
+    rc, r = _run_cli(mod, ["--repo", repo, "--restore", RESTORE[0], "--dry-run", "--json"])
+    check("a real content change is still REFUSED", rc == 2 and r["status"] == "REFUSED", r)
+
+
 def main():
-    for t in (test_refuses_when_index_is_not_empty,
+    for t in (test_defaults_carry_no_stale_drafts_and_ignore_heartbeat_hash,
+              test_cli_with_no_untracked_flag_restores_only,
+              test_registries_hash_drift_is_restorable_by_default,
+              test_refuses_when_index_is_not_empty,
               test_refuses_when_an_untracked_path_is_not_on_the_canonical_ref,
               test_refuses_when_a_restore_path_differs_beyond_the_ignored_keys,
               test_happy_path_archives_restores_and_the_merge_actually_lands,
