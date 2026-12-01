@@ -4111,6 +4111,34 @@ def test_shipped_allowlist_covers_r34_7_skills_lines_unit():
     print("  PASS test_shipped_allowlist_covers_r34_7_skills_lines_unit")
 
 
+# 2026-12-01 (Gabriel in-turn "Fix the governor drift probe false positive"): three ora-skills
+# origin/main lines restating the ratified 65% per-property refi sizing were re-edited after their
+# earlier entries and re-armed (SKILL.md SCREEN summary + SCREEN verdict block, IC memo section 7).
+# Same canon as R34-7: no phrasing rule, one exact-line entry each. Pinned by hash so removing or
+# re-pathing an entry fails here, not only in the live probe run.
+_2026_12_01_ENTRIES = (
+    ("ora-skills/acquisition-underwriting/skill.md",
+     "0c99e7f03fa62c8e9cab9ea809513f0fc9e002de63b7acf5e7d67690e16e3761"),
+    ("ora-skills/acquisition-underwriting/skill.md",
+     "3c9ca1edc7f7b43140e5f8d301bdf36f2edce250bfbd3e3a4a1c2710ce10c5c2"),
+    ("ora-skills/acquisition-underwriting/references/ic-memo-structure.md",
+     "54a9f565d2d3a018c6cd5bc791c2dbb7f63ae21e2ac475519c49b0512760bebd"),
+)
+
+
+def test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit():
+    """The three re-edited 65% per-property lines are exempt only by exact hash, only for the one
+    LTV reason, only at their own path."""
+    m = _load_probe_module()
+    shipped = m.load_ratified_lines(os.path.join(HERE, "_shared", "governor-drift-ratified-lines.json"))
+    for rel, sha in _2026_12_01_ENTRIES:
+        assert (rel, _R34_7_REASON, sha) in shipped, "missing allowlist entry %s %s" % (rel, sha[:12])
+        assert ("ora-skills/other/" + rel.split("/", 1)[1], _R34_7_REASON, sha) not in shipped, rel
+        assert not any(r == rel and s == sha and reason != _R34_7_REASON for r, reason, s in shipped), (
+            "entry must exempt only the LTV-65%% reason: %s" % rel)
+    print("  PASS test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit")
+
+
 def main():
     assert os.path.isfile(PROBE), "probe not found: %s" % PROBE
     test_fleet_roots_are_scanned_unit()
@@ -4273,6 +4301,7 @@ def main():
     test_deal_figures_sidecar_unexempted_positions_still_flag_e2e()
     test_section_provenance_honoured_only_in_the_memory_sidecar_e2e()
     test_shipped_allowlist_covers_r34_7_skills_lines_unit()
+    test_shipped_allowlist_covers_2026_12_01_reedited_lines_unit()
     print("ALL GOVERNOR-PROBE TESTS PASS")
 
 
