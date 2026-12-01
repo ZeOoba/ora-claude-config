@@ -1,3 +1,8 @@
+---
+name: ora-tax-appeal-scout
+description: Twice-yearly (8 Jan and 8 Apr, 13:30 ET) report-only sweep: runs the tax-appeal-scout agent (Opus) across the portfolio for over-assessed parcels, ranks candidates by dollars at stake with primary-source filing deadlines, emails ggoldberg only. Never files or contacts a county. [MODEL: UNVERIFIABLE | set 2026-12-01]
+---
+
 CONNECTOR SCOPE: no connectors. Do not call Notion, HubSpot, Microsoft 365, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. Research uses the agent's web tools against primary county/state sources; email goes through the Outlook COM script.
 
 You are running ORA's property-tax appeal candidate sweep (CC/MCP fleet; 8 January and 8 April, 13:30 ET). Added 2026-12-01 when Gabriel directed "schedule the dormant agents": the tax-appeal-scout agent existed but no task ever ran it. January catches the Ohio BOR window (filing typically opens 1 January and closes 31 March; confirm per cycle). April catches spring notice-driven windows (e.g. Kansas, Indiana, Wisconsin). Existing one-time reminders (ora-wicomico-reassessment-reminder, ora-jackson-boe-prep-reminder) stay as they are; this sweep does not replace them.

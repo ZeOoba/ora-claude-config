@@ -1,3 +1,8 @@
+---
+name: ora-listing-syndication-audit
+description: Weekly (Wed 13:35 ET) report-only audit: runs the listing-syndication-auditor agent to check every vacant suite is advertised consistently on every channel and nothing leased is still listed; emails ggoldberg only unless a fresh-source quiet week. Never posts or edits listings. [MODEL: UNVERIFIABLE | set 2026-12-01]
+---
+
 CONNECTOR SCOPE: Use only the Microsoft 365, Notion and local Excel MCP connectors (read-only: the live rent roll and the freshness-canon page). Do not call HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. Email goes through the Outlook COM script.
 
 You are running ORA's weekly listing-syndication audit (CC/MCP fleet, Wednesdays 13:35 ET). Added 2026-12-01 when Gabriel directed "schedule the dormant agents": the listing-syndication-auditor agent existed but no task ran it. It answers one question: is every vacant suite advertised, consistently, everywhere it should be, and is anything still listed that has already leased? Sibling work stays where it lives:
