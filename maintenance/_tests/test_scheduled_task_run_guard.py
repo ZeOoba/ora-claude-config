@@ -169,8 +169,6 @@ UNGUARDED_BACKLOG = {
     "ora-incentive-registry-refresh",            # emails a summary
     "ora-jackson-boe-prep-reminder",             # one-time reminder email
     "ora-loopnet-listings-sync",                 # git push
-    "ora-noi-opportunity-digest",                # emails the monthly digest
-    "ora-recovery-billing-monthly",              # emails a billing-check summary
     "ora-recovery-structure-audit-annual",       # emails an annual summary
     "ora-wicomico-reassessment-reminder",        # one-time reminder email
     # Added 2026-09-29. Registered (disabled, monthly, day 3) but its spec and script are
@@ -225,6 +223,18 @@ NO_SIDE_EFFECT_REVIEWED = {
 # Listing one is a claim that someone READ it and confirmed the claim precedes every
 # side effect. A NEW guarded task whose ordering is unverifiable FAILS until read.
 ORDERING_VERIFIED_BY_HAND = {
+    # Read by hand 2026-12-01 (new task, guard added before its first fire; Gabriel in-turn
+    # "Schedule the dormant agents next"). :13 is a HARD RULES prose line naming the send
+    # script, not an action. The sole claim is the STEP 0 line at :17, the run's first
+    # action. Steps 1-3 build a packet from local files and dispatch a read-only agent. The
+    # side effects are the STEP 4 report write at :41 and the STEP 5 probe and send at :53-54,
+    # all after the claim.
+    "ora-tax-appeal-scout": "claim@17 (STEP 0) precedes write@41 and send@54; :13 is prose",
+    # Read by hand 2026-12-01 (same change). :17 is HARD RULES prose. The sole claim is the
+    # STEP 0 line at :20. Steps 1-3 dispatch a read-only agent and apply the quiet-week rule.
+    # The side effects are the STEP 4 report write at :51 and the STEP 5 probe and send at
+    # :60-61, all after the claim.
+    "ora-listing-syndication-audit": "claim@20 (STEP 0) precedes write@51 and send@61; :17 is prose",
     # Read by hand 2026-11-25 (guard added the same day, Gabriel in-turn "Apply it here"): the
     # sole claim is the Step 0 line at :9, the run's first action. Step 1 (:18) only READS the
     # GitHub Support ticket in Chrome and never types or clicks anything that changes it. Step 2
