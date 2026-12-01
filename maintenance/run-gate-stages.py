@@ -23,7 +23,7 @@ runs the gate concurrently. While stages run, a heartbeat thread calls
 `block-sentinel.py renew --min-age-min 25` every --renew-every-sec. A REFUSED renew (exit 12) means
 the claim was lost to another run: it is recorded in the summary (claimLost) and the email.
 
-READ-ONLY toward the repo: it runs the commands it is given in --cwd and writes only under
+READ-ONLY toward the repo (except --fetch-origin, a plain fetch: no working-tree or local-branch changes): it runs the commands it is given in --cwd and writes only under
 --log-dir. It never sends mail, never touches a registry, never calls Notion.
 
 Usage:
@@ -32,7 +32,11 @@ Usage:
         [--package-json <path>] [--stage-timeout-min 20]
         [--sentinel-task T --sentinel-block B --sentinel-run-id R [--sentinel-period day|week|month]
          [--sentinel-script PATH] [--renew-every-sec 60] [--renew-min-age-min 25]]
-        [--run-date "Monday 2026-10-26"] [--origin-sha SHA] [--workbook-mtime TEXT]
+        [--run-date "Monday 2026-10-26"] [--origin-sha SHA] [--workbook-mtime TEXT] [--fetch-origin]
+
+Freshness: before the stages run, it records how far --cwd's HEAD is behind origin/main (as of the
+last fetch, or after `git fetch origin main` with --fetch-origin). A stale checkout adds a STALE
+CHECKOUT line to the email body and a suffix to the subject; it never changes the verdict.
 
 Writes <log-dir>/summary.json, <log-dir>/email-body.txt, <log-dir>/email-subject.txt and prints
 the summary JSON on stdout. Exit 0 = every stage passed; 1 = at least one stage did not pass
@@ -233,6 +237,31 @@ def verdict_of(results):
     return ("CLEAN" if not bad else "FAILING"), (bad[0]["stage"] if bad else None)
 
 
+def git_freshness(cwd, fetch=False, timeout=60):
+    """How far --cwd's HEAD is behind origin/main. A gate run on a stale checkout reports failures
+    that may already be fixed upstream (2026-12-01: 35 behind, #622 already pinned the failing test).
+    fetch=True runs `git fetch origin main` first (no working-tree or local-branch changes); without it the
+    count is as of the last fetch. Never raises: on any error behind is None and error says why."""
+    out = {"head": None, "behind": None, "fetched": bool(fetch), "error": None}
+
+    def g(*args):
+        return subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True,
+                              timeout=timeout, check=True).stdout.strip()
+    try:
+        out["head"] = g("rev-parse", "--short=8", "HEAD")
+        if fetch:
+            g("fetch", "-q", "origin", "main")
+        out["behind"] = int(g("rev-list", "--count", "HEAD..origin/main"))
+    except Exception as exc:  # not a repo, no origin/main, git missing, timeout
+        out["error"] = (getattr(exc, "stderr", "") or str(exc)).strip()[:300] or exc.__class__.__name__
+    return out
+
+
+def stale_suffix(freshness):
+    behind = (freshness or {}).get("behind")
+    return " (stale checkout, %d behind origin/main)" % behind if behind else ""
+
+
 def build_subject(run_date, first_bad):
     if first_bad is None:
         return "full gate CLEAN - %s" % run_date
@@ -250,6 +279,13 @@ def build_body(summary):
     if summary.get("workbookMtime"):
         L.append("Workbook mtime: %s" % summary["workbookMtime"])
     L.append("Full per-stage logs (untruncated): %s" % summary["logDir"])
+    fr = summary.get("freshness") or {}
+    if fr.get("behind"):
+        L.append("!! STALE CHECKOUT: HEAD %s is %d commit(s) behind origin/main%s. A failure below may "
+                 "already be fixed upstream; rerun on a current worktree before acting on it."
+                 % (fr.get("head"), fr["behind"], "" if fr.get("fetched") else " (as of last fetch)"))
+    elif fr.get("error"):
+        L.append("Checkout freshness unknown: %s" % fr["error"])
     hb = summary.get("heartbeat") or {}
     if hb.get("claimLost"):
         L.append("!! CLAIM LOST: block-sentinel refused a renewal (%s). Another fire may have run the gate "
@@ -296,6 +332,8 @@ def main(argv=None):
     ap.add_argument("--run-date", default="")
     ap.add_argument("--origin-sha", default="")
     ap.add_argument("--workbook-mtime", default="")
+    ap.add_argument("--fetch-origin", action="store_true",
+                    help="git fetch origin main before the freshness check (else: as of the last fetch)")
     a = ap.parse_args(argv)
 
     if not os.path.isdir(a.cwd):
@@ -311,6 +349,8 @@ def main(argv=None):
         except Exception as exc:
             print("cannot read package.json (%s): %s" % (fwd(a.package_json), exc), file=sys.stderr)
             return 2
+
+    freshness = git_freshness(a.cwd, fetch=a.fetch_origin)
 
     hb = None
     if a.sentinel_task and a.sentinel_block and a.sentinel_run_id:
@@ -342,8 +382,9 @@ def main(argv=None):
                           "failed": sum(r["status"] in ("FAIL", "TIMEOUT") for r in results),
                           "missing": sum(r["status"] == "MISSING" for r in results), "run": len(results)},
                "heartbeat": ({"renewals": hb.renewals, "claimLost": hb.claim_lost, "errors": hb.errors}
-                             if hb else None)}
-    subject = build_subject(a.run_date, first_bad)
+                             if hb else None),
+               "freshness": freshness}
+    subject = build_subject(a.run_date, first_bad) + stale_suffix(freshness)
     body = build_body(summary)
     summary["subject"] = subject
     summary["subjectFile"] = fwd(os.path.join(a.log_dir, "email-subject.txt"))
@@ -356,7 +397,7 @@ def main(argv=None):
     with open(os.path.join(a.log_dir, "summary.json"), "w", encoding="utf-8", newline="") as fh:
         json.dump(summary, fh, indent=2, sort_keys=True)
     keys = ("verdict", "firstFailingStage", "totals", "subject", "subjectFile", "bodyFile", "summaryFile",
-            "logDir", "heartbeat")
+            "logDir", "heartbeat", "freshness")
     sys.stdout.write(json.dumps({k: summary[k] for k in keys}, indent=2, sort_keys=True) + "\n")
     return 0 if verdict == "CLEAN" else 1
 
