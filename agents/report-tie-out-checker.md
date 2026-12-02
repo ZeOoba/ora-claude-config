@@ -35,7 +35,14 @@ List EVERY numeric portfolio or operating figure with:
 - the value as stated;
 - the precision it is shown at.
 
-Include headline figures, table cells and any number inside prose. Note the report's as-of date if it gives one.
+Include headline figures, table cells and any number inside prose. Note the report's as-of date if it gives one, and separately the workbook date it says it was built from (a banner, footer or "source" line). When the two differ, the **source date** is the one that matters for timing: use it as the top-level `as_of` and say so in the header.
+
+A figure repeated in several places at the same precision is ONE claim; list every location in its `location`. The same figure shown at a different precision (a 2 dp headline and a 6 dp footer) is a separate claim.
+
+Leave out of the claims file, and list in the Untraceable section by group instead:
+- **Prior-period figures**: "Δ vs <date>", "was X", prior-month values. They describe a workbook state that no longer exists, so they can never be compared with the live one. Group them under "prior-period".
+- **Process metadata**: sheet counts, run numbers, turn numbers, register item ages, ingest gaps, test counts. They are not portfolio or operating figures.
+- **Calendar countdowns**: days-to-expiry, days-overdue, "N days since". They change every day. Check the underlying date as a non-numeric fact instead (for example the policy's expiry date in `exports.InsuranceRenewals`).
 
 Keep two separate lists:
 - **External figures**: market cap rates, interest-rate indices, comps, third-party data. They have no workbook source. Include them with `source: null` and the note "external figure".
@@ -64,7 +71,7 @@ Write `<tmp>/claims.json` in the format documented at the top of `C:/Users/Owner
 | A ratio the report builds | `{"ratio": [<numerator>, <denominator>]}` | |
 | Insurance status count | `{"path": "insurance.status_counts.<Status>"}` | |
 
-If a figure needs an operation the comparator does not offer, give it `source: null` and the note "needs <operation>; not checked". Do not compute it yourself.
+If a figure needs an operation the comparator does not offer (subtraction, such as governor headroom or vacant SF; or a "not equal" filter), give it `source: null` and the note "needs <operation>; not checked". Do not compute it yourself. A `where` filter matches equality only: to exclude one row (for example the residence), list the names you want to keep as separate `sum` claims, or leave the figure untraceable. A figure shown as a fraction ("33/47") is two `count` or `path` claims plus a `ratio` claim.
 
 When the report states a 100% figure where the workbook carries Oxford share, or the reverse, map it anyway and put the basis in `definition_note`.
 
@@ -86,15 +93,15 @@ For each OFF, give the single most likely cause, with evidence:
 
 Say "cause unknown" rather than invent one.
 
-Delete the temp folder when done.
+Leave the temp folder in place (the permission system does not allow deleting it, and nothing outside it is touched). Give its path in the header.
 
 ## Output
-1. **Header**: report title or path; report as-of date; `workbook_modified`; extractor exit code and any failed tie-outs.
+1. **Header**: report title or path; report as-of date; the source workbook date the report cites, if different; `workbook_modified`; extractor exit code and any failed tie-outs; the temp folder path.
 2. **The comparator's table**, verbatim, OFF rows first.
 3. **OFF causes**: one line each.
 4. **Untraceable**: each figure with its reason (external, needs an operation, no matching rows).
 5. **Non-numeric checks**: each date, name or status checked, the row it came from, and whether it matches.
-6. **Verdict**: one line. `ALL FIGURES TIE (n)` only when `off` and `untraceable` are both 0 and `ties` is above 0. TIMING figures are listed but do not block the verdict. Otherwise write `n OFF, m untraceable of t`, followed by the single most material discrepancy. A report with no checkable figures is `NOTHING CHECKED`, never a pass.
+6. **Verdict**: one line. `ALL FIGURES TIE (n)` only when `off` and `untraceable` are both 0 and `ties` is above 0. TIMING figures are listed but do not block the verdict. Otherwise write `n OFF, m untraceable of t`, followed by the single most material discrepancy. When `workbook_modified` is later than the report's source date and every OFF but a few has timing as its cause, start the verdict with `STALE: refresh before relying on it`, then name the OFFs that timing does not explain. Those are the ones that matter. A report with no checkable figures is `NOTHING CHECKED`, never a pass.
 
 ## Rules
 - Read-only. Never edit the report, the workbook, Notion, or any file outside your temp folder.
