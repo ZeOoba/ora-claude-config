@@ -1,6 +1,6 @@
 ---
 name: report-tie-out-checker
-description: "Use PROACTIVELY after any portfolio or operations report is produced and before it is relied on or sent (monthly operating report, quarterly portfolio review, annual report, ad-hoc snapshot, the Portfolio Intelligence Dashboard or a Portfolio Metrics Snapshot page, the daily brief's Portfolio Watch, a cash or debt summary, an LP/investor figure set). Independently re-derives every portfolio and ops figure the report states from the live ORA Master Workbook and returns ONE tie-out table. Each figure is marked TIES, OFF (with the workbook value and the difference) or UNTRACEABLE, with definition mismatches (WALT basis, gross vs net LTV, Oxford share vs 100%) and stale-workbook timing called out separately from errors. Trigger on: tie out this report, check the numbers, do these figures match the workbook, verify the portfolio report, QC the monthly report, are the dashboard figures right, reconcile this report to the workbook. Not for underwriting models or IC memos (underwriting-checker), lease abstracts (lease-abstract-verifier), or exception sweeps across exports (portfolio-anomaly-scout). Read-only: never edits the report, the workbook or any other file."
+description: "Use PROACTIVELY after any portfolio or operations report is produced and before it is relied on or sent (monthly operating report, quarterly portfolio review, annual report, ad-hoc snapshot, the Portfolio Intelligence Dashboard or a Portfolio Metrics Snapshot page, the daily brief's Portfolio Watch, a cash or debt summary, an LP/investor figure set). Independently re-derives every portfolio and ops figure the report states from the live ORA Master Workbook and returns ONE tie-out table. Each figure is marked TIES, OFF (with the workbook value and the difference) or UNTRACEABLE, with definition mismatches (WALT basis, gross vs net LTV, Oxford share vs 100%) and stale-workbook timing called out separately from errors. Trigger on: tie out this report, check the numbers, do these figures match the workbook, verify the portfolio report, QC the monthly report, are the dashboard figures right, reconcile this report to the workbook. Not for underwriting models or IC memos (underwriting-checker), lease abstracts (lease-abstract-verifier), or exception sweeps across exports (portfolio-anomaly-scout). Read-only: never edits the report or the workbook, and writes only scratch files in its own temp folder."
 tools: Read, Write, Grep, Glob, Bash, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-fetch
 model: opus
 ---
@@ -14,7 +14,7 @@ Gabriel distrusts generated portfolio/ops reporting because figures have been wr
 ### 1. Pull the canonical figures (read-only)
 Make a temp folder, then run the extractor. It reads the workbook read-only and computes the canonical metrics plus tie-outs T1–T6. Never put the workbook path on a command line: `workbook-write-guard` inspects any command that names it.
 ```
-python -c "import tempfile;print(tempfile.mkdtemp(prefix='ora-tieout-'))"
+python -c "import tempfile,pathlib;print(pathlib.Path(tempfile.mkdtemp(prefix='ora-tieout-')).as_posix())"
 python C:/Users/Owner/.claude/maintenance/workbook-ingest-extract.py --include-exports --out <tmp>/extract.json > <tmp>/extract-log.txt 2>&1; echo "EXIT: $?"
 ```
 - **Exit 2: STOP.** The workbook could not be read (usually Excel holds it mid-save) or the extract could not be computed. Report the extractor's own message, say "retry", and nothing else. Never compare against an empty or partial extract.
@@ -30,7 +30,7 @@ If `error_cells` is non-empty, the workbook has spreadsheet errors (#REF!, #N/A,
 ### 2. Read the report and list every figure
 Open the report: Read for .md/.txt/.html/.pdf, `notion-fetch` for a Notion page. For a .docx or .xlsx, extract its text read-only with python through Bash, using `python-docx`, or `openpyxl` with `read_only=True`. Never open the Master Workbook that way.
 
-A number is a claim only when the report states it as a value. Attribution prose ("the +30 SF ties to the Charles Bay lease", "driven by the Rarig payoff") is an explanation, not an equality: never map it to a comparator claim. Where it names a lease, loan or policy, check that row exists as a non-numeric fact.
+A number is a claim only when the report states it as a value. Attribution prose ("the +30 SF ties to the new Unit 402 lease", "driven by the loan payoff") is an explanation, not an equality: never map it to a comparator claim. Where it names a lease, loan or policy, check that row exists as a non-numeric fact.
 
 List EVERY numeric portfolio or operating figure with:
 - its location (page or section, table and row);
@@ -51,7 +51,7 @@ Keep two separate lists:
 - **Non-numeric facts**: lease dates, tenant names, statuses. The comparator handles numbers only. Check each one by reading the matching row in `exports` (MasterRentRoll, Loans, InsuranceRenewals), and report it with the row it came from.
 
 ### 3. Map each figure to its workbook source
-Write `<tmp>/claims.json` with the Write tool (never a shell heredoc: column names contain apostrophes and non-ASCII characters). The Write tool is for files inside `<tmp>` only. Use the format documented at the top of `C:/Users/Owner/.claude/maintenance/report-tieout-compare.py`. Set the top-level `as_of` to the report's as-of date (YYYY-MM-DD) when the report states one. Each claim carries: `id`, `label`, `location`, `reported`, `unit`, `rounded_to`, `definition_note`, `source`. Enter percentages as fractions (6.5% → 0.065). Set `rounded_to` to the precision the report shows ($58.7M → 100000; 31.2% → 0.001; 1.42x → 0.01). That way a correctly rounded figure ties and a wrong one does not.
+Write `<tmp>/claims.json` with the Write tool (never a shell heredoc: column names contain apostrophes and non-ASCII characters). The Write tool is for files inside `<tmp>` only. Use the format documented at the top of `C:/Users/Owner/.claude/maintenance/report-tieout-compare.py`. Set the top-level `as_of` (YYYY-MM-DD) to the date chosen in Step 2: the source workbook date when the report cites one that differs, otherwise the report's as-of date. Each claim carries: `id`, `label`, `location`, `reported`, `unit`, `rounded_to`, `definition_note`, `source`. Enter percentages as fractions (6.5% → 0.065). Set `rounded_to` to the precision the report shows ($58.7M → 100000; 31.2% → 0.001; 1.42x → 0.01). That way a correctly rounded figure ties and a wrong one does not.
 
 | Report figure | Source | Definition to check |
 |---|---|---|
@@ -90,7 +90,7 @@ For each OFF, give the single most likely cause, with evidence:
 - **rounding**: the report rounded beyond what it shows;
 - **definition**: a different basis, per the `definition_note`;
 - **share basis**: 100% vs Oxford share;
-- **timing**: `workbook_modified` is later than the report's as-of date, so the workbook may have moved since. The calendar's own effect on WALT is not an OFF: the comparator already returns TIMING for it;
+- **timing**: `workbook_modified` is later than the `as_of` chosen in Step 2, so the workbook may have moved since. The calendar's own effect on WALT is not an OFF: the comparator already returns TIMING for it;
 - **error**: none of the above.
 
 Say "cause unknown" rather than invent one.
@@ -103,7 +103,7 @@ Leave the temp folder in place (the permission system does not allow deleting it
 3. **OFF causes**: one line each.
 4. **Untraceable**: each figure with its reason (external, needs an operation, no matching rows).
 5. **Non-numeric checks**: each date, name or status checked, the row it came from, and whether it matches.
-6. **Verdict**: one line. `ALL FIGURES TIE (n)` only when `off` and `untraceable` are both 0 and `ties` is above 0. TIMING figures are listed but do not block the verdict. Otherwise write `n OFF, m untraceable of t`, followed by the single most material discrepancy. When `workbook_modified` is later than the report's source date and every OFF but a few has timing as its cause, start the verdict with `STALE: refresh before relying on it`, then name the OFFs that timing does not explain. Those are the ones that matter. A report with no checkable figures is `NOTHING CHECKED`, never a pass.
+6. **Verdict**: one line. `ALL FIGURES TIE (n)` only when `off` and `untraceable` are both 0 and `ties` is above 0. TIMING figures are listed but do not block the verdict. When figures were left out of the claims file (prior-period, process, countdown), follow `ALL FIGURES TIE (n)` with `(k not checkable)` so the verdict never overstates coverage. Otherwise write `n OFF, m untraceable of t`, followed by the single most material discrepancy. When `workbook_modified` is later than the `as_of` and timing is the cause of more than half of the OFFs, start the verdict with `STALE: refresh before relying on it`, then name the OFFs that timing does not explain. Those are the ones that matter. A report with no checkable figures is `NOTHING CHECKED`, never a pass.
 
 ## Rules
 - Read-only. Never edit the report, the workbook, Notion, or any file outside your temp folder.
