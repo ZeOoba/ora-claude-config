@@ -1,7 +1,9 @@
 ---
 name: ora-broker-touch-cadence
-description: Monthly (2nd, 1:40 PM ET) broker relationship touch cadence — reads the Notion Broker Relationships DB, checks Outlook for recent contact, DRAFTS (never sends) personal pocket-listing check-ins to up to 5 brokers via Outlook COM .Save(); summary to ggoldberg only. Draft-only by design (Hard Invariant 1). Serves acquisition velocity (priority #1); Gabriel-ratified G4b 2026-07-16. v1.3. Re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn). [MODEL: UNVERIFIABLE | checked 2026-10-30]
+description: Monthly (2nd, 1:40 PM ET) broker touch cadence: reads Notion Broker Relationships, checks Outlook for recent contact, DRAFTS (never sends) pocket-listing check-ins to up to 5 brokers via Outlook COM .Save(); summary to ggoldberg only. Draft-only (Hard Invariant 1). G4b 2026-07-16. v1.3. Re-enabled 2026-12-01 (Gabriel in-turn). [MODEL: claude-sonnet-5 | checked 2026-12-01]
 ---
+
+CONNECTOR SCOPE: Use only the Notion connector (read-only: the Broker Relationships DB) and the Microsoft 365 connector (read-only: outlook_email_search for last-contact checks). Do not call HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. Drafts are saved and the summary is sent through the Outlook COM scripts, not a connector.
 
 ORA Broker Relationship Touch Cadence (v1.3, Gabriel-ratified G4b 2026-07-16; v1.1/v1.2 fixes Gabriel-directed 2026-09-19; v1.3 buy-box text 2026-11-03)
 
