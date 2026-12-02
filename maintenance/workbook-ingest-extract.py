@@ -12,7 +12,11 @@ INVOKE WITHOUT NAMING THE WORKBOOK on the command line (default path below, over
 with ORA_WORKBOOK_PATH): `python maintenance/workbook-ingest-extract.py`. A command
 that names the master workbook is inspected by workbook-write-guard.
 
-EXIT: 0 = all tie-outs pass | 1 = at least one tie-out failed | 2 = could not read.
+EXIT: 0 = all tie-outs pass | 1 = at least one tie-out failed | 2 = could not read the
+workbook ("COULD NOT READ", e.g. a lock: retry) or could not compute from it ("COULD NOT
+COMPUTE", e.g. a renamed header: a retry fails the same way, so report it, do not loop).
+`--include-exports` (opt-in, 2026-12-01) adds `exports` and `error_cells` for the
+report-tie-out-checker; without it the output is unchanged.
 Stdout ends with a RESULT_JSON= line. `--out FILE` also writes the full JSON.
 Stdlib + openpyxl (read-only). ASCII-only.
 """
@@ -113,7 +117,15 @@ def main(argv):
     path = os.environ.get("ORA_WORKBOOK_PATH") or DEFAULT_PATH
     out_file = None
     if "--out" in argv:
-        out_file = argv[argv.index("--out") + 1]
+        i = argv.index("--out") + 1
+        if i >= len(argv) or argv[i].startswith("--"):
+            print("COULD NOT COMPUTE: --out needs a file path")
+            return 2
+        out_file = argv[i]
+    # Opt-in (2026-12-01, report-tie-out-checker): also emit the export-tab rows the totals
+    # are computed from, so a checker can re-derive any report figure. Off by default so
+    # ora-master-workbook-ingest's JSON is unchanged.
+    include_exports = "--include-exports" in argv
     try:
         import openpyxl
         stat = os.stat(path)
@@ -150,6 +162,24 @@ def main(argv):
     except Exception as exc:  # noqa: BLE001 -- any read failure is exit 2, never a guess
         print("COULD NOT READ workbook: %s: %s" % (type(exc).__name__, exc))
         return 2
+
+    # A required column that is missing, renamed or holds an error literal in its header would
+    # otherwise read as 0 everywhere (num(None) == 0) and pass T4 with DSCR 0.0 and exit 0
+    # (review 2026-12-02). Stop instead: exit 2, COULD NOT COMPUTE.
+    required = {
+        "EXPORT_PropertyNOI": (noi, ("#", "Property", "Oxford Own%", "Oxford Value",
+                                     "Gross Income (Oxford)", "Oxford NOI (scenario-adj)",
+                                     "Debt Svc (Oxford)")),
+        "EXPORT_Loans": (loans, ("Loan Name", "Role", "Outstanding Balance (Deployed")),
+        "EXPORT_Loans_Internal": (internal, ("Loan Name", "Current Balance")),
+        "EXPORT_CashBalanceSummary": (cash, ("Entity / LLC", "Current Cash Balance")),
+    }
+    for tab, (rows, cols) in required.items():
+        keys = set().union(*(r.keys() for r in rows)) if rows else set()
+        missing = [c for c in cols if not any(k == c or (c.endswith("(Deployed") and k.startswith(c))
+                                              for k in keys)]
+        if rows and missing:
+            raise ValueError("%s is missing required column(s) %s" % (tab, ", ".join(missing)))
 
     ties = {}
     rr, unmapped_src = master_to_records(master_rows)
@@ -274,6 +304,51 @@ def main(argv):
     }
     failed = [k for k, v in ties.items() if not v["pass"]]
     result["failed_tie_outs"] = failed
+    if include_exports:
+        # Each table carries exactly the rows its tie-out sums, so an unfiltered sum over an
+        # export can never pick up a TOTAL/subtotal row (review C3). MasterRentRoll = the
+        # mapped SOURCE rows (what Property NOI's SUMIFS reads and T5 sums); RentRoll = the flat
+        # EXPORT tab's mapped rows. Both, because T5b exists for when they differ.
+        result["exports"] = {
+            "PropertyNOI": props,
+            "RentRoll": [r for r in rr_export
+                         if str(r.get("Property", "")).strip().lower() in RR_TO_NOI_LINE],
+            "MasterRentRoll": rr,
+            "Loans": [r for r in loans if r.get("Role") in ("Borrower", "Lender")],
+            "Loans_Internal": [r for r in internal
+                               if "Current Balance" in r and str(r.get("Loan Name", "")).strip()
+                               and not str(r.get("Loan Name", "")).startswith("PORTFOLIO")],
+            "CashBalanceSummary": cash_rows,
+            "InsuranceRenewals": ins}
+        # num() reads an Excel error cell as 0, so a broken input can move DSCR/value/LTV with
+        # every tie-out still passing (review C4b). List every error cell in the rows the
+        # metrics are computed from; report-tieout-compare.py refuses path claims while any exist.
+        excel_errors = {"#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A",
+                        "#GETTING_DATA", "#SPILL!", "#CALC!", "#FIELD!", "#BLOCKED!",
+                        "#UNKNOWN!", "#CONNECT!", "#BUSY!"}
+        id_cols = ("Property", "Loan Name", "Entity / LLC", "RowID", "Tenant Name", "Loan / Property")
+        # Scan the RAW tables, before any filter: an error in a filter column ("#", Property,
+        # Role) drops the row from the totals without leaving it in any filtered list
+        # (review round 3: DSCR 8.0 instead of 4.43 with error_cells empty).
+        hdr_i = next((i for i, r in enumerate(master_rows) if r and str(r[0]).strip() == "Property"), None)
+        master_raw = []
+        if hdr_i is not None:
+            mh = [str(h).strip() if h is not None else "" for h in master_rows[hdr_i]]
+            master_raw = [dict(zip(mh, r)) for r in master_rows[hdr_i + 1:] if r]
+        errs, seen = [], set()
+        for tname, rows in (("PropertyNOI", noi), ("Master Tenant Rent Roll", master_raw),
+                            ("RentRoll", rr_export), ("Loans", loans), ("Loans_Internal", internal),
+                            ("CashBalanceSummary", cash), ("InsuranceRenewals", ins),
+                            ("MonthlyChecklist", chk)):
+            for r in rows:
+                label = next((r[k] for k in id_cols if r.get(k) not in (None, "")), None)
+                for k, v in r.items():
+                    if isinstance(v, str) and v.strip().upper() in excel_errors:
+                        key = (tname, str(label), k, v.strip())
+                        if key not in seen:
+                            seen.add(key)
+                            errs.append({"table": tname, "row": label, "column": k, "value": v.strip()})
+        result["error_cells"] = errs
     if out_file:
         with open(out_file, "w", encoding="utf-8") as fh:
             json.dump(result, fh, indent=2, default=str)
@@ -290,4 +365,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Exception as exc:  # noqa: BLE001 -- exit 1 means "a tie-out failed"; a crash is 2
+        print("COULD NOT COMPUTE: %s: %s" % (type(exc).__name__, exc))
+        code = 2
+    sys.exit(code)
