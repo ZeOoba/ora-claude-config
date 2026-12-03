@@ -69,9 +69,9 @@ def build(path, sepich_rent_delta=0.0, drop_from_export=False):
     wb.save(path)
 
 
-def run(path):
+def run(path, *args):
     env = dict(os.environ, ORA_WORKBOOK_PATH=path)
-    p = subprocess.run([sys.executable, SCRIPT], env=env, stdout=subprocess.PIPE,
+    p = subprocess.run([sys.executable, SCRIPT, *args], env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     out = p.stdout.decode("utf-8", "replace")
     res = None
@@ -127,6 +127,131 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(rc, 1, out)
             self.assertEqual(res["tie_outs"]["T5_rentroll_to_noi"]["unmapped_rent_roll_properties"],
                              ["999 new place"])
+
+    def test_default_output_carries_no_exports_key(self):
+        # ora-master-workbook-ingest reads this JSON; the opt-in flag must not change it.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            rc, out, res = run(path)
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn("exports", res)
+
+    def test_include_exports_emits_the_rows_behind_the_totals(self):
+        # report-tie-out-checker (2026-12-01) re-derives report figures from these rows.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            rc, out, res = run(path, "--include-exports")
+            self.assertEqual(rc, 0, out)
+            ex = res["exports"]
+            self.assertEqual(sorted(ex), ["CashBalanceSummary", "InsuranceRenewals", "Loans",
+                                          "Loans_Internal", "MasterRentRoll", "PropertyNOI", "RentRoll"])
+            self.assertEqual([r["Property"] for r in ex["PropertyNOI"]], ["A", "B (50%)", "Sepich"])
+            self.assertEqual(ex["Loans"][0], {"Loan Name": "X", "Role": "Borrower",
+                                              "Outstanding Balance (Deployed)": 900000.0})
+            # MasterRentRoll = the mapped SOURCE rows T5 sums (subtotal/total rows excluded).
+            self.assertEqual(len(ex["MasterRentRoll"]), 5)
+            self.assertNotIn("PORTFOLIO TOTAL", [r["Property"] for r in ex["MasterRentRoll"]])
+            # Defaults still present alongside.
+            self.assertEqual(res["failed_tie_outs"], [])
+
+    def test_include_exports_also_lands_in_the_out_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            out_json = os.path.join(d, "x.json")
+            rc, out, _ = run(path, "--include-exports", "--out", out_json)
+            self.assertEqual(rc, 0, out)
+            with open(out_json, encoding="utf-8") as fh:
+                self.assertIn("exports", json.load(fh))
+
+    def test_exports_carry_only_the_rows_the_tie_outs_sum(self):
+        # Review C3: a total row in an exported table double-counts any unfiltered sum.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            wb = openpyxl.load_workbook(path)
+            wb["EXPORT_Loans_Internal"].append(["PORTFOLIO TOTAL", 600000.0])
+            wb["EXPORT_Loans"].append(["TOTAL", None, 800000.0])
+            wb["EXPORT_RentRoll"].append(["PORTFOLIO TOTAL", "", 5000, 999999.0, None, "", None])
+            wb.save(path)
+            rc, out, res = run(path, "--include-exports")
+            ex = res["exports"]
+            self.assertEqual([r["Loan Name"] for r in ex["Loans_Internal"]], ["I1"])
+            self.assertEqual([r["Loan Name"] for r in ex["Loans"]], ["X", "3883 from Oxford", "L"])
+            self.assertNotIn("PORTFOLIO TOTAL", [r["Property"] for r in ex["RentRoll"]])
+            self.assertEqual(len(ex["RentRoll"]), 5)
+
+    def test_failure_after_the_read_exits_2_never_1(self):
+        # Review C2: exit 1 means "a tie-out failed", so a crash must not use it.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            wb = openpyxl.load_workbook(path)
+            wb["Master Tenant Rent Roll"]["A2"] = "Prop"  # no 'Property' header row any more
+            wb.save(path)
+            rc, out, res = run(path)
+            self.assertEqual(rc, 2, out)
+            self.assertIsNone(res)
+            self.assertIn("COULD NOT COMPUTE", out)
+
+    def test_out_flag_without_a_path_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            rc, out, _ = run(path, "--out")
+            self.assertEqual(rc, 2, out)
+
+
+    def test_include_exports_lists_spreadsheet_error_cells(self):
+        # Review C4b: num() reads "#REF!" as 0, so DSCR can be wrong with every tie-out passing.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            wb = openpyxl.load_workbook(path)
+            wb["EXPORT_PropertyNOI"]["G4"] = "#REF!"   # Sepich Debt Svc (Oxford)
+            wb["EXPORT_RentRoll"].append(["Banwick", "#105 Tenant", 10, 1.0, None, "Active", None])
+            wb.save(path)
+            rc, out, res = run(path, "--include-exports")
+            self.assertEqual(res["error_cells"],
+                             [{"table": "PropertyNOI", "row": "Sepich", "column": "Debt Svc (Oxford)", "value": "#REF!"}])
+            rc, out, res = run(path)
+            self.assertNotIn("error_cells", res)  # default output unchanged
+
+
+    def test_error_cells_found_even_when_they_knock_a_row_out_of_the_totals(self):
+        # Review round 3: "#REF!" in Property NOI's "#" column dropped the row from props
+        # before the scan, so DSCR moved with error_cells empty. Scan the raw tables.
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path)
+            wb = openpyxl.load_workbook(path)
+            wb["EXPORT_PropertyNOI"]["A4"] = "#REF!"          # Sepich's "#"
+            wb["EXPORT_MonthlyChecklist"]["B3"] = "#N/A"      # checklist OCT
+            wb["Master Tenant Rent Roll"]["A4"] = "#REF!"    # a source-tab property cell
+            wb.save(path)
+            rc, out, res = run(path, "--include-exports")
+            got = {(e["table"], e["column"], e["value"]) for e in res["error_cells"]}
+            self.assertIn(("PropertyNOI", "#", "#REF!"), got)
+            self.assertIn(("MonthlyChecklist", "OCT", "#N/A"), got)
+            self.assertIn(("Master Tenant Rent Roll", "Property", "#REF!"), got)
+
+
+    def test_missing_or_errored_required_column_exits_2_not_a_silent_zero(self):
+        # Review round 4: a "#REF!" header (or a renamed one) made DSCR 0.0 with exit 0.
+        for sheet, cell in (("EXPORT_PropertyNOI", "F1"), ("EXPORT_Loans", "B1"),
+                            ("EXPORT_CashBalanceSummary", "B1")):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "m.xlsx")
+                build(path)
+                wb = openpyxl.load_workbook(path)
+                wb[sheet][cell] = "#REF!"
+                wb.save(path)
+                rc, out, res = run(path)
+                self.assertEqual(rc, 2, (sheet, out))
+                self.assertIsNone(res)
+                self.assertIn("COULD NOT COMPUTE", out)
 
     def test_missing_file_exits_2_never_zeros(self):
         rc, out, res = run(os.path.join(tempfile.gettempdir(), "does-not-exist-ora.xlsx"))
