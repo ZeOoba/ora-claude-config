@@ -822,7 +822,9 @@ ora-loopnet-listings-sync, so stay well inside the pace.
           = {"<site>": {"next": "<cluster>", "finds": [<new finds per run, newest last, at
           most 8>]}}. Absent or unreadable = start at the first cluster with an empty history
           (say so in the R5b receipt; not a failure). After the pass set `next` to the first
-          cluster not reached and append this run's new-find count. When a site's `finds` holds
+          cluster not reached (after the last cluster, wrap to the first) and append this
+          run's new-find count, only for a site that actually loaded this run; a site that was
+          blocked, signed in or never opened (no browser pane) keeps its history unchanged. When a site's `finds` holds
           8 counts that are all 0, report `R5b RETIRE CANDIDATE: <site>` in §7c; retiring it is
           a spec edit for Gabriel, never done by the run. Same HARD LIMITS and ≥20 s pacing as above; a block page stops
           that site for the run. Ledger line per site: clusters loaded · cards read · new finds ·
