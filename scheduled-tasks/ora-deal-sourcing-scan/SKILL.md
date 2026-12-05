@@ -11,7 +11,8 @@ listings this scan never logged). STEP 1B-A adds Moody's CRE Marketplace and Bre
 loadable logged-out the same day, on their own rotating cap of ≤ 6 loads per site (receipt R5b), so the 30-load
 R5 cap and broker-direct coverage are unchanged. NO RCT VALUE, SCORE, WEIGHT, FLOOR %, TIER
 THRESHOLD OR GOVERNOR CHANGED. Testable: R5b new finds per run, and the share of those that reach
-T1/T2, over the next 8 runs; retire a site whose 8-run new-find count is 0.
+T1/T2, over the next 8 runs; a site whose last 8 stored new-find counts are all 0 is
+reported as a retire candidate (R5b state file).
 
 v2.18 — CONFLICT CHECK + CHROME DETAIL PULL; v4.53 CONSUMER NOTES (2026-11-14, Gabriel in-turn
 ratification, Investment Candidates open-decisions batch; PATCH proposal
@@ -759,7 +760,7 @@ detail page. The browser pane (mcp__Claude_Browser__*) reads all three. Run it y
 after the text scouts return and before gating.
 SETUP: resize_window 1280x900 FIRST and confirm `window.innerWidth` > 0 (a fresh pane is
 0x0 and renders nothing). If the browser tools are absent or a permission prompt blocks
-them with nobody attending: R5/R6/R7 = FAILED ("no browser pane this session"), every
+them with nobody attending: R5/R5b/R6/R7 = FAILED ("no browser pane this session"), every
 affected market-family goes to §7c, and the run CONTINUES text-only — never substitute
 curl/WebFetch against a 403 and never look for another route around a block.
 HARD LIMITS (all sub-steps): public, logged-out pages ONLY. Never log in, never create an
@@ -812,11 +813,18 @@ ora-loopnet-listings-sync, so stay well inside the pace.
           SIGNED-OUT CHECK: before reading a site, confirm the page shows no signed-in session
           (no account avatar, "My account" or "Log out" menu). If it does, stop that site for
           the run and name it in §7c; never sign out on the user's behalf.
-          ROTATION: up to 3 clusters per run for each site (the first cluster also pays for
-          setting the site's filters; later ones usually take a pan plus one search), in cluster
-          order, starting where the previous run's ledger line `R5b next=<cluster>` stopped. The
-          per-site cap of 6 governs; a cluster not reached becomes the next run's `next=`, so
-          every cluster is covered about every four weeks. Same HARD LIMITS and ≥20 s pacing as above; a block page stops
+          ROTATION: clusters in target-markets.json order, as many per site as its 6 loads
+          allow. Opening a site and setting its filters takes about 4 loads and each further
+          cluster about 2, so expect 2 clusters per site per run and every cluster about every
+          six weeks. STATE FILE (read before the first R5b load, written at the end of the R5b
+          pass; outside every git checkout, like the STEP 0c file):
+          C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-r5b-rotation.json
+          = {"<site>": {"next": "<cluster>", "finds": [<new finds per run, newest last, at
+          most 8>]}}. Absent or unreadable = start at the first cluster with an empty history
+          (say so in the R5b receipt; not a failure). After the pass set `next` to the first
+          cluster not reached and append this run's new-find count. When a site's `finds` holds
+          8 counts that are all 0, report `R5b RETIRE CANDIDATE: <site>` in §7c; retiring it is
+          a spec edit for Gabriel, never done by the run. Same HARD LIMITS and ≥20 s pacing as above; a block page stops
           that site for the run. Ledger line per site: clusters loaded · cards read · new finds ·
           `next=<cluster>`. New finds join the candidate list exactly like Crexi finds; a card
           already found elsewhere is read only for DOM / listed date. Not added, by design:
@@ -1671,7 +1679,8 @@ Body order:
          receipt line is a defect in the run, not a quiet week.
       7b SOURCE COVERAGE MATRIX — eleven clusters (one row per target-markets.json cluster) × F1 Yardi / F2 Crexi+LoopNet / F3 required
          broker-direct: each cell `N listings` · `0 (verified loaded)` · `blocked` ·
-         `JS shell — not read` · `not tried`. Compact table.
+         `JS shell — not read` · `not tried`. Compact table. R5b finds count in the F2
+         cell, marked `+N R5b`; a cluster R5b did not reach this run is not a gap.
       7c TRUE COVERAGE GAPS — anything that should have been read and was not: every
          non-green matrix cell, any FAILED receipt, T1 rows without a photo check,
          PROVISIONAL rows logged unresolved, carry-forward entries abandoned after 3 runs,
