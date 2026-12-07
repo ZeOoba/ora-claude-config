@@ -83,7 +83,7 @@ Government/exempt; institutional owners via scripts/institutional_owners.py -
 the CANONICAL exclusion module (import screen_owner / screen_mail /
 ora_never_call; run on BOTH owner fields AND mail fields). Doctrine:
 'EXCLUDE' = drop; 'VERIFY' = keep + flag VERIFY-INSTITUTIONAL and adjudicate
-before outreach - never silently drop on a weak token (the DUKE COMBINED
+before outreach - never silently drop on a weak token (the bare-DUKE
 lesson), and never let fund-style names through (the G&I XI lesson; module
 catches fund morphology generically). Append newly caught aliases to the
 module's TIER1/TIER2 tables with a dated note. Also exclude: value band
@@ -91,8 +91,8 @@ outside ~$250K-$8.5M; never-call counterparties (ora_never_call 'NEVER-CALL'
 tier = live/former deal counterparties — drop); parcels already in the ORA
 pipeline (Notion Acquisition Pipeline bcfe4a03). ORA/affiliate matches
 (ora_never_call 'ORA-SELF': Oxford*, Goldberg, FJ&S incl. FJS) are KEPT and
-flagged ORA-AFFILIATED — NEVER dropped, per Gabriel 2026-06-10 (the Oxford
-Campus I mail-name false positive proved silent drops unsafe). No outreach
+flagged ORA-AFFILIATED — NEVER dropped, per Gabriel 2026-06-10 (an Oxford-named
+third-party mail-name false positive proved silent drops unsafe). No outreach
 to flagged rows without principal adjudication.
 
 ### 4. Calibrate empirically - never guess
