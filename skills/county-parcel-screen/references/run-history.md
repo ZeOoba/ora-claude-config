@@ -35,6 +35,7 @@ comparable, which is the failure these three runs hit.
 
 One owner holding several adjacent parcels on one old deed is ONE relationship
 and ONE phone call, but v1.2 scored it as N independent rows. All three
-2026-09-18 runs hit this and all three flagged it unresolved: Franklin ([owner redacted] 2 parcels / 46,000 SF, [owner redacted] 3, [owner redacted] 4), Howard ([address redacted]
-3 parcels / [amount redacted] SF on one deed liber), Jackson ([owner redacted] 4 contiguous parcels
-/ ~[amount redacted] SF — "seven names collapse to roughly four conversations").
+2026-09-18 runs hit this and all three flagged it unresolved: Franklin (Leads
+L-01, L-02 and L-03, each a multi-parcel owner), Howard (Lead L-04, one deed
+liber), Jackson (Lead L-08, contiguous parcels — "seven names collapse to
+roughly four conversations").
