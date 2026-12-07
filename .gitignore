@@ -161,6 +161,9 @@ obsidian-fleet-mirror/session-state.d/
 # v2.0 (portfolio.json untracked in oxford-command-center). Load-bearing for both; per-file, no glob.
 !/scheduled-tasks/_shared/snapshot-guard.py
 !/scheduled-tasks/_shared/test-snapshot-guard.py
+# (2026-12-01) PSA contract-clock arithmetic for ora-deal-aging-sla STEP 3f. Per-file, no glob.
+!/scheduled-tasks/_shared/deal-clock.py
+!/scheduled-tasks/_shared/test-deal-clock.py
 # Verbatim retired v1.x sections both v2.0 specs cite (worktree, auto-commit, auto-push).
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/2026-11-12_retired-sections.md

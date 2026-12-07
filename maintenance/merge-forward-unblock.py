@@ -36,7 +36,7 @@ REFUSES (exit 2, nothing touched) when:
      origin/<canonical> -- i.e. it is not superseded and archiving it would move the
      only copy;
   - a `--restore` path is not tracked-and-dirty, or differs from origin/<canonical>
-     by anything beyond `--ignore-json-keys` (default `ts`). Restoring discards local
+     by anything beyond `--ignore-json-keys` (default `ts,registries`). Restoring discards local
      content, so it is allowed only for a machine-written stamp difference.
   All checks run BEFORE the first write, and refusal is all-or-nothing.
 
@@ -55,15 +55,13 @@ import sys
 
 DEFAULT_REPO = r"C:\Users\Owner\.claude"
 DEFAULT_CANONICAL = "main"
-# The live 2026-09-14 blocker set, from checkout-merge-forward-last-run.json.
-DEFAULT_UNTRACKED = (
-    "maintenance/headless/ora_headless_lib.py",
-    "maintenance/headless/run-check.py",
-    "maintenance/headless/test-ora-headless-lib.py",
-    "maintenance/headless/register-headless-checks.ps1",
-)
+# No default untracked drafts. The 2026-09-14 set (maintenance/headless/*) is tracked on main
+# now, so defaulting to it made every bare CLI run REFUSE (2026-12-01). Name drafts explicitly.
+DEFAULT_UNTRACKED = ()
 DEFAULT_RESTORE = ("maintenance/_state/fleet-heartbeat.json",)
-DEFAULT_IGNORE_JSON_KEYS = ("ts",)
+# The heartbeat is machine-written: besides `ts` it carries registries.<fleet>.sha256 (and path),
+# which drift on every registry change. A difference anywhere else still REFUSES.
+DEFAULT_IGNORE_JSON_KEYS = ("ts", "registries")
 SYNCED = ("MERGED", "NOOP_CLEAN")
 IN_PROGRESS_REFS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")
 IN_PROGRESS_PATHS = ("rebase-merge", "rebase-apply", "sequencer", "BISECT_START")
@@ -308,7 +306,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     r = unblock(a.repo,
-                untracked=a.untracked or DEFAULT_UNTRACKED,
+                untracked=a.untracked if a.untracked is not None else DEFAULT_UNTRACKED,
                 restore=a.restore if a.restore is not None else DEFAULT_RESTORE,
                 ignore_json_keys=tuple(k for k in a.ignore_json_keys.split(",") if k),
                 canonical=a.canonical, state_file=a.state_file, dry_run=a.dry_run)
