@@ -1,0 +1,70 @@
+---
+name: ora-cc-weekly-data-refresh
+description: Weekly (Mon 10:25 ET) Oxford Command Center data refresh, chained in dependency order in the shared checkout: lease events -> AR import (A.R. Reports copy + ar-import-headless) -> HubSpot/Notion acq sync -> lease market ingest+compute only when a newer CoStar file exists -> encrypted warehouse backup (skips until BACKUP_KEY_HEX/BACKUP_DIR are set) -> live server restart -> /api/health feed read. Absorbs paused ora-ar-feed-sweep + ora-cc-acq-sync-weekly. Emails ggoldberg only on a failed step or a feed still stale. Approved by Gabriel 2026-12-02. [MODEL: UNVERIFIABLE | set 2026-12-02]
+---
+
+CONNECTOR SCOPE: no connectors. Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. HubSpot and Notion are reached only by the repo script in Step 3 using tokens in the checkout's .env; email goes only through the Outlook COM script.
+
+# ora-cc-weekly-data-refresh: Oxford Command Center weekly data refresh
+
+You are refreshing the data the Oxford Command Center serves. Unattended: no human is watching. Follow every step; do not improvise beyond what is written. Approved by Gabriel Goldberg 2026-12-02. Plan of record: the artifact "Command Center Data Refresh" (https://claude.ai/artifact/Jp1ToVbS5yuVKL337Lm8gM).
+
+## Fixed facts
+- REPO = `C:\Users\Owner\oxford-command-center` (the shared checkout on `main`; its gitignored `data/` and `.env` are the real data the live server reads). Run every command below FROM REPO with `npx tsx ...` exactly as written.
+- LIVE server = `http://127.0.0.1:8911` (Windows tasks ORA-LiveCC-server/web, supervised by `C:\Users\Owner\ora-live\run-live.ps1`, which points OVERLAY_PATH and PROPERTY_FINANCIALS_DIR at REPO\data).
+- SEND = `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1"` (the SOLE send path). TO `ggoldberg@oxfordra.net` ONLY, never cc anyone.
+
+## Hard limits
+- Never run git commands that change state (no pull, checkout, stash, add, commit, reset). Never edit a tracked file. Never print, echo or copy `.env` contents or any token; check a key's presence only with `grep -q '^KEY=.' .env`.
+- OneDrive: READ-only from `Business\A.R. Reports\` and the CoStar intake folder; the only OneDrive write allowed is the backup into BACKUP_DIR (Step 5).
+- Never fabricate a count or a status. Quote script output lines verbatim. If output is missing or in an unexpected format, say so and add it to QUESTIONS FOR GABRIEL.
+- A step's failure does not stop the later steps unless a step says so. Record each step as OK / SKIPPED (reason) / FAILED (exit code + the error lines verbatim).
+
+## Step 0: run date and claim
+1. Compute the run date ONCE: `date '+%A %Y-%m-%d'`. Reuse that exact value everywhere; its date part (YYYY-MM-DD) fills every date slot.
+2. Claim the shared data surface (Steps 1-2 write `data/overlay.json` and `data/snapshots/portfolio.json`):
+   `python C:/Users/Owner/.claude/hooks/lib/claim_work.py claim sched-oxford-command-center-data "ora-cc-weekly-data-refresh <date>: lease events + AR import" --paths C:/Users/Owner/oxford-command-center/data/overlay.json C:/Users/Owner/oxford-command-center/data/snapshots/portfolio.json`
+   Exit 3 = another live claim exists: do NOT force it. Mark Steps 1-2 SKIPPED ("data surface claimed by another session: <the holder line it printed>") and continue with Step 3.
+3. Guard: if `REPO\scripts\ar-import-headless.ts` or `REPO\scripts\import-lease-events.ts` is missing, mark that step FAILED ("script missing") rather than improvising.
+
+## Step 1: lease events
+`npx tsx scripts/import-lease-events.ts` - record the exit code and its summary lines.
+
+## Step 2: AR aging
+1. Copy every `*.xlsx` from `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\` into `REPO\data\ar\inbox\` (create it if absent; COPY only, overwrite same-named files; never move or modify the source). Record how many files and the newest file's modified date.
+2. `npx tsx scripts/ar-import-headless.ts` - exit 0 = success (per-file quarantines are logged, not fatal; quote each quarantine reason verbatim); exit 1 = the overlay write failed: that is a FAILED headline, never a quiet line.
+3. Release the claim: `python C:/Users/Owner/.claude/hooks/lib/claim_work.py release sched-oxford-command-center-data` (only if Step 0 acquired it).
+Note: a delinquency export lists only currently delinquent tenants, so paid-off tenants keep an old as-of date and can hold the app's ar-stale gate on. If Step 7 shows the `ar` feed stale while Step 2.1's newest file is recent, say that stragglers are the likely cause and point Gabriel to the straggler check in `C:\Users\Owner\.claude\scheduled-tasks\ora-ar-feed-sweep\SKILL.md` Step 2.5. Do not edit or clear any tenantArrears record.
+
+## Step 3: acquisition pipeline sync
+`npx tsx scripts/acq-sync.ts` (no flags). Quote its per-source lines (`acq-sync <HubSpot|Notion>: ...` or a line naming a skipped/failed source) and the exit code. Known meanings to pass on when they apply, nothing beyond: "migration(s) behind this code" = the live warehouse needs migrating (Gabriel's call); "TOKEN not configured" = REPO .env lacks that token.
+
+## Step 4: lease market (only when a new CoStar file exists)
+1. Intake folder: `C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\lease-market-intake\costar\` (files *.xlsx / *.csv).
+2. Read the current `leaseMarket` feed's `lastAt` from `curl -s -m 60 http://127.0.0.1:8911/api/health` (`feeds[]` entry with id `leaseMarket`).
+3. If no intake file is modified AFTER that `lastAt` date (or the folder is empty/missing): mark SKIPPED ("no CoStar export newer than <lastAt>"). Do NOT run ingest or compute: re-ingesting the same file can mark listings missing, and a compute alone would make stale data read fresh.
+4. Otherwise run `npm run lease-market:ingest` and, only if it exits 0, `npm run lease-market:compute`. Quote the per-file lines and the final summary line of each.
+
+## Step 5: warehouse backup
+1. If `grep -q '^BACKUP_KEY_HEX=.' .env` fails OR `grep -q '^BACKUP_DIR=.' .env` fails: mark SKIPPED ("BACKUP_KEY_HEX/BACKUP_DIR not set in REPO .env; Gabriel must add them") and continue. Never generate a key and never write .env.
+2. Otherwise `npm run backup`; exit 0 only when the snapshot passed integrity_check and row counts matched. Quote its final lines.
+
+## Step 6: restart the live server (so it serves the new overlay)
+The live server loads overlay.json into memory only at startup, so new AR/lease data is not served until it restarts. Only if Step 1 or Step 2 ran (OK): run `pwsh -NoProfile -File C:/Users/Owner/ora-live/restart-task.ps1 -Role server`. Do NOT run rebuild-live.ps1 (that deploys new code, which is Gabriel's call). Then poll `C:\Windows\System32\curl.exe -s -o NUL -w "%{http_code}" --max-time 8 http://127.0.0.1:8911/api/snapshot` every 20 s for up to 15 minutes until it returns 200. If it never does: FAILED ("live server not healthy after restart") and quote the last 10 lines of `C:\Users\Owner\ora-live\server.log`. If Steps 1-2 were both skipped, mark SKIPPED.
+
+## Step 7: freshness read
+`curl -s -m 60 http://127.0.0.1:8911/api/health` and read `feeds[]`. For every feed whose status is `stale` or `missing`, record: label, ageDays / maxAgeDays, and its `fix` text verbatim. Known-by-design: the `dailyBrief` feed reads `missing` on the live server because it looks for brief-health.json in its own folder (code fix pending); list it under "known" rather than as a new problem.
+
+## Step 8: report
+- Send NOTHING when every step is OK or an expected SKIPPED (no new CoStar file) AND Step 7 found no stale/missing feed other than the known dailyBrief one.
+- Otherwise send ONE email: write the subject and body to .txt files in a temp folder, then
+  `<SEND> -To "ggoldberg@oxfordra.net" -SubjectFile "<subject.txt>" -BodyFile "<body.txt>" -BodyFormat text -DedupTaskId ora-cc-weekly-data-refresh -DedupPeriodKey <YYYY-MM-DD>`
+  Subject: `ORA CC data refresh <YYYY-MM-DD> - <F> step(s) failed, <S> feed(s) stale` (plain ASCII).
+  Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 with OK / SKIPPED (reason) / FAILED; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
+- The send script dedups and retries exit 2/4 once itself; never retry the send, whatever the exit code. If SEND exits non-zero, state SEND FAILED with the exit code loudly in the run summary; for exit 6 (the email may have gone out) quote the send-log line so Gabriel can check Sent Items. Do not halt.
+- End the run with the same step-by-step summary in the session output.
+
+## Not this task's job
+Monthly P&L exports and the Property Financials rebuild/promote, the QuickBooks export, the document index (its own task, ora-doc-index-rebuild-monthly), tax/insurance/PCA imports, deploying code. It never resolves the AR review queue and never edits overlay rows by hand.
+
+QUESTIONS FOR GABRIEL: list anything ambiguous here (unexpected output, a missing folder, a script that refuses to run) instead of acting on it.
