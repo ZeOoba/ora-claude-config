@@ -20,12 +20,15 @@ You are refreshing the data the Oxford Command Center serves. Unattended: no hum
 - Never fabricate a count or a status. Quote script output lines verbatim. If output is missing or in an unexpected format, say so and add it to QUESTIONS FOR GABRIEL.
 - A step's failure does not stop the later steps unless a step says so. Record each step as OK / SKIPPED (reason) / FAILED (exit code + the error lines verbatim).
 
-## Step 0: run date and claim
-1. Compute the run date ONCE: `date '+%A %Y-%m-%d'`. Reuse that exact value everywhere; its date part (YYYY-MM-DD) fills every date slot.
-2. Claim the shared data surface (Steps 1-2 write `data/overlay.json` and `data/snapshots/portfolio.json`):
+## Step 0: run date, double-fire guard and data claim
+1. Compute the run date ONCE: `date '+%A %Y-%m-%d'`. Reuse that exact value everywhere; its date part (YYYY-MM-DD) fills every date slot. Run id = `ccwr-$(date '+%Y%m%d-%H%M%S')`, also computed once.
+2. DOUBLE-FIRE GUARD (per `_shared/README-DOUBLE-FIRE-GUARD.md`; before any other command, one claim for the whole run):
+   `C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-cc-weekly-data-refresh --block main --run-id <run id> --period day --ttl-min 180 --scheduled-et 10:25`
+   Exit 0 = this run owns the claim and MUST close it in Step 9. Exit 10 (already ran today) or 11 (another fire is running) = stop here: run no step, take no data claim, send no email, do not call complete or fail, and report a NORMAL skip. Any other exit = the guard itself broke: continue with the run and quote the exit code and output in the summary. Never pass --force from a scheduled fire.
+3. Claim the shared data surface (Steps 1-2 write `data/overlay.json` and `data/snapshots/portfolio.json`):
    `python C:/Users/Owner/.claude/hooks/lib/claim_work.py claim sched-oxford-command-center-data "ora-cc-weekly-data-refresh <date>: lease events + AR import" --paths C:/Users/Owner/oxford-command-center/data/overlay.json C:/Users/Owner/oxford-command-center/data/snapshots/portfolio.json`
    Exit 3 = another live claim exists: do NOT force it. Mark Steps 1-2 SKIPPED ("data surface claimed by another session: <the holder line it printed>") and continue with Step 3.
-3. Guard: if `REPO\scripts\ar-import-headless.ts` or `REPO\scripts\import-lease-events.ts` is missing, mark that step FAILED ("script missing") rather than improvising.
+4. Script check: if `REPO\scripts\ar-import-headless.ts` or `REPO\scripts\import-lease-events.ts` is missing, mark that step FAILED ("script missing") rather than improvising.
 
 ## Step 1: lease events
 `npx tsx scripts/import-lease-events.ts` - record the exit code and its summary lines.
@@ -33,7 +36,7 @@ You are refreshing the data the Oxford Command Center serves. Unattended: no hum
 ## Step 2: AR aging
 1. Copy every `*.xlsx` from `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\` into `REPO\data\ar\inbox\` (create it if absent; COPY only, overwrite same-named files; never move or modify the source). Record how many files and the newest file's modified date.
 2. `npx tsx scripts/ar-import-headless.ts` - exit 0 = success (per-file quarantines are logged, not fatal; quote each quarantine reason verbatim); exit 1 = the overlay write failed: that is a FAILED headline, never a quiet line.
-3. Release the claim: `python C:/Users/Owner/.claude/hooks/lib/claim_work.py release sched-oxford-command-center-data` (only if Step 0 acquired it).
+3. Release the claim: `python C:/Users/Owner/.claude/hooks/lib/claim_work.py release sched-oxford-command-center-data` (only if Step 0.3 acquired it).
 Note: a delinquency export lists only currently delinquent tenants, so paid-off tenants keep an old as-of date and can hold the app's ar-stale gate on. If Step 7 shows the `ar` feed stale while Step 2.1's newest file is recent, say that stragglers are the likely cause and point Gabriel to the straggler check in `C:\Users\Owner\.claude\scheduled-tasks\ora-ar-feed-sweep\SKILL.md` Step 2.5. Do not edit or clear any tenantArrears record.
 
 ## Step 3: acquisition pipeline sync
@@ -50,7 +53,7 @@ Note: a delinquency export lists only currently delinquent tenants, so paid-off 
 2. Otherwise `npm run backup`; exit 0 only when the snapshot passed integrity_check and row counts matched. Quote its final lines.
 
 ## Step 6: restart the live server (so it serves the new overlay)
-The live server loads overlay.json into memory only at startup, so new AR/lease data is not served until it restarts. Only if Step 1 or Step 2 ran (OK): run `pwsh -NoProfile -File C:/Users/Owner/ora-live/restart-task.ps1 -Role server`. Do NOT run rebuild-live.ps1 (that deploys new code, which is Gabriel's call). Then poll `C:\Windows\System32\curl.exe -s -o NUL -w "%{http_code}" --max-time 8 http://127.0.0.1:8911/api/snapshot` every 20 s for up to 15 minutes until it returns 200. If it never does: FAILED ("live server not healthy after restart") and quote the last 10 lines of `C:\Users\Owner\ora-live\server.log`. If Steps 1-2 were both skipped, mark SKIPPED.
+The live server loads overlay.json into memory only at startup, so new AR/lease data is not served until it restarts. Only if Step 1 or Step 2 ran (OK): run `pwsh -NoProfile -File C:/Users/Owner/ora-live/restart-task.ps1 -Role server`. Do NOT run rebuild-live.ps1 (that deploys new code, which is Gabriel's call). Then poll `C:/Windows/System32/curl.exe -s -o NUL -w "%{http_code}" --max-time 8 http://127.0.0.1:8911/api/snapshot` every 20 s for up to 15 minutes until it returns 200. If it never does: FAILED ("live server not healthy after restart") and quote the last 10 lines of `C:\Users\Owner\ora-live\server.log`. If Steps 1-2 were both skipped, mark SKIPPED.
 
 ## Step 7: freshness read
 `curl -s -m 60 http://127.0.0.1:8911/api/health` and read `feeds[]`. For every feed whose status is `stale` or `missing`, record: label, ageDays / maxAgeDays, and its `fix` text verbatim. Known-by-design: the `dailyBrief` feed reads `missing` on the live server because it looks for brief-health.json in its own folder (code fix pending); list it under "known" rather than as a new problem.
@@ -63,6 +66,11 @@ The live server loads overlay.json into memory only at startup, so new AR/lease 
   Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 with OK / SKIPPED (reason) / FAILED; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
 - The send script dedups and retries exit 2/4 once itself; never retry the send, whatever the exit code. If SEND exits non-zero, state SEND FAILED with the exit code loudly in the run summary; for exit 6 (the email may have gone out) quote the send-log line so Gabriel can check Sent Items. Do not halt.
 - End the run with the same step-by-step summary in the session output.
+
+## Step 9: close the double-fire guard
+Only if Step 0.2 exited 0. Exactly one of the two, with the same block and period:
+- Step 8 finished (nothing to send, or SEND exited 0 or 6), even if a step was FAILED and reported: `C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-cc-weekly-data-refresh --block main --run-id <run id> --period day` (add `--email-sent-at <ISO8601>` only when SEND exited 0; exit 6 means the email may already have gone out, so never close it with `fail`, which would let a second fire send again).
+- SEND exited non-zero other than 6, or the run stopped before Step 8 finished: `C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py fail --task ora-cc-weekly-data-refresh --block main --run-id <run id> --period day --error "<one line>"`.
 
 ## Not this task's job
 Monthly P&L exports and the Property Financials rebuild/promote, the QuickBooks export, the document index (its own task, ora-doc-index-rebuild-monthly), tax/insurance/PCA imports, deploying code. It never resolves the AR review queue and never edits overlay rows by hand.

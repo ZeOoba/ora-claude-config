@@ -223,6 +223,23 @@ NO_SIDE_EFFECT_REVIEWED = {
 # Listing one is a claim that someone READ it and confirmed the claim precedes every
 # side effect. A NEW guarded task whose ordering is unverifiable FAILS until read.
 ORDERING_VERIFIED_BY_HAND = {
+    # Read by hand 2026-12-07 (guard added the same day). :15 only defines SEND. The sole
+    # claim is Step 0.2 at :26; before it the run only computes the date and run id. Every
+    # action follows: data-surface claim :29, imports :34/:38, acq sync :43, server restart
+    # :56, the one email :64, complete/fail :72-73.
+    "ora-cc-weekly-data-refresh": "claim@26 (Step 0.2) precedes imports@34,38, sync@43, restart@56, email@64; :15 is a definition",
+    # Read by hand 2026-12-07. The guard existed from the first fire but was spelled
+    # `<python> <sentinel> claim`, which CLAIM_LINE cannot see; the path is now literal. The
+    # sole claim is step 2 at :21. Step 1 only computes the date and run id. The filer script
+    # (:24), the email (:28, FAILED variant :30) and the event-log append (:33) all follow.
+    "ora-executed-agreements-filer": "claim@21 (step 2) precedes filer@24, email@28,30, event-log@33",
+    # Read by hand 2026-12-07. One claim per email kind (<block> = email-report or
+    # email-failed) at :30, immediately before the only send at :32. Before it, step 2 is a
+    # read-only due check, step 3 only READS Notion, and step 4 writes a new versioned report
+    # file (no overwrite), so nothing leaves the machine by mail or connector. The event-log
+    # append (:37) follows. The claim guards the email, not the report file; --check-due
+    # (:19) is what stops a second report in the month.
+    "ora-lease-terms-reconciliation": "claim@30 precedes the only send@32; steps 2-4 read Notion and write a report file",
     # Read by hand 2026-12-01 (new task, guard added before its first fire; Gabriel in-turn
     # "Schedule the dormant agents next"). :13 is a HARD RULES prose line naming the send
     # script, not an action. The sole claim is the STEP 0 line at :17, the run's first
