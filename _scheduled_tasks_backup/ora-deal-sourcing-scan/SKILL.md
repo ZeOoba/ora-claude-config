@@ -3,7 +3,16 @@ name: ora-deal-sourcing-scan
 description: Weekly on-market deal-sourcing scan (Tuesdays) — searches new industrial/flex listings across ORA's established target markets, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-sonnet-5 | checked 2026-11-14]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — weekly run (v2.18, 2026-11-14).
+ORA ON-MARKET DEAL-SOURCING SCAN — weekly run (v2.19, 2026-12-03).
+
+v2.19 — SECONDARY MARKETPLACES (2026-12-03, Gabriel in-turn "Proceed with your recommended worth
+taking actions", after an outside AI screening vendor's five picks on ORA's buy box included three
+listings this scan never logged). STEP 1B-A adds Moody's CRE Marketplace and Brevitas, measured
+loadable logged-out the same day, on their own rotating cap of ≤ 6 loads per site (receipt R5b), so the 30-load
+R5 cap and broker-direct coverage are unchanged. NO RCT VALUE, SCORE, WEIGHT, FLOOR %, TIER
+THRESHOLD OR GOVERNOR CHANGED. Testable: R5b new finds per run, and the share of those that reach
+T1/T2, over the next 8 runs; a site whose last 8 stored new-find counts are all 0 is
+reported as a retire candidate (R5b state file).
 
 v2.18 — CONFLICT CHECK + CHROME DETAIL PULL; v4.53 CONSUMER NOTES (2026-11-14, Gabriel in-turn
 ratification, Investment Candidates open-decisions batch; PATCH proposal
@@ -388,7 +397,10 @@ RUN ORDER & BUDGET (v2.8 — the order IS the fix; do not re-sequence)
       returned 0; v2.15: eleven clusters × 3 can exceed 30 — spend the FIRST pass at ≥1
       load per cluster, Chicago–Cook included, before any cluster's 2nd or 3rd, so the cap
       can never zero out a cluster; any cluster left short is named in §7c). STEP 1B-B provisional resolution: ≤ 12 loads. STEP 3C: ≤ 4 loads per
-      T1 row. STEP 3D (v2.9): ≤ 4 loads + 2 GIS queries per T1-PENDING-VERIFY row. Count loads; stop the sub-step at its cap and name what was not loaded.
+      T1 row. R5b secondary marketplaces (v2.19): ≤ 6 page loads PER SITE per run (≤ 12
+      in all), counted apart from the 30 above and never borrowed from or lent to it. A load
+      = one URL navigation, or one search/filter/pan submit that changes the result set;
+      scrolling or reading a page already loaded is not a load. STEP 3D (v2.9): ≤ 4 loads + 2 GIS queries per T1-PENDING-VERIFY row. Count loads; stop the sub-step at its cap and name what was not loaded.
     EXTRACTION DISCIPLINE: read pages with `javascript_tool` returning COMPACT JSON (address,
       price, SF, DOM/listed date, href — nothing else), or `get_page_text` with
       max_chars ≤ 6000. Never pull a full accessibility tree or full page text into
@@ -401,7 +413,8 @@ RUN ORDER & BUDGET (v2.8 — the order IS the fix; do not re-sequence)
   MANDATORY STEP ROSTER (each gets a receipt line in digest §7a, every run):
     R1 Pipeline Tracker fetch + capacity gate · R2 Property Register roster refresh ·
     R3 provisional carry-forward load · R4 text scouts, all eleven clusters ·
-    R5 browser pass (Crexi · LoopNet · JS broker-direct) · R6 provisional detail
+    R5 browser pass (Crexi · LoopNet · JS broker-direct) · R5b secondary marketplaces
+    (Moody's CRE · Brevitas, rotating, v2.19) · R6 provisional detail
     resolution · R7 construction — T1 in-run · R8 construction — handoff list ·
     R9 full-set dedupe · R10 Notion writes · R11 Step 5B tracker cross-writes ·
     R12 own-portfolio guard · R13 carry-forward file written · R14 done-marker written.
@@ -747,7 +760,7 @@ detail page. The browser pane (mcp__Claude_Browser__*) reads all three. Run it y
 after the text scouts return and before gating.
 SETUP: resize_window 1280x900 FIRST and confirm `window.innerWidth` > 0 (a fresh pane is
 0x0 and renders nothing). If the browser tools are absent or a permission prompt blocks
-them with nobody attending: R5/R6/R7 = FAILED ("no browser pane this session"), every
+them with nobody attending: R5/R5b/R6/R7 = FAILED ("no browser pane this session"), every
 affected market-family goes to §7c, and the run CONTINUES text-only — never substitute
 curl/WebFetch against a 403 and never look for another route around a block.
 HARD LIMITS (all sub-steps): public, logged-out pages ONLY. Never log in, never create an
@@ -784,6 +797,42 @@ ora-loopnet-listings-sync, so stay well inside the pace.
           script times out, retry once with a shorter script, then record `pane throttled`.
         · LoopNet public search — only where Crexi was blocked or returned 0 for the metro
           (protects Monday's ora-loopnet-listings-sync from an Access-Denied block).
+        · SECONDARY MARKETPLACES (v2.19; receipt R5b; OWN CAP ≤ 6 loads per site, outside the
+          30-load R5 cap; see BUDGET). Two broker-fed public marketplaces whose inventory only partly overlaps
+          Crexi/LoopNet. Both MEASURED 2026-12-03 (logged-out, browser): each loads without a
+          login and shows for-sale industrial cards.
+            - Moody's CRE Marketplace (former Catylist exchange; listings come from brokers on
+              the Moody's/Catylist platform): https://www.moodyscre.com/marketplace — it
+              redirects to /marketplace/search/map@<lat>,<lng>,<zoom>/ with a `listedStatus`
+              filter. Pan or zoom to the metro, set Type = Industrial and status = for sale,
+              then read cards (property type, address, SF, price).
+            - Brevitas: https://brevitas.com/search — set the location box to "<City>, <ST>"
+              and pick the first suggestion (a hand-built city path such as
+              /indianapolis-in/industrial-for-sale returns 404 — measured), then filter Sale
+              and Industrial.
+          SIGNED-OUT CHECK: before reading a site, confirm the page shows no signed-in session
+          (no account avatar, "My account" or "Log out" menu). If it does, stop that site for
+          the run and name it in §7c; never sign out on the user's behalf.
+          ROTATION: clusters in target-markets.json order, as many per site as its 6 loads
+          allow. Opening a site and setting its filters takes about 4 loads and each further
+          cluster about 2, so expect 2 clusters per site per run and every cluster about every
+          six weeks. STATE FILE (read before the first R5b load, written at the end of the R5b
+          pass; outside every git checkout, like the STEP 0c file):
+          C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-r5b-rotation.json
+          = {"<site>": {"next": "<cluster>", "finds": [<new finds per run, newest last, at
+          most 8>]}}. Absent or unreadable = start at the first cluster with an empty history
+          (say so in the R5b receipt; not a failure). After the pass set `next` to the first
+          cluster not reached (after the last cluster, wrap to the first) and append this
+          run's new-find count, only for a site that actually loaded this run; a site that was
+          blocked, signed in or never opened (no browser pane) keeps its history unchanged. When a site's `finds` holds
+          8 counts that are all 0, report `R5b RETIRE CANDIDATE: <site>` in §7c; retiring it is
+          a spec edit for Gabriel, never done by the run. Same HARD LIMITS and ≥20 s pacing as above; a block page stops
+          that site for the run. Ledger line per site: clusters loaded · cards read · new finds ·
+          `next=<cluster>`. New finds join the candidate list exactly like Crexi finds; a card
+          already found elsewhere is read only for DOM / listed date. Not added, by design:
+          SPERRY Commercial (a brokerage franchise network whose listings syndicate to
+          LoopNet/Crexi) and "RI Marketplace" (no such platform could be identified,
+          2026-12-03).
         · Every REQUIRED broker-direct page from the SOURCE COVERAGE CONTRACT whose scout
           ledger line says empty/JS shell (plus any other empty/JS-shell ledger line, budget
           permitting). Record listings found; "loaded, 0 for-sale listings" is a legitimate
@@ -1632,7 +1681,8 @@ Body order:
          receipt line is a defect in the run, not a quiet week.
       7b SOURCE COVERAGE MATRIX — eleven clusters (one row per target-markets.json cluster) × F1 Yardi / F2 Crexi+LoopNet / F3 required
          broker-direct: each cell `N listings` · `0 (verified loaded)` · `blocked` ·
-         `JS shell — not read` · `not tried`. Compact table.
+         `JS shell — not read` · `not tried`. Compact table. R5b finds count in the F2
+         cell, marked `+N R5b`; a cluster R5b did not reach this run is not a gap.
       7c TRUE COVERAGE GAPS — anything that should have been read and was not: every
          non-green matrix cell, any FAILED receipt, T1 rows without a photo check,
          PROVISIONAL rows logged unresolved, carry-forward entries abandoned after 3 runs,
