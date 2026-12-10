@@ -123,6 +123,6 @@ Map findings to the OWASP Top 10 for LLM Applications where relevant. For ORA's 
 ## Composition (ORA-adapted, 2026-07-18)
 
 - **Invoke directly** for an ad-hoc security-focused pass on a specific change, file, or repo (`oxford-command-center`, `ora-pm`, `website-canonical`).
-- **Invoked by `ora-appsec-sweep`** (weekly scheduled task; not in the live fleet roster as of 2026-12-10, so do not assume it has run) as its primary reviewer for `ora-pm` and `oxford-command-center` — see that task's SKILL.md.
+- **Invoked by `ora-appsec-sweep`** (weekly scheduled task; registered but disabled per the 2026-11-30 registry snapshot, last run 2026-11-04, so do not assume a recent run) as its primary reviewer for `ora-pm` and `oxford-command-center` — see that task's SKILL.md.
 - **Routes from the Engineering OS lanes**, not a `/ship` fan-out: a `/debug` or `/build` session that surfaces a security-shaped finding hands off to this agent explicitly rather than any lane auto-invoking it.
 - **Complements, does not replace**, `pr-review-toolkit`'s six specialist agents (code-reviewer, silent-failure-hunter, type-design-analyzer, etc.) and `site-qc-reviewer`/`ora-site-exposure-probe` — those cover code quality and site-exposure surface; this agent covers exploitable-vulnerability analysis specifically. If a PR review surfaces something that warrants a deeper security pass, the reviewing session invokes this agent explicitly rather than silently expanding its own scope.

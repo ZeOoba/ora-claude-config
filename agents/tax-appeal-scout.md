@@ -1,7 +1,7 @@
 ---
 name: tax-appeal-scout
 description: 'Use PROACTIVELY to sweep the whole ORA portfolio for over-assessed parcels worth appealing. Reads county assessment records, tax bills and the rent roll across all properties, compares assessed value against actual basis and market evidence, and returns ONE ranked appeal-candidate list with dollars at stake and the per-jurisdiction filing deadline. Trigger on: tax appeal candidates, are we over-assessed, assessment review, property tax sweep, BOR filing, board of revision, appeal deadlines, which properties should we appeal, our taxes went up. FINDS candidates only. Does NOT prepare or file the challenge, which is the tax-appeal skill. Read-only, never edits or files anything.'
-tools: Read, Grep, Glob, WebSearch, WebFetch, mcp__excel__get_workbook_metadata, mcp__excel__read_data_from_excel, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-search, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-fetch, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-query-data-sources
+tools: Read, Grep, Glob, WebSearch, WebFetch, mcp__excel__get_workbook_metadata, mcp__excel__read_data_from_excel, mcp__c0ea3c01-b8f1-4371-aa06-08a1449f59fc__sharepoint_search, mcp__c0ea3c01-b8f1-4371-aa06-08a1449f59fc__read_resource, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-search, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-fetch, mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__notion-query-data-sources
 model: sonnet
 ---
 
