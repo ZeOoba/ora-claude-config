@@ -178,6 +178,11 @@ def memory_checkout_checks():
         check("memory: checkout old -- . (paths)", "git checkout old -- .", ch, True, env=env)
         check("memory: checkout old -- projects", "git checkout old -- projects", ch, True,
               env=env)
+        # REFUTE on PR 533: the memory 'paths' probe runs in the command's pathspec mode.
+        check("memory: icase checkout old -- PROJECTS",
+              "git --icase-pathspecs checkout old -- PROJECTS", ch, True, env=env)
+        check("memory: unknown mode checkout old -- PROJECTS",
+              "export GIT_ICASE_PATHSPECS=1; git checkout old -- PROJECTS", ch, True, env=env)
         check("memory: restore --source=old -- .", "git restore --source=old -- .", ch, True,
               both, env)
         check("memory: restore -s old -W projects", "git restore -s old -W projects", ch,
@@ -604,7 +609,90 @@ def claude_home_checks():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def pathspec_mode_checks():
+    """REFUTE on PR 533 (2026-12-11), three gaps that predate it:
+    1. a global pathspec mode (`git --icase-pathspecs ...`, `GIT_ICASE_PATHSPECS=1 git ...`,
+       and the glob/noglob/literal variants) never reached the `git status` probe, so
+       `checkout A.TXT` overwrote a dirty a.txt unblocked;
+    2. `checkout|restore --pathspec-from-file` named no path the guard could see;
+    3. `-qb` / `-qB` clusters were not read as `-b` (a harmless false block) -- and
+       `checkout -f -b x` was allowed although -f discards the dirty tree."""
+    d = make_repo()
+    tmp = tempfile.mkdtemp(prefix="dgg-cwd-")
+    try:
+        os.makedirs(os.path.join(d, "sub"))
+        with open(os.path.join(d, "sub", "deep.txt"), "w") as f:
+            f.write("v1\n")
+        git(d, "add", "-A")
+        git(d, "commit", "-qm", "sub")
+        with open(os.path.join(d, "list.txt"), "w") as f:
+            f.write("a.txt\n")
+        # clean tree: --pathspec-from-file has nothing to lose
+        check("pff: clean checkout", "git checkout --pathspec-from-file=list.txt", d, False)
+        check("pff: clean restore", "git restore --pathspec-from-file list.txt", d, False)
+        dirty(d)
+        dirty(d, os.path.join("sub", "deep.txt"))
+
+        # --- gap 1: global pathspec mode is passed through to the probe
+        check("icase: global flag", "git --icase-pathspecs checkout A.TXT", d, True,
+              ("script", "dispatcher"))
+        check("icase: env prefix", "GIT_ICASE_PATHSPECS=1 git checkout A.TXT", d, True)
+        check("icase: checkout --", "git --icase-pathspecs checkout -- A.TXT", d, True)
+        check("icase: checkout HEAD <glob>", "git --icase-pathspecs checkout HEAD 'A*'", d, True)
+        check("icase: restore", "git --icase-pathspecs restore A.TXT", d, True)
+        check("icase: -C then flag", "git -C %s --icase-pathspecs checkout A.TXT"
+              % d.replace("\\", "/"), tmp, True)
+        check("icase: flag then -C", "git --icase-pathspecs -C %s checkout A.TXT"
+              % d.replace("\\", "/"), tmp, True)
+        check("glob mode: ** matches zero dirs",
+              "git --glob-pathspecs checkout HEAD -- 'sub/**/deep.txt'", d, True)
+        check("glob mode: env prefix",
+              "GIT_GLOB_PATHSPECS=1 git checkout HEAD -- 'sub/**/deep.txt'", d, True)
+        check("icase: export earlier in the command",
+              "export GIT_ICASE_PATHSPECS=1; git checkout A.TXT", d, True)
+        check("icase: PowerShell $env: earlier in the command",
+              "$env:GIT_ICASE_PATHSPECS='1'; git checkout A.TXT", d, True)
+        # precision kept: the mode is applied, not just assumed
+        check("icase: clean file", "git --icase-pathspecs checkout B.TXT", d, False)
+        check("icase: env =0 is off", "GIT_ICASE_PATHSPECS=0 git checkout A.TXT", d, False)
+        check("literal mode: '*.txt' names no file", "git --literal-pathspecs checkout '*.txt'",
+              d, False)
+        untracked(d)
+        check("icase: clean -f", "git --icase-pathspecs clean -f NEW.TXT", d, True)
+        os.remove(os.path.join(d, "new.txt"))
+
+        # --- gap 2: --pathspec-from-file reads paths the guard cannot see -> all paths
+        check("pff: checkout separate value", "git checkout --pathspec-from-file list.txt",
+              d, True, ("script", "dispatcher"))
+        check("pff: checkout = value", "git checkout --pathspec-from-file=list.txt", d, True)
+        check("pff: checkout <tree-ish>", "git checkout HEAD --pathspec-from-file=list.txt",
+              d, True)
+        check("pff: checkout abbreviated", "git checkout --pathspec-fr=list.txt", d, True)
+        check("pff: checkout abbreviated, separate value", "git checkout --pathspec-fr list.txt",
+              d, True)
+        check("pff: restore separate value", "git restore --pathspec-from-file list.txt", d, True)
+        check("pff: restore = value", "git restore --pathspec-from-file=list.txt", d, True)
+        check("pff: restore stdin", "git restore --pathspec-from-file=- < list.txt", d, True)
+        check("pff: restore --source", "git restore --source=HEAD --pathspec-from-file=list.txt",
+              d, True)
+        check("pff: restore --staged only", "git restore --staged --pathspec-from-file=list.txt",
+              d, False)
+
+        # --- gap 3: -b/-B inside a short cluster
+        check("-qb new branch", "git checkout -qb feat/y", d, False)
+        check("-qB new branch", "git checkout -qB feat/z", d, False)
+        check("-qb new branch at HEAD", "git checkout -qb feat/w HEAD", d, False)
+        check("-qbf: a branch named f, not -f", "git checkout -qbf", d, False)
+        check("-qb: a branch named like the dirty file", "git checkout -qb a.txt", d, False)
+        check("-f -b discards the dirty tree", "git checkout -f -b feat/v", d, True)
+        check("-fb discards the dirty tree", "git checkout -fb feat/u", d, True)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
+    pathspec_mode_checks()
     d = make_repo()
     try:
         # --- clean tree: nothing to lose -> ALLOW everything
