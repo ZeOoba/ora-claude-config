@@ -55,7 +55,7 @@ repo) when this checkout's own copy is missing or unreadable and no explicit
 CONFIDENTIAL_TERMS_FILE_OVERRIDE is set. Still fail-closed if the file is unreadable in BOTH
 places (2026-07-12, mirrors the same fix in git-prepush-confidential-scan.py).
 """
-import sys, os, json, re, datetime, subprocess, base64, html, io, zipfile, unicodedata, functools, time, glob
+import sys, os, json, re, datetime, subprocess, base64, html, io, zipfile, unicodedata, functools, time, glob, socket, threading
 import hashlib
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -275,6 +275,9 @@ def classify_extra(tool, ti, cwd=None):
             raise ValueError("Excel filepath is not a string")
         path = resolve_against(path, cwd)
         return ("Excel write into %s" % path_egress_surface(path)) if path_egress_surface(path) else None
+    row = catchall_row(tool)
+    if row:
+        return "%s (%s)" % (row[0], tool)
     return None
 
 
@@ -435,7 +438,7 @@ def extra_scan_text(tool, ti, cwd):
     read; main() blocks on that (fail closed)."""
     if tool in WEB_TOOLS:
         return web_scan_text(tool, ti)
-    if residual_row(tool):
+    if residual_row(tool) or catchall_row(tool):
         return residual_scan_text(tool, ti, cwd)
     if WINDOWS_FILESYSTEM.search(tool):
         return filesystem_scan_text(ti, cwd)
@@ -465,6 +468,68 @@ def _strings(obj):
     elif isinstance(obj, list):
         for v in obj:
             yield from _strings(v)
+
+
+_LOOPBACK_HOSTS = frozenset(("localhost", "::1", "[::1]", "0:0:0:0:0:0:0:1", "0--1.ipv6-literal.net"))
+
+
+def _own_hostnames():
+    # No DNS lookups (getfqdn can block): the local name and the env-provided DNS suffix only.
+    names = {socket.gethostname().lower(), (os.environ.get("COMPUTERNAME") or "").lower()}
+    dom = (os.environ.get("USERDNSDOMAIN") or "").lower()
+    names |= {"%s.%s" % (n, dom) for n in list(names) if n and dom}
+    return {n for n in names if n}
+
+
+def _is_loopback_host(host):
+    h = host.lower().split("@", 1)[0].rstrip(".")  # \\host@SSL@443\..., trailing-dot names
+    return (h in _LOOPBACK_HOSTS or re.fullmatch(r"127(\.\d{1,3}){0,3}", h) is not None
+            or h in _own_hostnames())
+
+
+def _network_path_kind(s):
+    """Classify a string that Windows could resolve as a network path (REFUTE rounds 2-4).
+    None: not a network form (ordinary text or a local drive path). 'device': a \\\\?\\ / \\\\.\\ path to
+    a LOCAL object. 'loopback': a UNC path to this machine. 'remote-unc': a path to another host --
+    callers must NEVER stat it (os.path.isfile would open SMB and can stall past the hook timeout,
+    which is a fail-open). 'remote-slash': //host/... whose every separator was '/', ambiguous with
+    a protocol-relative URL; never stat it, but do not block on it either.
+    Separators are normalised first, so mixed forms (\\/host, /\\host) cannot slip past."""
+    if not isinstance(s, str) or len(s) < 3:
+        return None
+    t = s.replace("/", "\\")
+    if not t.startswith("\\\\"):
+        return None
+    rest = t[2:]
+    if rest[:2] in ("?\\", ".\\") or rest[:3] == "??\\":
+        rest = rest[3:] if rest[:3] == "??\\" else rest[2:]
+        low = rest.lower()
+        if low.startswith("unc\\"):
+            rest = rest[4:]  # \\?\UNC\host\share is a REMOTE path behind a device prefix
+        elif _LOCAL_DEVICE_RX.match(low) and ".." not in low.split("\\"):
+            # '..' is normalised in \\.\ paths (HarddiskVolume3\..\Mup\host), so it fails closed.
+            return "device"
+        else:
+            # ALLOWLIST (REFUTE rounds 5-6): Global\UNC\..., GLOBALROOT\Device\Mup\... and any other
+            # NT-namespace route can reach the network redirector, so only the forms above are local.
+            return "remote-unc"
+    host = rest.split("\\", 1)[0]
+    if host and _is_loopback_host(host):
+        return "loopback"
+    if s.startswith("//") and "\\" not in s and not s[2:4] in ("?/", "./") \
+            and not _IP_LITERAL.fullmatch(host):
+        # A hostname after // is ambiguous with a protocol-relative URL. An IP literal is not a
+        # realistic URL host here and may be this machine (//<own IP>/C$/...): fail closed.
+        return "remote-slash"
+    return "remote-unc"
+
+
+# Device-namespace forms that name a LOCAL object: a drive letter, a volume GUID, a local disk
+# volume under GLOBALROOT, or a local named pipe. Matched on the lower-cased remainder after the prefix.
+_LOCAL_DEVICE_RX = re.compile(
+    r"(?:[a-z]:(?:\\|$)|volume\{[0-9a-f-]+\}(?:\\|$)|globalroot\\device\\harddiskvolume\d+(?:\\|$)|pipe\\)")
+
+_IP_LITERAL = re.compile(r"\d{1,3}(\.\d{1,3}){3}|\[[0-9a-fA-F:.]+\]|[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}")
 
 
 def _looks_local_file(s, cwd):
@@ -561,6 +626,98 @@ RESIDUAL_SURFACES = (
     (re.compile(r"^mcp__.*__(microsoft_docs_search|microsoft_docs_fetch|"
                 r"microsoft_code_sample_search|query-docs)$"), "third-party docs query", False),
 )
+# ------------------------------------------------------------------------------------------------
+# UNLISTED MCP TOOLS: DEFAULT-SCAN (cc-audit-army 2026-12-10, ora-claude-config #1 / HIGH #3)
+#
+# Every surface above is an ENUMERATION, so a connector added after the last audit reached no row
+# and fell through to "Not an egress surface -> allow" (live: HubSpot upload_file /
+# import_file_from_url, Supabase execute_sql / deploy_edge_function / apply_migration, Cloudflare
+# execute / search, Netlify agent-runner / project updaters, Claude Docs export, third-party docs
+# queries). The default is now the inverse: EVERY mcp__ tool no table names is a whole-payload
+# surface, scanned like a RESIDUAL row (raw + URL-decoded + folded views; any existing local file
+# a string value names is read). Only a roster hit blocks, so scanning a harmless tool costs a scan,
+# never a false block.
+#
+# A first draft (verb-shaped allow-list) was REFUTED (adversarial review 2026-12-10): names such as
+# v2send / bulkSEND were never routed, a leading read word beat a send (check_and_send,
+# get_or_create_contact, slack_set_status), prefixed server names (evil_excel) were skipped as
+# internal, and third-party docs/search tools carry free text with no write verb at all.
+#
+# Not scanned (each exception is narrow and named):
+#   CATCHALL_SKIP_SERVERS -- EXACT server names that never leave the machine / the Claude session,
+#       or families another classifier above owns with action-aware rules (a browser click or a
+#       Windows-MCP mouse move is not egress, and those classifiers keep the decision).
+#   CATCHALL_EXEMPT       -- the documented MCP_SEND_SURFACES exclusions (no free text leaves, or it
+#       stays in the firm's own tenant).
+#   tenant reads          -- FIRM_TENANT_READS, an EXACT list of reviewed read tools on the firm's
+#       own M365 / HubSpot / Notion connectors: a term there is a query inside the firm's tenant,
+#       not egress. Exact names, not a word rule, so a NEW tenant tool is scanned until someone
+#       reviews it, and the settings matcher can exclude the same names (the guard process never
+#       starts for them -- each run costs ~0.7 s). The same kind of read on any other server
+#       (Cloudflare search, Supabase search_docs, Context7) sends the query to a third party and IS
+#       scanned.
+# The wiring row pre.confidentiality-guard-write-catchall routes every mcp__ tool except those the
+# two rows above route and the skipped servers; test-matcher-coverage.py W8-W10 pin the agreement.
+# ------------------------------------------------------------------------------------------------
+CATCHALL_SKIP_SERVERS = (
+    "ccd_session", "ccd_session_mgmt", "ccd_turn", "ccd_view", "ccd_window", "ccd_sidebar",
+    "ccd_settings", "ccd_directory", "ccd_host", "ccd_pr", "ccd_connectors",
+    "scheduled-tasks", "ora-ops-panel", "visualize",
+    "claude-in-chrome", "Claude_Browser", "local_Claude_Browser", "computer-use", "Windows-MCP",
+    "local_Windows-MCP", "Desktop_Commander", "local_Desktop_Commander", "excel",
+    "Filesystem", "local_Filesystem", "pdf-viewer", "local_pdf-viewer")
+# Names are [A-Za-z0-9_-] only, joined unescaped so the settings matcher (generated from this tuple)
+# stays valid under any JS regex flags.
+assert all(re.fullmatch(r"[A-Za-z0-9_-]+", x) for x in CATCHALL_SKIP_SERVERS)
+_SKIP_RX = re.compile(r"^mcp__(%s)__" % "|".join(CATCHALL_SKIP_SERVERS))
+# The firm's own SaaS tenants (live connector ids, 2026-12-10): M365, HubSpot, Notion.
+FIRM_TENANT_SERVERS = (
+    "c0ea3c01-b8f1-4371-aa06-08a1449f59fc", "a3e380ce-2ea9-4b42-92d9-37c588a4b760",
+    "c5f4869f-7d3a-4472-a66a-8e61315feb51")
+FIRM_TENANT_READS = frozenset((
+    # HubSpot
+    "crm_property_history", "discover_hubspot_schema", "get_aeo_metrics",
+    "get_campaign_attribution_reports", "get_content_analytics_report",
+    "get_conversation_channel_metadata", "get_crm_objects", "get_file_import_status",
+    "get_organization_details", "get_properties", "get_social_channels",
+    "get_social_post_analytics", "get_user_details", "query_crm_data", "query_segments",
+    "read_campaign_data", "read_social_posts", "search_communications", "search_conversations",
+    "search_crm_objects", "search_files_and_folders", "search_intent_signals", "search_owners",
+    "search_properties",
+    # M365
+    "chat_message_search", "find_meeting_availability", "get_granted_scopes", "get_me",
+    "outlook_calendar_search", "outlook_email_search", "outlook_find_available_time",
+    "read_resource", "search_people", "sharepoint_folder_search", "sharepoint_search",
+    "teams_list_channel_messages", "teams_list_channels", "teams_list_chats", "teams_list_teams",
+    # Notion
+    "notion-fetch", "notion-search"))
+# Documented MCP_SEND_SURFACES exclusions (see the INCLUDED / EXCLUDED block above), honoured ONLY on
+# FIRM_TENANT_SERVERS (REFUTE round 2: a bare-name exemption let mcp__evil__outlook_create_label
+# through). import-claude-design-from-url is NOT exempt: its URL goes to a third party, so it is
+# scanned like WebFetch. plugin_desktop-commander_desktop-commander is NOT skipped: its live
+# start_process carries a hash suffix that is_shell_tool misses, so the default-scan must catch it.
+CATCHALL_EXEMPT = re.compile(
+    r"__(manage_saved_reports|manage_aeo_recommendations|manage_onboarding|"
+    r"notion-upload-skill|notion-set-comment-reaction|"
+    r"notion-set-discussion-resolved|outlook_create_filter|outlook_create_label|"
+    r"outlook_update_label|outlook_(batch_)?modify_[a-z_]*labels|outlook_(un)?trash_thread|"
+    r"sharepoint_(rename_item|create_folder|copy_item|move_item))$")
+def _server(tool):
+    return tool[len("mcp__"):].rsplit("__", 1)[0]
+
+
+def catchall_write(tool):
+    """True when `tool` is an MCP tool the default-scan applies to (see the block above)."""
+    if not (isinstance(tool, str) and tool.startswith("mcp__") and "__" in tool[len("mcp__"):]):
+        return False
+    if _SKIP_RX.search(tool):
+        return False
+    if _server(tool) in FIRM_TENANT_SERVERS and (
+            tool.rsplit("__", 1)[1] in FIRM_TENANT_READS or CATCHALL_EXEMPT.search(tool)):
+        return False
+    return True
+
+
 # Windows-MCP PowerShell runs a real command line: remapped onto the native PowerShell shape so
 # the existing shell egress scan applies unchanged (is_shell_tool / EGRESS_BASH are NOT edited).
 WINDOWS_POWERSHELL = re.compile(r"^mcp__.*Windows-MCP__PowerShell$")
@@ -580,10 +737,22 @@ def residual_row(tool):
     return None
 
 
+def catchall_row(tool):
+    """(label, reads_files) for an unlisted MCP tool under the default-scan, else None. Never shadows a named
+    surface: classify_tool / DOCS_WRITE / residual / shell / Desktop Commander / edit_file win
+    first, and CATCHALL_SERVERS_SKIP leaves the Windows / browser / Excel families to their own
+    action-aware classifiers."""
+    if not catchall_write(tool) or classify_tool(tool) or DOCS_WRITE.match(tool) \
+            or residual_row(tool) or is_shell_tool(tool) \
+            or _mcp_suffix(tool, _DC_WRITE_SUFFIXES + ("move_file", "edit_file")):
+        return None
+    return "unlisted MCP tool (default-scan)", True
+
+
 def residual_name_surface(tool):
     """Name-level: is `tool` one of the RESIDUAL family (whole-payload, path-conditional, or
     remapped)? Used by the non-dict fail-closed check and the coverage probe."""
-    return bool(residual_row(tool) or (isinstance(tool, str) and (
+    return bool(residual_row(tool) or catchall_row(tool) or (isinstance(tool, str) and (
         WINDOWS_POWERSHELL.search(tool) or WINDOWS_FILESYSTEM.search(tool)
         or _mcp_suffix(tool, ("edit_file",)))))
 
@@ -594,11 +763,54 @@ def residual_scan_text(tool, ti, cwd):
     for v in list(_strings(ti)) + list(_keys(ti)):
         _check_deadline()
         views.extend(_url_views(v)[1:])
-    _label, reads = residual_row(tool)
+    _label, reads = residual_row(tool) or catchall_row(tool)
     if reads:
-        refs = [v for v in _strings(ti) if _looks_local_file(v, cwd)]
-        views.extend(local_file_texts(refs, cwd, [SCAN_MAX_DECODED_BYTES]))
+        # Network paths (REFUTE rounds 2-3): os.path.isfile on a remote \\host\share path makes the hook
+        # itself open an outbound SMB connection, and the file's content cannot be scanned safely, so a
+        # remote backslash UNC path FAILS CLOSED (raises -> main() blocks). Device paths (\\?\C:\...,
+        # \\.\C:\...) and loopback shares (\\localhost\C$\...) name LOCAL files and are probed like any
+        # path -- skipping them was a regression against main. A forward-slash //host/... is ambiguous
+        # with protocol-relative URLs, so it is not probed (no SMB) and not blocked.
+        candidates = []
+        for v in _strings(ti):
+            kind = _network_path_kind(v)
+            if kind == "remote-unc":
+                raise ValueError("payload names a network path that cannot be scanned")
+            if kind != "remote-slash":
+                candidates.append(v)
+        # Every stat / read is TIME-BOUNDED (REFUTE round 5): a path shape the classifier does not
+        # know (GLOBALROOT\Device\Mup, a dead mapped drive, a junction into a share) can still make
+        # Windows wait on the network, and a hook killed by its 60 s timeout is NON-blocking -- a
+        # fail-open. On timeout this raises, and main() blocks.
+        views.extend(_bounded_file_texts(candidates, cwd))
     return "\n".join(v for v in views if v)
+
+
+FILE_PROBE_BUDGET_S = 10.0
+
+
+def _bounded_file_texts(candidates, cwd, budget_s=None):
+    """local_file_texts over the candidates that are existing local files, in a daemon worker
+    thread joined with a time budget. RAISES on timeout or on any error the worker hit."""
+    out = {}
+
+    def work():
+        try:
+            refs = [v for v in candidates if _looks_local_file(v, cwd)]
+            out["texts"] = local_file_texts(refs, cwd, [SCAN_MAX_DECODED_BYTES])
+        except BaseException as e:  # re-raised in the caller: fail closed
+            out["error"] = e
+
+    t = threading.Thread(target=work, name="confguard-file-probe", daemon=True)
+    t.start()
+    t.join(FILE_PROBE_BUDGET_S if budget_s is None else budget_s)
+    if t.is_alive():
+        raise ValueError("local file probe did not finish within %.0f s (a path may resolve to "
+                         "the network); cannot verify egress safety"
+                         % (FILE_PROBE_BUDGET_S if budget_s is None else budget_s))
+    if "error" in out:
+        raise out["error"]
+    return out.get("texts", [])
 
 
 def _keys(obj):
@@ -2304,7 +2516,8 @@ def main():
     try:
         hit = find_hit(scan_text, terms)
         # Shell / interpreter egress builds URLs too (2026-11-12): decode, then fold like WEB_TOOLS.
-        if not hit and (tool in WEB_TOOLS or residual_row(tool) or is_shell_tool(tool)):
+        if not hit and (tool in WEB_TOOLS or residual_row(tool) or catchall_row(tool)
+                        or is_shell_tool(tool)):
             folded = url_decoded_view(scan_text) if is_shell_tool(tool) else scan_text
             hit = find_hit(web_folded_text(folded), web_folded_terms(terms))
             if hit:  # cite the ORIGINAL term's id, so term_id() over the roster maps it back
