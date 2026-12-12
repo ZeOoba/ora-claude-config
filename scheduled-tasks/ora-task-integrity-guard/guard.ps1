@@ -148,17 +148,34 @@ try {
     # Case-SENSITIVE: a default PowerShell hashtable is case-insensitive, so registry ids
     # differing only in case silently collapsed and one real task went unguarded, unreported.
     $ids        = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    # Which entry is canonical when one id sits in several registries (2026-12-10). It used to be
+    # whichever registry the glob read LAST -- local-agent-mode-sessions sorts after
+    # claude-code-sessions, so a disabled, retire-pending LAMS twin of a task migrated to CC became
+    # "canonical": both mirrors were synced from the retired copy and a restore would have written
+    # to it (live: ora-cowork-heartbeat, ora-owner-outreach-queue-refresh). Rank: an ENABLED entry
+    # beats a disabled one (+2); on that tie the CC/MCP fleet beats LAMS (+1). Equal rank keeps the
+    # old last-one-wins order. A missing `enabled` field counts as enabled. The collision itself is
+    # still reported below, whichever entry wins.
+    $idRank     = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::Ordinal)
     $parseMiss  = @()
     $collisions = @()
     Get-ChildItem -Path ($storeRoots | ForEach-Object { Join-Path $_ '*-sessions\*\*\scheduled-tasks.json' }) -ErrorAction SilentlyContinue | ForEach-Object {
         try {
+            $isCcStore = $_.FullName -match '[\\/]claude-code-sessions[\\/]'
             $j = Get-Content -LiteralPath $_.FullName -Raw | ConvertFrom-Json
             foreach ($t in $j.scheduledTasks) {
                 if ($t.id -and $t.filePath) {
-                    if ($ids.ContainsKey($t.id) -and $ids[$t.id] -ne $t.filePath) {
-                        $collisions += ('{0} -> {1} | {2}' -f $t.id, $ids[$t.id], $t.filePath)
+                    $rank = 0
+                    if ($t.enabled -ne $false) { $rank += 2 }
+                    if ($isCcStore)            { $rank += 1 }
+                    if ($ids.ContainsKey($t.id)) {
+                        if ($ids[$t.id] -ne $t.filePath) {
+                            $collisions += ('{0} -> {1} | {2}' -f $t.id, $ids[$t.id], $t.filePath)
+                        }
+                        if ($rank -lt $idRank[$t.id]) { continue }
                     }
-                    $ids[$t.id] = $t.filePath
+                    $ids[$t.id]    = $t.filePath
+                    $idRank[$t.id] = $rank
                 }
             }
         } catch {

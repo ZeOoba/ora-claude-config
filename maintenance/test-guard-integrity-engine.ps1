@@ -371,6 +371,57 @@ Check "ReportOnly did NOT recreate canonical"  (-not (Test-Path -LiteralPath $fx
 Remove-Item -Recurse -Force $root
 
 # ===========================================================================
+# 14. Cross-fleet id collision (2026-12-10). A task migrated LAMS -> CC keeps a retire-pending
+#     LAMS twin under the same id. The registry glob reads claude-code-sessions BEFORE
+#     local-agent-mode-sessions, and last-write-wins made the disabled LAMS twin the canonical:
+#     both mirrors were synced from (and a restore would write to) the retired copy. Live hit:
+#     ora-cowork-heartbeat, ora-owner-outreach-queue-refresh. Precedence must be: an ENABLED
+#     entry beats a disabled one; on a tie the CC/MCP (claude-code-sessions) entry wins. The
+#     collision is still reported either way.
+# ===========================================================================
+function New-CollisionFixture([string]$Root, [bool]$CcEnabled, [bool]$LamsEnabled) {
+    $ccCanon   = Join-Path $Root 'cc-canon\t1\SKILL.md'
+    $lamsCanon = Join-Path $Root 'lams-canon\t1\SKILL.md'
+    foreach ($f in @($ccCanon, $lamsCanon)) { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null }
+    Set-Content -LiteralPath $ccCanon   -Value $NEW_CONTENT -NoNewline
+    Set-Content -LiteralPath $lamsCanon -Value $OLD_CONTENT -NoNewline
+    $ccStore   = Join-Path $Root 'store\claude-code-sessions\aaa\bbb'
+    $lamsStore = Join-Path $Root 'store\local-agent-mode-sessions\aaa\bbb'
+    foreach ($d in @($ccStore, $lamsStore, (Join-Path $Root 'gov'), (Join-Path $Root 'local'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+    @{ scheduledTasks = @(@{ id = 't1'; filePath = $ccCanon;   enabled = $CcEnabled   }) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $ccStore 'scheduled-tasks.json')
+    @{ scheduledTasks = @(@{ id = 't1'; filePath = $lamsCanon; enabled = $LamsEnabled }) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $lamsStore 'scheduled-tasks.json')
+    return [PSCustomObject]@{
+        CcCanon = $ccCanon; LamsCanon = $lamsCanon
+        Gov = (Join-Path $Root 'gov'); Local = (Join-Path $Root 'local')
+        Store = (Join-Path $Root 'store'); Ledger = (Join-Path $Root 'ledger.json')
+    }
+}
+
+# 14a. CC enabled, LAMS twin disabled (ora-cowork-heartbeat shape): mirror the CC copy.
+$root = New-TempRoot
+$fx = New-CollisionFixture $root $true $false
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "14a collision still reported"                  (@($out.id_collisions).Count -eq 1)
+Check "14a local mirror synced from the ENABLED CC copy" ((Get-Content -LiteralPath "$($fx.Local)\t1\SKILL.md" -Raw) -eq $NEW_CONTENT)
+Check "14a gov mirror synced from the ENABLED CC copy"   ((Get-Content -LiteralPath "$($fx.Gov)\t1\SKILL.md" -Raw) -eq $NEW_CONTENT)
+Check "14a retired LAMS copy left untouched"          ((Get-Content -LiteralPath $fx.LamsCanon -Raw) -eq $OLD_CONTENT)
+Remove-Item -Recurse -Force $root
+
+# 14b. Both disabled (ora-owner-outreach-queue-refresh shape): the CC/MCP entry wins the tie.
+$root = New-TempRoot
+$fx = New-CollisionFixture $root $false $false
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "14b tie goes to the CC/MCP entry"              ((Get-Content -LiteralPath "$($fx.Local)\t1\SKILL.md" -Raw) -eq $NEW_CONTENT)
+
+# 14c. Only the LAMS entry enabled: the enabled LAMS copy is canonical.
+$root2 = New-TempRoot
+$fx2 = New-CollisionFixture $root2 $false $true
+$out = Invoke-Guard $fx2 | ConvertFrom-Json
+Check "14c an enabled LAMS entry beats a disabled CC one" ((Get-Content -LiteralPath "$($fx2.Local)\t1\SKILL.md" -Raw) -eq $OLD_CONTENT)
+Check "14c collision still reported"                  (@($out.id_collisions).Count -eq 1)
+Remove-Item -Recurse -Force $root, $root2
+
+# ===========================================================================
 if ($script:failures.Count -eq 0) {
     Write-Output ""; Write-Output "ALL TESTS PASSED"; exit 0
 } else {

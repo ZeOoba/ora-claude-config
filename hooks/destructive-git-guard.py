@@ -152,13 +152,23 @@ def classify(sub, args):
 def at_risk(repo, kind, spec):
     """Lines describing what would be lost, [] if nothing, None if unknown."""
     if kind == "checkout-pos":
-        refs, paths = [], []
-        for a in spec:
-            is_ref = _git(repo, "rev-parse", "--verify", "-q", a + "^{commit}") is not None
-            if is_ref and not paths:
-                refs.append(a)
-            elif os.path.exists(os.path.join(repo, a)):
-                paths.append(a)
+        # Git's rule without `--`: a leading argument that resolves as a commit is the source;
+        # EVERY other argument is a pathspec -- including a glob ('*.py') or a magic pathspec
+        # (':(glob)**') that names no single existing file. Requiring os.path.exists() dropped
+        # those, so `git checkout '*.py'` was allowed and overwrote dirty matches (audit
+        # 2026-11-23 #11). A pathspec that matches nothing makes `git status -- <spec>` empty,
+        # so an unknown name (or a branch git would DWIM-create from a remote) still allows.
+        # REFUTE 2026-12-11: the source is any TREE-ish (`HEAD^{tree}`, `HEAD:sub`), not only
+        # a commit -- testing `^{commit}` turned a tree source into a "pathspec" and downgraded
+        # the check to unstaged-only, losing staged work. And only the FIRST positional can be
+        # the source, so only it is rev-parsed: one subprocess per positional let a few
+        # hundred pathspecs reach the timeout and fail open. Resolve to an object id BEFORE
+        # peeling: appending `^{tree}` to `HEAD:sub` or `:/msg` makes it part of the path or
+        # the search regex, so those sources read as pathspecs (REFUTE round 2).
+        refs, paths = [], list(spec)
+        oid = _git(repo, "rev-parse", "--verify", "-q", spec[0])
+        if oid and _git(repo, "rev-parse", "--verify", "-q", oid[0] + "^{tree}") is not None:
+            refs, paths = [spec[0]], list(spec[1:])
         if not paths:
             return []  # a plain branch switch -- git itself refuses to clobber
         kind, spec = ("tracked" if refs else "worktree"), paths

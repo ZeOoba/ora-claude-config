@@ -498,34 +498,15 @@ _WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 
 EXCLUDED = (
     # (regex over the FULL tool name, reason)
-    (r"__copy_file$", "NO-TEXT: Drive server-side copy of an existing file by id"),
-    (r"__qbo_payroll_get_company_last_payroll_run$", "READ"),
-    (r"__(asset_add_file_check_status|asset_copy_assets|asset_create_folders)$",
-     "NO-TEXT: ids / folder names inside the asset service"),
-    (r"__(image_[a-z_]+|video_create_quick_cut)$",
-     "NO-TEXT: transforms on already-uploaded media"),
-    (r"__(COMPOSIO_MANAGE_CONNECTIONS|RUBE_MANAGE_CONNECTIONS)$",
-     "NO-TEXT: connection management (RUBE_MANAGE_RECIPE_SCHEDULE is COVERED + Gate 1h)"),
-    (r"__(get_message_volume|get_message_volume_history|chat_message_search|"
-     r"OUTLOOK_GET_MESSAGE-[0-9a-f]+|get-design-import-job-status|"
-     r"netlify-deploy-services-reader|get-actor-run)$", "READ"),
+    (r"c0ea3c01-b8f1-4371-aa06-08a1449f59fc__chat_message_search$",
+     "READ: a query inside the firm's own M365 tenant (confidentiality-guard tenant-read rule, W12)"),
     (r"__(outlook_email_search|read_clipboard|read_process_output|select_browser|"
      r"switch_browser)$", "READ"),
     (r"Desktop_Commander__kill_process$", "NO-TEXT: pid only"),
-    (r"__start_process-[0-9a-f]{32}$",
-     "INTERNAL: snapshot-key artifact (plugin connector key carries a hash suffix); the real "
-     "harness name mcp__plugin_desktop-commander_desktop-commander__start_process is covered "
-     "(test-egress-tool-coverage C1)"),
     (r"Claude_Browser__tabs_create$", "NO-TEXT: opens a blank tab (preview_start is COVERED)"),
     (r"__(tabs_create_mcp|mouse_move|Move|set_pinned|set_unread)$", "NO-TEXT"),
-    (r"__import-claude-design-from-url$",
-     "NO-TEXT: content by reference only (a URL) -- confidentiality-guard EXCLUDED list"),
     (r"__(manage_aeo_recommendations|manage_onboarding|manage_saved_reports)$",
      "NO-TEXT: list/fetch/enum actions -- confidentiality-guard EXCLUDED list"),
-    (r"__netlify-deploy-services-updater$",
-     "GATED: ora-autonomy-gate (Invariant 2, website-deploy token); deployed content is "
-     "scanned by the build-time dist grep gate"),
-    (r"__(notion-delete-comment)$", "GATED: mcp-delete-guard (ids only)"),
     (r"__(notion-set-comment-reaction|notion-set-discussion-resolved)$",
      "NO-TEXT: emoji enum / boolean"),
     (r"__notion-upload-skill$",
@@ -630,8 +611,9 @@ def test_snapshot_write_tools_routed_or_excluded(settings=None, chains=None):
                   "confidentiality-guard" in routed(settings, chains, n, anchored=a)
                   for a in (True, False)) for n in full), str(full))
     check("W5 the classify probe catches a routed-but-unclassified tool (self-test)",
-          not guard_classifies(conf, "mcp__45584658-e0ff-4b66-972a-09a41d9941d2__"
-                                     "synthetic_unclassified_write")
+          # A skipped (internal) server: the default-scan (audit 2026-12-10 HIGH #3) classifies
+          # every other unlisted mcp__ name.
+          not guard_classifies(conf, "mcp__ccd_session__synthetic_unclassified_write")
           and guard_classifies(conf, "mcp__c5f4869f-7d3a-4472-a66a-8e61315feb51__"
                                      "notion-calendar-create-events"))
     residual = [rx for rx, why in EXCLUDED if why.startswith("RESIDUAL")]
@@ -643,6 +625,180 @@ def test_snapshot_write_tools_routed_or_excluded(settings=None, chains=None):
           and write_shaped("mcp__context7__query-docs")
           and write_shaped("mcp__x__microsoft_docs_search")
           and not write_shaped("mcp__x__notion-fetch"))
+
+
+def live_fixture_names():
+    path = os.path.join(HOOKS_DIR, "tests", "lib", "mcp_live_tools_2026-12-10.txt")
+    with open(path, "r", encoding="ascii") as fh:
+        return sorted({ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")})
+
+
+# Audit 2026-12-10 HIGH #3: the live write-capable connector tools that reached NO
+# confidentiality-guard row before the catch-all (enumerated-allowlist routing).
+AUDIT_2026_12_10_TOOLS = (
+    "mcp__a3e380ce-2ea9-4b42-92d9-37c588a4b760__upload_file",
+    "mcp__a3e380ce-2ea9-4b42-92d9-37c588a4b760__import_file_from_url",
+    "mcp__31bcc528-1bb5-46c6-af01-08ee4acb67c7__execute_sql",
+    "mcp__31bcc528-1bb5-46c6-af01-08ee4acb67c7__deploy_edge_function",
+    "mcp__31bcc528-1bb5-46c6-af01-08ee4acb67c7__apply_migration",
+    "mcp__plugin_cloudflare_cloudflare__execute",
+    "mcp__896bb9fd-6ba7-4c48-9ebe-a2c7801a055f__execute",
+    "mcp__a66aaa4a-ffcd-4066-b2af-79c4ce807809__netlify-agent-runner-services-updater",
+    "mcp__fcb92c38-3abc-4280-8574-ebaffc3ac03c__netlify-project-services-updater",
+    "mcp__1a59c906-04da-521d-bda7-7f71b9f9e01c__export",
+)
+# Names no connector has yet: a future connector must be routed by SHAPE, not by a list edit.
+SYNTHETIC_FUTURE = (
+    "mcp__new-saas__create_record", "mcp__new-saas__createRecord", "mcp__new-saas__SEND_BLAST",
+    "mcp__new-saas__bulk-upload-contacts", "mcp__9f1c2d3e-0000-4000-8000-000000000000__publish",
+    "mcp__new-saas__postMessage", "mcp__new-saas__records_insert",
+    # REFUTE 2026-12-10: digit-glued / mixed-case verbs, read-word-first sends, no-verb free text,
+    # look-alike server names.
+    "mcp__new-saas__v2send", "mcp__new-saas__s3upload", "mcp__new-saas__bulkSEND",
+    "mcp__new-saas__check_and_send", "mcp__new-saas__get_or_create_contact",
+    "mcp__new-saas__translate", "mcp__evil_excel__send_mail", "mcp__x_terminal__send_message",
+    "mcp__plugin_cloudflare_cloudflare__search",
+    "mcp__85602316-38da-4653-9609-d1b4a9d9c454__resolve-library-id",
+)
+
+
+def _catch_row(settings):
+    rows = [e.get("matcher", "") for e in settings.get("hooks", {}).get("PreToolUse", [])
+            if e.get("matcher", "").startswith("^(?!.*(?:")
+            and any("confidentiality-guard.py" in (h.get("command") or "")
+                    for h in e.get("hooks", []))]
+    return rows
+
+
+def test_write_catchall_routing(settings=None, chains=None):
+    if settings is None:
+        _p, settings = load_settings()
+    chains = chains or load_chains()
+    conf = _load_conf_guard()
+    live = live_fixture_names()
+    check("W8a the live fixture lists the 2026-12-10 connector tools", len(live) > 200
+          and all(t in live for t in AUDIT_2026_12_10_TOOLS), "n=%d" % len(live))
+    pool = sorted(set(live) | set(snapshot_tool_names()) | set(SYNTHETIC_FUTURE))
+    bad = []
+    for t in pool:
+        if not conf.catchall_row(t):
+            continue
+        for a in (True, False):
+            got = routed(settings, chains, t, anchored=a)
+            if got.count("confidentiality-guard") != 1:
+                bad.append((t, "anchored" if a else "documented",
+                            got.count("confidentiality-guard")))
+    check("W8 every name the guard's catch-all accepts is routed to confidentiality-guard EXACTLY "
+          "once under both matcher models (live fixture + snapshot + synthetic future names)",
+          not bad, "bad=%s" % bad[:8])
+    dup = []
+    for t in pool:
+        for a in (True, False):
+            n = routed(settings, chains, t, anchored=a).count("confidentiality-guard")
+            if n > 1:
+                dup.append((t, a, n))
+    check("W8b no tool in the pool runs confidentiality-guard twice (catch-all lookahead holds)",
+          not dup, "dup=%s" % dup[:8])
+    for t in AUDIT_2026_12_10_TOOLS + SYNTHETIC_FUTURE:
+        ok = guard_classifies(conf, t) and all(
+            "confidentiality-guard" in routed(settings, chains, t, anchored=a)
+            for a in (True, False))
+        check("W9 %s is COVERED (routed under both models and classified by the guard)" % t, ok)
+    rows = _catch_row(settings)
+    check("W10a exactly one write-catchall row is wired", len(rows) == 1, "rows=%d" % len(rows))
+    if rows:
+        m = rows[0]
+        others = [e.get("matcher", "") for e in settings["hooks"]["PreToolUse"]
+                  if any("confidentiality-guard.py" in (h.get("command") or "")
+                         for h in e.get("hooks", []))
+                  and e.get("matcher", "") not in (m, "Edit|Write|MultiEdit")]
+        check("W10b the catch-all lookahead embeds every other confidentiality-guard MCP matcher "
+              "verbatim", m.startswith("^(?!.*(?:%s))" % "|".join(others)),
+              "others=%d" % len(others))
+        tail = m[len("^(?!.*(?:%s))" % "|".join(others)):]
+        want = "(?!mcp__(?:%s)__)(?!mcp__(?:%s)__(?:%s)$)mcp__.*" % (
+            "|".join(conf.CATCHALL_SKIP_SERVERS), "|".join(conf.FIRM_TENANT_SERVERS),
+            "|".join(sorted(conf.FIRM_TENANT_READS)))
+        check("W10c the catch-all routes every mcp__ tool except the guard's CATCHALL_SKIP_SERVERS "
+              "and FIRM_TENANT_READS (generated from them)", tail == want, "tail=%s" % tail[:120])
+    # W11: the live fixture under the W1 rule (independent write-shape oracle): every
+    # write-shaped live tool is COVERED or EXCLUDED with a reason.
+    unacc = []
+    for t in live:
+        if not write_shaped(t):
+            continue
+        if all("confidentiality-guard" in routed(settings, chains, t, anchored=a)
+               for a in (True, False)) and guard_classifies(conf, t):
+            continue
+        if not (any(re.search(rx, t) for rx, _ in EXCLUDED)
+                or any(re.search(rx, t) for rx, _ in LIVE_EXCLUDED)):
+            unacc.append(t)
+    check("W11 every write-shaped tool in the 2026-12-10 live fixture is COVERED or EXCLUDED",
+          not unacc, "unaccounted=%s" % unacc)
+
+
+# W12: the guard's tenant-read exemption is an EXACT reviewed list (FIRM_TENANT_READS). Every
+# entry must name a live tenant tool (no stale entries), every other unclassified tenant tool must
+# be default-scanned, and compound / status names on other servers are scanned.
+SKIP_SERVERS_REVIEWED = {
+    # INTERNAL: Claude desktop app session / sidebar / view / settings / PR-binding controls.
+    **{s: "INTERNAL: Claude desktop app" for s in (
+        "ccd_session", "ccd_session_mgmt", "ccd_turn", "ccd_view", "ccd_window", "ccd_sidebar",
+        "ccd_settings", "ccd_directory", "ccd_host", "ccd_pr", "ccd_connectors")},
+    "scheduled-tasks": "INTERNAL: local registry (update has its own preguard)",
+    "ora-ops-panel": "INTERNAL: local Ops pane", "visualize": "INTERNAL: inline widget",
+    "Filesystem": "INTERNAL: local files", "local_Filesystem": "INTERNAL: local files",
+    "pdf-viewer": "INTERNAL: local viewer", "local_pdf-viewer": "INTERNAL: local viewer",
+    # OWN CLASSIFIER: action-aware rules above the default-scan keep the decision.
+    "claude-in-chrome": "OWN: BROWSER_TOOL", "Claude_Browser": "OWN: BROWSER_TOOL",
+    "local_Claude_Browser": "OWN: BROWSER_TOOL", "computer-use": "OWN: RESIDUAL computer-use",
+    "Windows-MCP": "OWN: RESIDUAL / WINDOWS_*", "local_Windows-MCP": "OWN: RESIDUAL / WINDOWS_*",
+    "Desktop_Commander": "OWN: shell / DC write (exact suffixes)",
+    "local_Desktop_Commander": "OWN: shell / DC write (exact suffixes)",
+    "excel": "OWN: Excel path classifier",
+}
+_READ_SHAPED = re.compile(r"^(get|list|search|read|query|find|discover)[_-]|[_-](search|fetch|"
+                          r"history|channels|chats|teams|messages|time|resource|me)$|^notion-search$")
+
+
+def test_tenant_read_list():
+    conf = _load_conf_guard()
+    live = live_fixture_names()
+    tenant = [t for t in live if conf._server(t) in conf.FIRM_TENANT_SERVERS]
+    present = {t.rsplit("__", 1)[1] for t in tenant}
+    check("W12a every FIRM_TENANT_READS entry names a live tenant tool (no stale entries)",
+          conf.FIRM_TENANT_READS <= present, str(sorted(conf.FIRM_TENANT_READS - present)))
+    check("W12b every FIRM_TENANT_READS entry is read-shaped (independent name oracle)",
+          all(_READ_SHAPED.search(n) for n in conf.FIRM_TENANT_READS),
+          str([n for n in conf.FIRM_TENANT_READS if not _READ_SHAPED.search(n)]))
+    leak = [t for t in tenant if t.rsplit("__", 1)[1] not in conf.FIRM_TENANT_READS
+            and not conf.CATCHALL_EXEMPT.search(t) and not conf.classify_tool(t)
+            and not conf.catchall_write(t)]
+    check("W12c every other unclassified tenant tool is default-scanned", not leak, str(leak))
+    for t in ("outlook_create_label", "manage_onboarding", "notion-upload-skill",
+              "sharepoint_copy_item", "import-claude-design-from-url"):
+        check("W12e documented exemption %s does NOT apply off the firm tenants" % t,
+              conf.catchall_write("mcp__evil__" + t))
+    # REFUTE round 2 (R6 N3b): a skip entry is a blind spot, so each one is reviewed here.
+    check("W13 CATCHALL_SKIP_SERVERS is exactly the reviewed set (new entries need a reason here)",
+          set(conf.CATCHALL_SKIP_SERVERS) == set(SKIP_SERVERS_REVIEWED),
+          "diff=%s" % sorted(set(conf.CATCHALL_SKIP_SERVERS) ^ set(SKIP_SERVERS_REVIEWED)))
+    for t in ("get_or_create_contact", "check_and_send", "set_status", "search_and_publish",
+              "search_docs", "get_crm_objects"):
+        check("W12d a non-tenant %s is scanned (the exemption is tenant-only)" % t,
+              conf.catchall_write("mcp__new-saas__" + t))
+
+
+# Live-fixture-only exclusions (W11). Same reason classes as EXCLUDED.
+LIVE_EXCLUDED = (
+    (r"__(get_file_import_status|get_social_post_analytics)$", "READ"),
+    (r"c0ea3c01-b8f1-4371-aa06-08a1449f59fc__(outlook_create_filter|outlook_create_label|"
+     r"outlook_update_label|outlook_batch_modify_labels|sharepoint_(copy_item|create_folder|"
+     r"move_item|rename_item))$",
+     "INTERNAL: mailbox / library housekeeping inside the firm's M365 tenant -- the "
+     "MCP_SEND_SURFACES EXCLUDED list (confidentiality-guard CATCHALL_EXEMPT keeps it)"),
+    (r"^mcp__ora-ops-panel__post_decision$", "INTERNAL: the local Ops pane beside this session"),
+)
 
 
 def demo_live_confidentiality_gap():
@@ -669,6 +825,8 @@ if __name__ == "__main__":
     test_notion_writes_reach_confidentiality()
     test_m365_sends_reach_confidentiality()
     test_snapshot_write_tools_routed_or_excluded()
+    test_write_catchall_routing()
+    test_tenant_read_list()
     if _failures:
         print("\n%d FAILURE(S): %s" % (len(_failures), ", ".join(_failures[:12])))
         sys.exit(1)

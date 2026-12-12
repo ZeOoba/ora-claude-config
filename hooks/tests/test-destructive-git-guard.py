@@ -10,7 +10,7 @@ Every check drives BOTH the script and the dispatcher's in-process path (the C1 
 from test-worktree-isolation-guard.py: a guard that `return`s 2 instead of
 sys.exit(2) prints BLOCKED and allows).
 """
-import json, os, subprocess, sys, tempfile, shutil
+import json, os, subprocess, sys, tempfile, shutil, time
 
 for _v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"):
@@ -648,6 +648,27 @@ def main():
         check("checkout <file>", "git checkout a.txt", d, True)
         check("checkout HEAD <file>", "git checkout HEAD a.txt", d, True)
         check("checkout clean <file>", "git checkout b.txt", d, False)
+        # Audit 2026-11-23 #11 (destructive-git-checkout-glob-bypass): without `--`, a positional
+        # that is not a ref is a PATHSPEC even when no file by that exact name exists -- git
+        # expands globs and magic pathspecs and overwrites the dirty matches.
+        check("checkout '<glob>' (no --) over a dirty match", "git checkout '*.txt'", d, True)
+        check("checkout HEAD '<glob>' (no --)", "git checkout HEAD '*.txt'", d, True)
+        check("checkout magic :(glob) pathspec", "git checkout ':(glob)*.txt'", d, True)
+        check("checkout '<glob>' + -q", "git checkout -q 'a*'", d, True)
+        check("checkout glob matching only clean files", "git checkout HEAD 'b*'", d, False)
+        check("checkout glob matching nothing", "git checkout '*.md'", d, False)
+        check("checkout unknown name (not a ref, no match)", "git checkout no-such-thing", d, False)
+        check("checkout existing branch (plain switch)", "git checkout main", d, False)
+        # REFUTE 2026-12-11: only the FIRST positional can be the source, so only it is
+        # rev-parsed; one subprocess per positional let ~400 pathspecs run into the timeout
+        # and fail open. The verdict alone is load-dependent, so bound the time too (18 s
+        # before the fix on the reference machine; one rev-parse after it).
+        t0 = time.time()
+        check("checkout 400 pathspecs over a dirty match",
+              "git checkout " + " ".join(["'*.txt'"] * 400), d, True)
+        if time.time() - t0 > 8:
+            FAILS.append("checkout 400 pathspecs: %.1fs (> 8 s budget -- per-positional "
+                         "rev-parse is back)" % (time.time() - t0))
 
         git(d, "checkout", "--", "a.txt")
         # MED: staged-only change -- index->worktree restore loses nothing
@@ -656,6 +677,20 @@ def main():
         check("staged-only restore", "git restore a.txt", d, False)
         check("staged-only checkout --", "git checkout -- a.txt", d, False)
         check("staged-only checkout HEAD --", "git checkout HEAD -- a.txt", d, True)
+        # REFUTE 2026-12-11: the source may be ANY tree-ish, not only a commit. A tree source
+        # (`HEAD^{tree}`) misread as a pathspec downgraded the check to unstaged-only, so a
+        # staged change was overwritten with no block.
+        check("staged-only checkout <tree> <file> (no --)", "git checkout 'HEAD^{tree}' a.txt",
+              d, True)
+        check("staged-only checkout <tree> '<glob>' (no --)",
+              "git checkout 'HEAD^{tree}' '*.txt'", d, True)
+        check("staged-only checkout <commit> <file> (no --)", "git checkout HEAD a.txt", d, True)
+        check("staged-only checkout :/<regex> source (no --)", "git checkout ':/init' a.txt",
+              d, True)
+        check("staged-only checkout <rev>:<path> tree source (no --)",
+              "git checkout 'HEAD:' a.txt", d, True)
+        check("checkout <tree> alone (git refuses; nothing to restore)",
+              "git checkout 'HEAD^{tree}'", d, False)
         check("staged-only reset --hard", "git reset --hard", d, True)
         git(d, "reset", "-q", "--hard")
 
