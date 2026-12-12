@@ -161,6 +161,10 @@ obsidian-fleet-mirror/session-state.d/
 # v2.0 (portfolio.json untracked in oxford-command-center). Load-bearing for both; per-file, no glob.
 !/scheduled-tasks/_shared/snapshot-guard.py
 !/scheduled-tasks/_shared/test-snapshot-guard.py
+# (2026-12-11) Run-line wrapper for both snapshot tasks (v2.2): -File invocation keeps the exit code.
+!/scheduled-tasks/_shared/run-snapshot-script.ps1
+# (2026-12-11) General logged-engine wrapper; ora-weekly-hygiene Block B runs cleanup.ps1 through it.
+!/scheduled-tasks/_shared/run-ps1-logged.ps1
 # (2026-12-01) PSA contract-clock arithmetic for ora-deal-aging-sla STEP 3f. Per-file, no glob.
 !/scheduled-tasks/_shared/deal-clock.py
 !/scheduled-tasks/_shared/test-deal-clock.py
