@@ -1,6 +1,6 @@
 ---
 name: ora-cc-weekly-data-refresh
-description: Weekly (Mon 10:25 ET) Oxford Command Center data refresh, chained in dependency order in the shared checkout: lease events -> AR import (A.R. Reports copy + ar-import-headless) -> HubSpot/Notion acq sync -> lease market ingest+compute only when a newer CoStar file exists -> encrypted warehouse backup (skips until BACKUP_KEY_HEX/BACKUP_DIR are set) -> live server restart -> /api/health feed read. Absorbs paused ora-ar-feed-sweep + ora-cc-acq-sync-weekly. Emails ggoldberg only on a failed step or a feed still stale. Approved by Gabriel 2026-12-02. [MODEL: UNVERIFIABLE | set 2026-12-02]
+description: Weekly (Mon 10:25 ET) Oxford Command Center data refresh, chained in dependency order in the shared checkout: lease events -> AR import (A.R. Reports copy + ar-import-headless) -> HubSpot/Notion acq sync -> lease market ingest+compute only when a newer CoStar file exists -> encrypted warehouse backup (skips only if BACKUP_KEY_HEX/BACKUP_DIR are in neither the process env nor REPO .env) -> live server restart -> /api/health feed read. Absorbs paused ora-ar-feed-sweep + ora-cc-acq-sync-weekly. Emails ggoldberg only on a failed step or a feed still stale. Approved by Gabriel 2026-12-02. [MODEL: UNVERIFIABLE | set 2026-12-02]
 ---
 
 CONNECTOR SCOPE: no connectors. Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. HubSpot and Notion are reached only by the repo script in Step 3 using tokens in the checkout's .env; email goes only through the Outlook COM script.
@@ -15,7 +15,7 @@ You are refreshing the data the Oxford Command Center serves. Unattended: no hum
 - SEND = `powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1"` (the SOLE send path). TO `ggoldberg@oxfordra.net` ONLY, never cc anyone.
 
 ## Hard limits
-- Never run git commands that change state (no pull, checkout, stash, add, commit, reset). Never edit a tracked file. Never print, echo or copy `.env` contents or any token; check a key's presence only with `grep -q '^KEY=.' .env`.
+- Never run git commands that change state (no pull, checkout, stash, add, commit, reset). Never edit a tracked file. Never print, echo or copy `.env` contents or any token; check a key's presence only with `grep -q '^KEY=.' .env` or, for a process env var, `[ -n "$KEY" ]` (never echo its value).
 - OneDrive: READ-only from `Business\A.R. Reports\` and the CoStar intake folder; the only OneDrive write allowed is the backup into BACKUP_DIR (Step 5).
 - Never fabricate a count or a status. Quote script output lines verbatim. If output is missing or in an unexpected format, say so and add it to QUESTIONS FOR GABRIEL.
 - A step's failure does not stop the later steps unless a step says so. Record each step as OK / SKIPPED (reason) / FAILED (exit code + the error lines verbatim).
@@ -49,7 +49,9 @@ Note: a delinquency export lists only currently delinquent tenants, so paid-off 
 4. Otherwise run `npm run lease-market:ingest` and, only if it exits 0, `npm run lease-market:compute`. Quote the per-file lines and the final summary line of each.
 
 ## Step 5: warehouse backup
-1. If `grep -q '^BACKUP_KEY_HEX=.' .env` fails OR `grep -q '^BACKUP_DIR=.' .env` fails: mark SKIPPED ("BACKUP_KEY_HEX/BACKUP_DIR not set in REPO .env; Gabriel must add them") and continue. Never generate a key and never write .env.
+1. The backup settings live in Windows User environment variables (set 2026-09-17), not in REPO .env; the backup script reads the process env first and .env only fills a missing var. So check BOTH sources, never .env alone (a .env-only check falsely skipped this step on 2026-12-10):
+   `{ [ -n "$BACKUP_KEY_HEX" ] || grep -q '^BACKUP_KEY_HEX=.' .env; } && { [ -n "$BACKUP_DIR" ] || grep -q '^BACKUP_DIR=.' .env; }`
+   If that fails: mark SKIPPED ("BACKUP_KEY_HEX/BACKUP_DIR set in neither the process env nor REPO .env; Gabriel must restore the Windows User env vars") and continue. Never generate a key, never write .env, and never add a second key to .env (it would be ignored while the User var exists, and become a silent key switch if that var were removed).
 2. Otherwise `npm run backup`; exit 0 only when the snapshot passed integrity_check and row counts matched. Quote its final lines.
 
 ## Step 6: restart the live server (so it serves the new overlay)
