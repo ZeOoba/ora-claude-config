@@ -94,21 +94,25 @@ def _git(repo, *args, extra_env=None):
 # REFUTE on PR 533 (2026-12-11): a GLOBAL pathspec mode changes what every pathspec of the
 # command matches -- `git --icase-pathspecs checkout A.TXT` overwrites a dirty a.txt -- but
 # the probes below ran without it, so they saw nothing to lose. The mode now reaches every
-# pathspec probe: the global flags and `NAME=value git ...` prefixes are passed through
-# exactly. A mode set anywhere else in the command (`export`, PowerShell `$env:`, `env`,
-# `set`) cannot be read reliably: the mode is then UNKNOWN and the probes drop the
-# pathspecs and look at the whole repo -- one probe, a superset of what any mode matches
-# (a deliberate over-block, only when the command names one of these variables). Running
-# the probe once per possible mode would cost up to 7x per segment, and a long command
-# would then reach the hook timeout and fail open.
+# pathspec probe: the global flags (in order: the last --[no-]literal wins) and
+# `NAME=value git ...` prefixes are passed through exactly. A mode set anywhere else in the
+# command (`export`, PowerShell `$env:`, `set`) cannot be read reliably: the mode is then
+# UNKNOWN and the probes replace the pathspecs with the whole repo (a deliberate over-block,
+# only when the command names one of these variables); `git clean` is probed as written
+# first (see at_risk). Running the probe once per possible mode would cost up to 7x per
+# segment, and a long command would then reach the hook timeout and fail open.
 # RESIDUAL (REFUTE 2026-12-11, not a regression): only LITERAL spellings of the variable
 # names are seen. A name assembled by quoting, escaping or expansion
 # (`export GIT_ICASE_PATH''SPECS=1`, `GIT_${V}_PATHSPECS`, `[Environment]::Set...("GIT_" +
-# ...)`) or set through `env`/an alias reads as the default mode, as it did before.
+# ...)`) or set in an alias reads as the default mode, and `env NAME=1 git ...` is not read
+# as git at all (parse lib), both as before. A prefix
+# VALUE the shell expands (`=$V`) makes the mode unknown; one whose substitution contains a
+# space (`=$(echo 1) git ...`) splits the segment so it is not read as git at all (parse
+# lib, pre-existing).
 _PATHSPEC_ENV = ("GIT_ICASE_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
                  "GIT_LITERAL_PATHSPECS")
 _PATHSPEC_FLAGS = ("--icase-pathspecs", "--glob-pathspecs", "--noglob-pathspecs",
-                   "--literal-pathspecs")
+                   "--literal-pathspecs", "--no-literal-pathspecs")
 _DEFAULT_MODE = ((), {})
 _UNSET_MODE = ((), dict.fromkeys(_PATHSPEC_ENV))
 
@@ -124,7 +128,17 @@ def pathspec_mode(seg, cmd):
     while i < n and (_ENV_ASSIGN.match(seg[i]) or seg[i] in lead):
         name, eq, val = seg[i].partition("=")
         if eq and name.upper() in _PATHSPEC_ENV:
-            env[name.upper()] = val
+            if any(ch in val for ch in "$`(%"):
+                # REFUTE 2026-12-12: a value the SHELL expands (`=$V`, `=$(...)`) reached
+                # the probe as literal text, git rejected it as a boolean, the probe
+                # failed and the guard allowed -- although the real command ran.
+                return None
+            if name not in _PATHSPEC_ENV:
+                # Windows env names are case-insensitive, so `git_icase_pathspecs=0` next to
+                # `GIT_ICASE_PATHSPECS=1` (here or inherited) leaves the value git reads
+                # undecidable: unknown (REFUTE 2026-12-12, round 3).
+                return None
+            env[name] = val
             own += 1
         i += 1
     if i < n and seg[i].lstrip("({") == "git":
@@ -132,6 +146,8 @@ def pathspec_mode(seg, cmd):
         while j < n and seg[j].startswith("-"):
             if seg[j] in _PATHSPEC_FLAGS:
                 flags.append(seg[j])
+            elif seg[j].endswith("-pathspecs"):
+                return None  # a pathspec flag this list lacks (REFUTE 2026-12-12, round 5)
             j += 2 if seg[j] in vopts else 1
     text = (cmd or "").upper()
     if sum(text.count(v) for v in _PATHSPEC_ENV) > own:
@@ -150,8 +166,8 @@ _CLEAN_VALUE_OPTS = ("-e", "--exclude")
 
 
 def _clean_options_only(args):
-    """`git clean` args with every pathspec dropped (the whole repo), keeping options and
-    the values of -e/--exclude (ignore patterns, not pathspecs)."""
+    """`git clean` args with every pathspec dropped, keeping options and the values of
+    -e/--exclude (ignore patterns, not pathspecs). The caller adds `-- :/`."""
     out = []
     i = 0
     while i < len(args):
@@ -268,7 +284,24 @@ def classify(sub, args):
 
 def at_risk(repo, kind, spec, mode=_DEFAULT_MODE):
     """Lines describing what would be lost, [] if nothing, None if unknown. `mode`: the
-    pathspec mode (pathspec_mode); None = unknown -> the whole repo is probed."""
+    pathspec mode (pathspec_mode); None = unknown -> the whole repo is probed. A probe that
+    FAILS under a non-default mode is re-run as unknown: the mode may be one git rejects
+    only in the probe (REFUTE 2026-12-12); an over-block there is the safe side."""
+    if mode is None and kind == "clean":
+        # The whole-repo dry run is not a superset of the command as written: it reports an
+        # ignored `build/` where the command names the protected `build/.env`. Probe the
+        # command as written first, so an unknown mode never blocks LESS than no mode
+        # handling at all (REFUTE 2026-12-12, round 4).
+        lines = _at_risk(repo, kind, spec, _DEFAULT_MODE)
+        if lines:
+            return lines
+    lines = _at_risk(repo, kind, spec, mode)
+    if lines is None and mode is not None and mode != _DEFAULT_MODE:
+        return _at_risk(repo, kind, spec, None)
+    return lines
+
+
+def _at_risk(repo, kind, spec, mode):
     if kind == "checkout-pos":
         # Git's rule without `--`: a leading argument that resolves as a commit is the source;
         # EVERY other argument is a pathspec -- including a glob ('*.py') or a magic pathspec
@@ -290,12 +323,20 @@ def at_risk(repo, kind, spec, mode=_DEFAULT_MODE):
         if not paths:
             return []  # a plain branch switch -- git itself refuses to clobber
         kind, spec = ("tracked" if refs else "worktree"), paths
+    unseen = False  # the command names paths this probe cannot resolve
     if mode is None:
         mode = _UNSET_MODE
-        spec = [] if kind != "clean" else _clean_options_only(spec)
+        # `git clean` with NO pathspec covers only the current directory and skips untracked
+        # directories, so dropping the pathspecs would NARROW it; `:/` is the whole repo
+        # (safe here: _UNSET_MODE clears literal mode) (REFUTE 2026-12-12, round 3).
+        opts = _clean_options_only(spec) if kind == "clean" else []
+        unseen = kind == "clean" and opts != [a for a in spec if a != "--"]
+        spec = opts + ["--", ":/"] if kind == "clean" else []
     if kind in ("tracked", "worktree"):
         cmd = ["status", "--porcelain", "--untracked-files=no"]
-        if spec:
+        # "Every path" is NO pathspec, not `:/`: under --literal-pathspecs `:/` is a
+        # literal name that matches nothing (REFUTE 2026-12-12).
+        if spec and spec != _ALL_PATHS:
             cmd += ["--"] + spec
         lines = _gitp(repo, mode, *cmd)
         if lines is None or kind == "tracked":
@@ -320,7 +361,8 @@ def at_risk(repo, kind, spec, mode=_DEFAULT_MODE):
     # Ignored files (build output, node_modules, logs) are not uncommitted work: drop
     # them so routine `clean -fdx/-fdX` passes (review MED-2, 2026-09-22) -- EXCEPT in the
     # default-deny claude-home repo, where every ignored path is live state (audit M01).
-    if _is_claude_home_repo(repo):
+    # Nor when the paths named are unseen: an ignored `build/` may hide a named `.env`.
+    if unseen or _is_claude_home_repo(repo):
         return lines
     prefix = "Would remove "
     paths = [ln[len(prefix):] for ln in lines if ln.startswith(prefix)]
@@ -946,10 +988,17 @@ def memory_hazard(repo, sub, args, fetches=None, overrides=None, pmode=_DEFAULT_
             fmt = _git(root, "rev-parse", "--show-object-format") or ["sha1"]
             empty = _EMPTY_TREE.get(fmt[0], _EMPTY_TREE["sha1"])
             # ...and in the command's pathspec mode; unknown -> every path (pathspec_mode).
-            hit = [x for x in (_gitp(repo, pmode or _UNSET_MODE, "-c", "core.quotepath=off",
-                                     "diff", "--name-only", "--no-renames", empty, ref, "--",
-                                     *(paths if pmode is not None else _ALL_PATHS)) or [])
-                   if x.startswith(mem)]
+            # "Every path" (`--pathspec-from-file`, unknown mode) is NO pathspec: `:/` is a
+            # literal name under --literal-pathspecs. A probe that fails under a
+            # non-default mode is re-run with no pathspec (see at_risk).
+            every = pmode is None or paths == _ALL_PATHS
+            spec = [] if every else ["--"] + list(paths)
+            got = _gitp(repo, pmode or _UNSET_MODE, "-c", "core.quotepath=off", "diff",
+                        "--name-only", "--no-renames", empty, ref, *spec)
+            if got is None and pmode not in (None, _DEFAULT_MODE):
+                got = _gitp(repo, _UNSET_MODE, "-c", "core.quotepath=off", "diff",
+                            "--name-only", "--no-renames", empty, ref)
+            hit = [x for x in (got or []) if x.startswith(mem)]
         elif mode == "merge":
             base = _git(root, "merge-base", "HEAD", ref)
             hit = (_git(root, "diff", "--name-only", "--no-renames", *(keep + [base[0], ref,
@@ -1186,7 +1235,8 @@ def findings(cmd, cwd, dialects=("bash",)):
     STAYS unknown and the scan stops, as the old guard's did (round 9: resolving later
     absolute targets there let 1500 `-C` probes after a bad `cd` take 70 s) -- so it finds
     the old guard's hits at the old guard's cost, and a hit there returns at once.
-    Every block the old guard made is therefore made in the old time. Only when pass 0
+    Every block the old guard made is therefore made in the old time (an unknown or
+    git-rejected pathspec mode costs one or two more probes per segment). Only when pass 0
     finds nothing do the wider readings run (bash with pushd/popd, then PowerShell); a
     timeout there can only lose NEW coverage, never an old block.
     RESIDUAL: when pass 0 blocks, hits only a wider reading would add are not listed in

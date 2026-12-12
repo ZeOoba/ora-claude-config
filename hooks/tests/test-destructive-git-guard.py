@@ -183,6 +183,9 @@ def memory_checkout_checks():
               "git --icase-pathspecs checkout old -- PROJECTS", ch, True, env=env)
         check("memory: unknown mode checkout old -- PROJECTS",
               "export GIT_ICASE_PATHSPECS=1; git checkout old -- PROJECTS", ch, True, env=env)
+        check("memory: --no-literal checkout old -- 'projects*'",
+              "git --literal-pathspecs --no-literal-pathspecs checkout old -- 'projects*'", ch,
+              True, env=env)
         check("memory: restore --source=old -- .", "git restore --source=old -- .", ch, True,
               both, env)
         check("memory: restore -s old -W projects", "git restore -s old -W projects", ch,
@@ -266,6 +269,10 @@ def oi409_checks(ch, home, env):
           "git checkout old -- .", os.path.join(ch, "docs"), False, env=env)
     check("oi409: restore --pathspec-from-file --source=old",
           "git restore --pathspec-from-file=list.txt --source=old", ch, True, env=env)
+    # REFUTE 2026-12-12: "every path" must not be `:/`, a literal name in literal mode.
+    check("oi409: literal-mode restore --pathspec-from-file --source=old",
+          "git --literal-pathspecs restore --pathspec-from-file=list.txt --source=old", ch,
+          True, env=env)
     # cherry-pick / revert of a merge commit with -m N, and X^! single-commit ranges.
     check("oi409: cherry-pick -m 1 mrg", "git cherry-pick -m 1 mrg", ch, True, both, env)
     check("oi409: cherry-pick -m1 mrg", "git cherry-pick -m1 mrg", ch, True, env=env)
@@ -657,7 +664,19 @@ def pathspec_mode_checks():
         check("icase: env =0 is off", "GIT_ICASE_PATHSPECS=0 git checkout A.TXT", d, False)
         check("literal mode: '*.txt' names no file", "git --literal-pathspecs checkout '*.txt'",
               d, False)
+        # REFUTE 2026-12-12 (round 5, regression on #533's base): git's fifth pathspec flag
+        # turns literal mode back OFF; ignoring it probed in literal mode and saw nothing.
+        check("--no-literal after --literal",
+              "git --literal-pathspecs --no-literal-pathspecs checkout -- '*.txt'", d, True)
+        check("--no-literal over the env prefix",
+              "GIT_LITERAL_PATHSPECS=1 git --no-literal-pathspecs restore '*.txt'", d, True)
+        check("--literal last wins",
+              "git --no-literal-pathspecs --literal-pathspecs checkout -- '*.txt'", d, False)
+        check("unrecognised --*-pathspecs flag: unknown mode",
+              "git --literal-pathspecs --future-pathspecs checkout '*.txt'", d, True)
         untracked(d)
+        check("--no-literal: clean -f",
+              "git --literal-pathspecs --no-literal-pathspecs clean -f 'new*'", d, True)
         check("icase: clean -f", "git --icase-pathspecs clean -f NEW.TXT", d, True)
         os.remove(os.path.join(d, "new.txt"))
 
@@ -677,6 +696,71 @@ def pathspec_mode_checks():
               d, True)
         check("pff: restore --staged only", "git restore --staged --pathspec-from-file=list.txt",
               d, False)
+        # REFUTE 2026-12-12: "every path" was `:/`, which literal mode reads as a file name.
+        check("pff: literal-mode checkout",
+              "git --literal-pathspecs checkout --pathspec-from-file=list.txt", d, True)
+        check("pff: literal-mode restore (env)",
+              "GIT_LITERAL_PATHSPECS=1 git restore --pathspec-from-file=list.txt", d, True)
+        check("pff: literal-mode restore --source",
+              "git --literal-pathspecs restore -s HEAD --pathspec-from-file=list.txt", d, True)
+        # REFUTE 2026-12-12 (regression on #533's base): a prefix value the SHELL expands
+        # reached the probe as literal text, failed as a boolean and the guard allowed.
+        check("expanded prefix value $V", "GIT_ICASE_PATHSPECS=$V git checkout a.txt", d, True)
+        check("expanded prefix value ${V}", "GIT_ICASE_PATHSPECS=${V} git checkout a.txt", d,
+              True)
+        # REFUTE 2026-12-12 (round 3, regressions on #533's base): the unknown-mode clean
+        # probe dropped the pathspecs, which NARROWS `git clean` to the current directory
+        # (and skips untracked directories) instead of widening it.
+        sub = os.path.join(d, "sub")
+        untracked(d, "junk.txt")
+        check("unknown mode: clean outside the cwd",
+              "GIT_ICASE_PATHSPECS=$V git clean -f ../junk.txt", sub, True)
+        check("unknown mode: clean -f :/ from a subdirectory",
+              "GIT_LITERAL_PATHSPECS=$V git clean -f :/", sub, True)
+        check("unknown mode: mention elsewhere, clean outside the cwd",
+              "echo GIT_LITERAL_PATHSPECS; git clean -f ../junk.txt", sub, True)
+        os.remove(os.path.join(d, "junk.txt"))
+        os.remove(os.path.join(d, "list.txt"))
+        check("unknown mode: clean with nothing untracked",
+              "GIT_ICASE_PATHSPECS=$V git clean -f ../junk.txt", sub, False)
+        os.makedirs(os.path.join(d, "newdir"))
+        untracked(d, os.path.join("newdir", "w.txt"))
+        check("unknown mode: clean a file in an untracked directory",
+              "GIT_ICASE_PATHSPECS=$V git clean -f newdir/w.txt", d, True)
+        shutil.rmtree(os.path.join(d, "newdir"))
+        # REFUTE 2026-12-12 (round 4, regression on #533's base): the whole-repo dry run
+        # reports an ignored `build/`, not the protected `build/.env` the command names.
+        with open(os.path.join(d, ".git", "info", "exclude"), "a") as f:
+            f.write("\nbuild/\n")
+        os.makedirs(os.path.join(d, "build"))
+        untracked(d, os.path.join("build", ".env"))
+        check("ignored .env: default mode", "git clean -fx build/.env", d, True)
+        check("ignored .env: unknown mode", "GIT_ICASE_PATHSPECS=$V git clean -fx build/.env",
+              d, True)
+        check("ignored .env: unknown mode, from a subdirectory",
+              "export GIT_ICASE_PATHSPECS=1; git clean -fdx ../build/.env", sub, True)
+        check("ignored .env: unknown mode, glob",
+              "GIT_LITERAL_PATHSPECS=$V git clean -fdx '*.env'", d, True)
+        check("ignored .env: unknown mode, other case",
+              "export GIT_ICASE_PATHSPECS=1; git clean -fx BUILD/.ENV", d, True)
+        os.remove(os.path.join(d, "build", ".env"))
+        untracked(d, os.path.join("build", "o.txt"))
+        check("ignored build output, no pathspec: unknown mode",
+              "GIT_ICASE_PATHSPECS=$V git clean -fdx -e list.txt", d, False)
+        shutil.rmtree(os.path.join(d, "build"))
+        with open(os.path.join(d, "list.txt"), "w") as f:
+            f.write("a.txt\n")
+        # Windows env names are case-insensitive: two spellings of one variable leave the
+        # value git reads undecidable here, so the mode is unknown.
+        check("case-variant duplicate: literal",
+              "GIT_LITERAL_PATHSPECS=0 git_literal_pathspecs=1 git checkout '*.txt'", d, True)
+        check("case-variant duplicate: noglob restore",
+              "GIT_NOGLOB_PATHSPECS=0 git_noglob_pathspecs=1 git restore '*.txt'", d, True)
+        check("case-variant duplicate: icase",
+              "GIT_ICASE_PATHSPECS=1 git_icase_pathspecs=0 git checkout A.TXT", d, True)
+        # RESIDUAL (pre-existing, parse lib): `=$(echo 1) git ...` / `` =`echo 1` git ... ``
+        # split at the space inside the substitution, so the segment is not read as git at
+        # all; both #533's base and this change allow them.
 
         # --- gap 3: -b/-B inside a short cluster
         check("-qb new branch", "git checkout -qb feat/y", d, False)
