@@ -318,6 +318,9 @@ maintenance/_state/wake-cause.json
 # checkpoint, read/written only by pause-resume-guard.py itself; task-progress/ is
 # task-progress-marker.py's per-task progress-marker directory, read only by that script
 # and pause-resume-guard.py's stall check, no external consumer found.
+# beacons/ (2026-12-12): producer beacons that scheduled tasks overwrite on every run
+# (ora-rent-roll-snapshot, ora-portfolio-delta-brief), read only on this machine.
+maintenance/_state/beacons/
 maintenance/_state/dispatch-skip.json
 maintenance/_state/pause-resume-guard-state.json
 # (2026-11-05) save_state() now writes atomically through this temp file; a run killed

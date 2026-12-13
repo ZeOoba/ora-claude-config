@@ -55,6 +55,17 @@
       "resurrectionNote": "Between the 2026-08-22 archive and this drop, the integrity engine RE-MATERIALISED the LAMS SKILL.md at the live path (md5 identical to the archived copy) because the registry row still pointed at it -- the documented archive-before-registry-delete resurrection hazard, observed 6 consecutive times by ora-task-integrity-guard and root-caused on the 2026-08-23 Connector Pre-Flight beacon. With the registry row gone the engine has nothing to re-create from. The resurrected folder was MOVED (never deleted) to 'Documents\\Claude\\Scheduled\\_archive_2026-08-24_resurrected-copy-after-registry-drop\\ora-passed-deal-tracker\\'; the original 2026-08-22 archive at '_archive_2026-08-22_retired-to-ccmcp\\' is untouched.",
       "lesson": "ARCHIVE-FIRST-DELETE-SECOND is correct for the FILE, but it opens a resurrection window that lasts until the REGISTRY row is dropped. Any half-executed retirement left in that window will re-materialise its own spec folder and re-alarm every guard run. Close both steps in the same pass where the surface allows it; where it does not, this register plus pause-resume-guard.py is what keeps the window observable.",
       "history": "memory/event_log.md 2026-08-22 and 2026-08-24; register-scheduled-task SKILL.md v2.14"
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-memory-commit-sweep",
+      "ratified": "2026-12-12",
+      "completed": "2026-12-12",
+      "completedFrom": "supervised Claude Code session (list_scheduled_tasks present; path field resolved to ~/.claude/scheduled-tasks/ before the delete)",
+      "procedure": "CC order. STEP 1: delete_scheduled_task 'ora-memory-commit-sweep', approved by Gabriel in-turn ('Yes, delete it') with a single-use mcp-delete-guard token. STEP 2: folder moved to 'scheduled-tasks/_archive_2026-12-12_retired/ora-memory-commit-sweep/', both files sha256-identical before and after. STEP 3: list_scheduled_tasks no longer returns the id; ora-memory-private-backup still enabled:true. STEP 4: id added to the Do NOT re-register line in session-context.md, this entry moved to _completed, event_log.md appended.",
+      "reason": "It committed the memory folder to ora-claude-config and opened a PR, which OI-408 / PR #476 (2026-11-20) ruled out by making that folder local-only; ora-memory-private-backup (every 2h, private repo) is the live backup.",
+      "lesson": "mcp-delete-guard.py refuses delete_scheduled_task in any session that began as a scheduled run and honours no override there, so a retirement ratified in such a session has to be handed to a normal supervised one.",
+      "history": "memory/event_log.md 2026-12-12"
     }
   ]
 }
