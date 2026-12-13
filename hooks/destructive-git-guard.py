@@ -30,10 +30,22 @@ correctness fixes mid-session and they had to be rewritten. CLAUDE.md invariant 
 ("never delete") covers files, not uncommitted edits; this closes that gap in
 enforcement rather than prose.
 
-SAFETY INVARIANT -- fail-open BY CONSTRUCTION. Blocks only on affirmative evidence:
-the command parses to one of the forms above AND a timeout-bounded git probe in the
-resolved directory shows something that would be lost. Unparseable command, missing
-parse lib, not a repo, git error or timeout -> "no information" -> ALLOW.
+SAFETY INVARIANT -- fail-open BY CONSTRUCTION, except on a TIMEOUT. Blocks on affirmative
+evidence: the command parses to one of the forms above AND a timeout-bounded git probe in
+the resolved directory shows something that would be lost. Unparseable command, missing
+parse lib, not a repo or git error -> "no information" -> ALLOW.
+
+TIMEOUT -> BLOCK (Gabriel 2026-12-13): when the command DOES parse to one of the forms above
+and the probe for work to lose does not finish -- one git call past GIT_TIMEOUT, or all of
+them together past PROBE_BUDGET -- the command is blocked with a "timed out, retry" message,
+because letting it through could discard work exactly when this PC is busiest. A command
+that cannot discard work is never blocked by a timeout. The memory forms block this way only
+where local memory is at stake (the claude-home repo; found from the file system when git
+itself cannot answer). Tradeoff, accepted: a harmless `git restore <clean file>` can be
+blocked while the machine is slow.
+PROBE_BUDGET exists because a hook that outlives the harness's own hook timeout is killed and
+the command then RUNS: many slow probes must reach a decision here first. It bounds git time
+only: parsing, and the other guards that share the dispatcher's time, are not counted.
 
 BLOCKING CONTRACT: main() calls sys.exit(2) directly -- the dispatcher runs guards
 in-process and reads rc only from SystemExit (see worktree-isolation-guard.py C1).
@@ -47,11 +59,16 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 GUARD_NAME = "destructive-git-guard"
 OVERRIDE_BASENAME = "allow-destructive-git"
 GIT_TIMEOUT = 8
+# Seconds all git probes of one command may take together. Below 60 s: the dispatcher's
+# subprocess fallback (_run_subprocess) and the shortest hook timeout the harness has used.
+PROBE_BUDGET = 40
+_deadline = None  # time.monotonic() value; set by main()
 # AUDIT M01 (2026-11-12). `git clean -fdX/-fdx` used to pass whenever every path it would
 # remove was git-ignored ("build output"). In the claude-home repo (~/.claude) the .gitignore is
 # DEFAULT-DENY, so the ignored set IS the live untracked state: hooks/confidential-terms.json
@@ -73,6 +90,30 @@ except Exception:
     _override_tokens = None
 
 
+def _run(argv, repo, env=None, stdin_text=None):
+    """(returncode, stdout) of one git call; raises subprocess.TimeoutExpired at GIT_TIMEOUT
+    or when PROBE_BUDGET is spent.
+
+    NOT subprocess.run: on Windows, after killing git at the timeout, it waits WITHOUT a limit
+    for the output pipe to close, and a child git started (an fsmonitor hook, or the real git
+    behind the cmd\\git.exe launcher) keeps that pipe open -- a "timed-out" probe took as long
+    as the child did (51 s measured). Here the killed git is abandoned, not waited for."""
+    limit = GIT_TIMEOUT
+    if _deadline is not None:
+        limit = min(limit, _deadline - time.monotonic())
+        if limit <= 0:
+            raise subprocess.TimeoutExpired(argv, 0)
+    p = subprocess.Popen(argv, cwd=repo, env=env, encoding="utf-8", errors="replace",
+                         stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        out, _ = p.communicate(stdin_text, timeout=limit)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        raise
+    return p.returncode, out or ""
+
+
 def _git(repo, *args, extra_env=None):
     """`extra_env`: {NAME: value} to set, or {NAME: None} to unset, for this probe only."""
     env = dict(os.environ)
@@ -84,11 +125,10 @@ def _git(repo, *args, extra_env=None):
             env.pop(e)
         if v is not None:
             env[k] = v
-    r = subprocess.run(("git",) + args, cwd=repo, capture_output=True,
-                       encoding="utf-8", errors="replace", env=env, timeout=GIT_TIMEOUT)
-    if r.returncode != 0:
+    rc, out = _run(("git",) + args, repo, env)
+    if rc != 0:
         return None
-    return [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+    return [ln for ln in out.splitlines() if ln.strip()]
 
 
 # REFUTE on PR 533 (2026-12-11): a GLOBAL pathspec mode changes what every pathspec of the
@@ -100,7 +140,7 @@ def _git(repo, *args, extra_env=None):
 # UNKNOWN and the probes replace the pathspecs with the whole repo (a deliberate over-block,
 # only when the command names one of these variables); `git clean` is probed as written
 # first (see at_risk). Running the probe once per possible mode would cost up to 7x per
-# segment, and a long command would then reach the hook timeout and fail open.
+# segment, and a long command would then run out of PROBE_BUDGET and block needlessly.
 # RESIDUAL (REFUTE 2026-12-11, not a regression): only LITERAL spellings of the variable
 # names are seen. A name assembled by quoting, escaping or expansion
 # (`export GIT_ICASE_PATH''SPECS=1`, `GIT_${V}_PATHSPECS`, `[Environment]::Set...("GIT_" +
@@ -301,6 +341,40 @@ def at_risk(repo, kind, spec, mode=_DEFAULT_MODE):
     return lines
 
 
+def _nothing_at(path):
+    """True when writing `path` would overwrite nothing: it does not exist and its nearest
+    existing parent is a folder (a FILE there is replaced by the folder git recreates).
+    False when the path is too long to look up reliably: past the Windows limit Python says
+    "no such file" about one that git can overwrite (REFUTE 2026-12-13)."""
+    path = os.path.abspath(path)
+    if len(path) > 240 or os.path.lexists(path):
+        return False
+    while True:
+        up = os.path.dirname(path)
+        if up == path:
+            return False
+        path = up
+        if os.path.lexists(path):
+            return os.path.isdir(path)
+
+
+def _harmless_either_way(repo, spec, mode):
+    """`git checkout <spec...>` whose "is the first word a ref?" probe timed out: True when
+    it loses nothing under EITHER reading, so a slow ref lookup alone never blocks a branch
+    switch. Raises TimeoutExpired when the second probe times out as well."""
+    if mode == _DEFAULT_MODE and len(spec) == 1 and not re.search(r"[*?\[\\:]", spec[0]) \
+            and not any(os.environ.get(v) for v in _PATHSPEC_ENV) \
+            and _nothing_at(os.path.join(repo, spec[0])):
+        # A plain name with no such file: a ref (git refuses to clobber on a switch) or a
+        # path that is already gone from the worktree -- no content to overwrite.
+        return True
+    if any(a.startswith(":") for a in spec[1:]):
+        return False  # `:!x` means something else once the first word counts as a path
+    # With the first word read as a path too, and staged edits counted, this is a superset of
+    # both readings.
+    return _at_risk(repo, "tracked", list(spec), mode) == []
+
+
 def _at_risk(repo, kind, spec, mode):
     if kind == "checkout-pos":
         # Git's rule without `--`: a leading argument that resolves as a commit is the source;
@@ -313,13 +387,19 @@ def _at_risk(repo, kind, spec, mode):
         # a commit -- testing `^{commit}` turned a tree source into a "pathspec" and downgraded
         # the check to unstaged-only, losing staged work. And only the FIRST positional can be
         # the source, so only it is rev-parsed: one subprocess per positional let a few
-        # hundred pathspecs reach the timeout and fail open. Resolve to an object id BEFORE
+        # hundred pathspecs spend the whole time limit. Resolve to an object id BEFORE
         # peeling: appending `^{tree}` to `HEAD:sub` or `:/msg` makes it part of the path or
         # the search regex, so those sources read as pathspecs (REFUTE round 2).
         refs, paths = [], list(spec)
-        oid = _git(repo, "rev-parse", "--verify", "-q", spec[0])
-        if oid and _git(repo, "rev-parse", "--verify", "-q", oid[0] + "^{tree}") is not None:
-            refs, paths = [spec[0]], list(spec[1:])
+        try:
+            oid = _git(repo, "rev-parse", "--verify", "-q", spec[0])
+            if oid and _git(repo, "rev-parse", "--verify", "-q",
+                            oid[0] + "^{tree}") is not None:
+                refs, paths = [spec[0]], list(spec[1:])
+        except subprocess.TimeoutExpired:
+            if _harmless_either_way(repo, spec, mode):
+                return []
+            raise
         if not paths:
             return []  # a plain branch switch -- git itself refuses to clobber
         kind, spec = ("tracked" if refs else "worktree"), paths
@@ -369,13 +449,13 @@ def _at_risk(repo, kind, spec, mode):
     try:
         # -z: NUL-separated both ways. Newline-separated stdin gets CRLF-translated on
         # Windows and git then matches "build.log\r" -- nothing is ever ignored.
-        r = subprocess.run(["git", "check-ignore", "--no-index", "-z", "--stdin"],
-                           cwd=repo, input="\0".join(p.rstrip("/") for p in paths) + "\0",
-                           capture_output=True, encoding="utf-8", errors="replace",
-                           timeout=GIT_TIMEOUT)
-        if r.returncode not in (0, 1):
+        rc, out = _run(["git", "check-ignore", "--no-index", "-z", "--stdin"], repo,
+                       stdin_text="\0".join(p.rstrip("/") for p in paths) + "\0")
+        if rc not in (0, 1):
             return lines
-        ignored = set(x for x in (r.stdout or "").split("\0") if x)
+        ignored = set(x for x in out.split("\0") if x)
+    except subprocess.TimeoutExpired:
+        raise
     except Exception:
         return lines
     return [ln for ln in lines
@@ -950,10 +1030,15 @@ def memory_hazard(repo, sub, args, fetches=None, overrides=None, pmode=_DEFAULT_
     fetch earlier in the same command), which cannot be checked at all while local memory
     is at stake (OI-409). `fetches` lists the (sub, args) of earlier fetch/pull segments;
     `overrides` is this segment's `git -c` config (None = set through the environment);
-    `pmode` its pathspec mode (pathspec_mode; None = unknown -> every path)."""
+    `pmode` its pathspec mode (pathspec_mode; None = unknown -> every path).
+    Raises TimeoutExpired when a probe timed out AND the command could write memory (it has a
+    plan, or planning itself could not finish) -- never for a repo without local memory."""
     if sub not in MEMORY_SUBS:
         return []
-    top = _git(repo, "rev-parse", "--show-toplevel")
+    try:
+        top = _git(repo, "rev-parse", "--show-toplevel")
+    except subprocess.TimeoutExpired:
+        top = _fs_toplevel(repo)
     if not top or not _is_claude_home_repo(top[0]):
         return []
     root = top[0]
@@ -961,16 +1046,23 @@ def memory_hazard(repo, sub, args, fetches=None, overrides=None, pmode=_DEFAULT_
         return []
     rp = _Repo(root, overrides)
     fetched = None
+    late = None  # a timeout whose answer is replaced by the widest one; decided at the end
     for fsub, fargs in (fetches or []):
         fetched = fetched or {"unresolved": set(), "prefixes": set(), "aliases": {},
                               "local": False}
-        fetch_effects(_Repo(root, {}), fsub, fargs, fetched)
+        try:
+            fetch_effects(_Repo(root, {}), fsub, fargs, fetched)
+        except subprocess.TimeoutExpired as e:
+            late, fetched["local"] = e, True
 
     mem = MEMORY_REL + "/"
     # When HEAD does not track memory, a change that only DELETES memory writes nothing
     # into the worktree (OI-409 LOW: false block). For a revert the direction flips: a
     # reverted ADDITION is the deletion.
-    head_tracks = bool(_git(root, "ls-tree", "--name-only", "HEAD", "--", mem))
+    try:
+        head_tracks = bool(_git(root, "ls-tree", "--name-only", "HEAD", "--", mem))
+    except subprocess.TimeoutExpired as e:
+        late, head_tracks = e, True  # no filter: every change counts
     keep = [] if head_tracks else ["--diff-filter=%s" % ("a" if sub == "revert" else "d")]
     out = []
     for mode, ref, paths in memory_plans(sub, args, rp, fetched):
@@ -1020,7 +1112,22 @@ def memory_hazard(repo, sub, args, fetches=None, overrides=None, pmode=_DEFAULT_
             out.append("%s %s would write %d path(s) under %s/ into the worktree -- that "
                        "overwrites the local-only memory with an old copy (and a later move "
                        "or abort deletes them)" % (sub, ref, len(hit), MEMORY_REL))
+    if out and late is not None:
+        raise late  # only a hit under the widened answer: not evidence, but not cleared
     return out
+
+
+def _fs_toplevel(repo):
+    """[worktree root] of `repo` read from the file system (the nearest parent holding a
+    `.git`), or [] -- for when git is too slow to say."""
+    d = os.path.realpath(repo)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return [d]
+        up = os.path.dirname(d)
+        if up == d:
+            return []
+        d = up
 
 
 def _norm(p):
@@ -1040,7 +1147,10 @@ def _is_claude_home_repo(repo):
         homes.add(_norm(os.path.dirname(HOOKS_DIR)))
     except Exception:
         pass
-    top = _git(repo, "rev-parse", "--show-toplevel")
+    try:
+        top = _git(repo, "rev-parse", "--show-toplevel")
+    except subprocess.TimeoutExpired:
+        top = _fs_toplevel(repo)
     cands = [repo] + (top[:1] if top else [])
     for c in cands:
         try:
@@ -1228,17 +1338,17 @@ def findings(cmd, cwd, dialects=("bash",)):
     ways (git_commit_parse.shell_dialects) and EITHER reading's affirmative evidence counts;
     each reading is still fail-open on its own.
 
-    ORDER (REFUTE rounds 7-9, timeout fail-open): the union-only location tracking costs
-    (#location changes x #git commands) probes; if a reading runs past the hook timeout
-    the guard fails OPEN. So PASS 0 is the EXACT old reading -- bash rules, mixed=False,
+    ORDER (REFUTE rounds 7-9): the union-only location tracking costs (#location changes x
+    #git commands) probes; a reading that runs past the HOOK timeout is killed and the
+    command runs (PROBE_BUDGET now stops the probes first). So PASS 0 is the EXACT old reading -- bash rules, mixed=False,
     legacy=True: only `cd` moves, one directory, and once that directory is unknown it
     STAYS unknown and the scan stops, as the old guard's did (round 9: resolving later
     absolute targets there let 1500 `-C` probes after a bad `cd` take 70 s) -- so it finds
     the old guard's hits at the old guard's cost, and a hit there returns at once.
     Every block the old guard made is therefore made in the old time (an unknown or
     git-rejected pathspec mode costs up to four more probes per segment). Only when pass 0
-    finds nothing do the wider readings run (bash with pushd/popd, then PowerShell); a
-    timeout there can only lose NEW coverage, never an old block.
+    finds nothing do the wider readings run (bash with pushd/popd, then PowerShell).
+    A timed-out probe of a destructive form is a hit too (TIMED_OUT), and ends the scan.
     RESIDUAL: when pass 0 blocks, hits only a wider reading would add are not listed in
     the block message (the decision is the same; the message is not exhaustive)."""
     out = []
@@ -1268,6 +1378,9 @@ def findings(cmd, cwd, dialects=("bash",)):
 
 def _union(a, b):
     return a + [x for x in b if x not in a]
+
+
+TIMED_OUT = ("the check timed out",)  # a hit's `lost`: unknown, not evidence
 
 
 def _findings_one(cmd, cwd, dialect, mixed=False, legacy=False):
@@ -1354,22 +1467,29 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
                 wheres.append(w)  # unresolvable directory -> no information for that base
         c = classify(sub, list(args))
         pmode = pathspec_mode(seg, cmd)
+        shown = " ".join(["git", sub] + list(args))[:200]
         for where in wheres:
             try:
                 mem = memory_hazard(where, sub, list(args), list(fetches),
                                     segment_config(seg), pmode)
+            except subprocess.TimeoutExpired:
+                # Stop: more probes would only be slower. Evidence already found decides
+                # (and is the better message); otherwise the timeout does.
+                return out or [(shown, where, TIMED_OUT)]
             except Exception:
                 mem = []
             if mem:
-                out.append((" ".join(["git", sub] + list(args))[:200], where, mem))
+                out.append((shown, where, mem))
             if not c:
                 continue
             try:
                 lost = at_risk(where, c[0], c[1], pmode)
+            except subprocess.TimeoutExpired:
+                return out or [(shown, where, TIMED_OUT)]
             except Exception:
                 lost = None
             if lost:
-                out.append((" ".join(["git", sub] + list(args))[:200], where, lost))
+                out.append((shown, where, lost))
         # The old guard skipped a segment whose directory did not resolve BEFORE recording
         # its pull; pass 0 must too (REFUTE round 10: recording 600 unresolvable `-C x pull`s
         # made every later claude-home probe replay them all -- 60 s, a fail-open).
@@ -1403,6 +1523,8 @@ except Exception:  # noqa: BLE001
 
 
 def main():
+    global _deadline
+    _deadline = time.monotonic() + PROBE_BUDGET
     raw = sys.stdin.read()
     payload = json.loads(raw) if raw.strip() else {}
     if not _is_shell_tool(payload.get("tool_name")):
@@ -1435,6 +1557,25 @@ def main():
     token = os.path.join(
         _override_tokens.sessions_root() if _override_tokens else "<sessions>",
         session_id or "<session>", "overrides", OVERRIDE_BASENAME).replace("\\", "/")
+    override = (
+        "    path: %s\n    valid: 60 min, multi-use\n"
+        "    content:\n      scope: destructive-git\n      session: %s\n"
+        "      reason: <why Gabriel approved this>" % (token, session_id or "<session>"))
+    if hits[0][2] is TIMED_OUT:
+        c, where, _lost = hits[0]
+        sys.stderr.write(
+            "BLOCKED (%s): the check for uncommitted work timed out, so this command was not "
+            "run.\n"
+            "  cmd:  %s\n  repo: %s\n"
+            "  It can discard uncommitted work, and git did not answer in time (%d s per check, "
+            "%d s in all).\n"
+            "  Nothing is known to be at risk; the machine is probably busy.\n"
+            "  Do this: RETRY the same command in a moment. If it keeps timing out, run\n"
+            "  `git status` in that repo to see what is uncommitted and why git is slow, or\n"
+            "  split a long command into shorter ones.\n"
+            "  If Gabriel has approved running it unchecked, write this override and retry:\n%s\n"
+            % (GUARD_NAME, _safe(c), _safe(where), GIT_TIMEOUT, PROBE_BUDGET, override))
+        sys.exit(2)
     parts = []
     for c, where, lost in hits:
         shown = "; ".join(_safe(x) for x in lost[:6])
@@ -1449,11 +1590,8 @@ def main():
         "  `cd <dir> && ...` in the same call.\n"
         "  Do this instead: commit or set aside first (a WIP commit, or\n"
         "  `git stash push -u -m <unique-tag>` then apply by SHA), or narrow the pathspec.\n"
-        "  If Gabriel has approved discarding it, write this override and retry:\n"
-        "    path: %s\n    valid: 60 min, multi-use\n"
-        "    content:\n      scope: destructive-git\n      session: %s\n"
-        "      reason: <why Gabriel approved this>"
-        % ("\n".join(parts), token, session_id or "<session>"))
+        "  If Gabriel has approved discarding it, write this override and retry:\n%s"
+        % ("\n".join(parts), override))
     sys.stderr.write("BLOCKED (%s): %s\n" % (GUARD_NAME, reason))
     sys.exit(2)
 

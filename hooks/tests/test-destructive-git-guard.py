@@ -81,6 +81,291 @@ def check(name, cmd, cwd, expect_block, vias=("script",), env=None):
                 name, via, "BLOCK" if expect_block else "ALLOW", rc, err[-300:]))
 
 
+# --- probe timeouts (Gabriel 2026-12-13: a destructive command whose git check times out is
+# BLOCKED with a retry message; every other "no information" case still allows).
+class _SlowGit(object):
+    """Stands in for the guard's `subprocess` module. A git call `slow(argv)` selects raises
+    TimeoutExpired, as the real one does at GIT_TIMEOUT; `cost` seconds are added to a fake
+    clock per call (8 for a timed-out one), so budgets are tested without waiting."""
+    TimeoutExpired = subprocess.TimeoutExpired
+    PIPE, DEVNULL, STDOUT = subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT
+
+    def __init__(self, slow, cost=0.0, exc=None):
+        self.slow, self.cost, self.exc = slow, cost, exc
+        self.now, self.calls = 1000.0, []
+
+    def _gate(self, argv):
+        argv = list(argv)
+        self.calls.append(argv)
+        if self.slow(argv):
+            self.now += 8
+            raise self.exc or subprocess.TimeoutExpired(argv, 8)
+        self.now += self.cost
+
+    def run(self, argv, **kw):
+        self._gate(argv)
+        return subprocess.run(argv, **kw)
+
+    def Popen(self, argv, **kw):
+        self._gate(argv)
+        self.last = subprocess.Popen(argv, **kw)
+        return self.last
+
+    def monotonic(self):
+        return self.now
+
+
+def run_slow(cmd, cwd, slow, tool="Bash", cost=0.0, exc=None, tweak=None, env=None):
+    """(rc, stderr, shim): the guard's main() in this process over a simulated slow git."""
+    import importlib.util, io
+    spec = importlib.util.spec_from_file_location("dgg_slow", GUARD)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    shim = _SlowGit(slow, cost, exc)
+    m.subprocess = shim
+    m.time = shim
+    if tweak:
+        tweak(m)
+    saved, old_env = (sys.stdin, sys.stderr), dict(os.environ)
+    sys.stdin = io.StringIO(json.dumps({"tool_name": tool, "tool_input": {"command": cmd},
+                                        "cwd": cwd, "session_id": "dgg-test-session"}))
+    sys.stderr = err = io.StringIO()
+    os.environ.update(env or {})
+    try:
+        rc = m.main() or 0
+    except SystemExit as e:
+        rc = e.code or 0
+    finally:
+        sys.stdin, sys.stderr = saved
+        os.environ.clear()
+        os.environ.update(old_env)
+    return rc, err.getvalue(), shim
+
+
+def slow_check(name, cmd, cwd, expect, slow=lambda argv: True, **kw):
+    """expect: 'timeout' (blocked BECAUSE the check timed out), 'block' (affirmative
+    evidence) or 'allow'."""
+    rc, err, shim = run_slow(cmd, cwd, slow, **kw)
+    got = "allow" if rc == 0 else ("timeout" if "timed out" in err else "block")
+    if got != expect:
+        FAILS.append("slow git: %s: expected %s, got %s rc=%s err=%s" % (
+            name, expect, got, rc, err[-300:]))
+    if got == "timeout":
+        for want in ("retry", "allow-destructive-git", "destructive-git-guard"):
+            if want not in err.lower():
+                FAILS.append("slow git: %s: message lacks %r: %s" % (name, want, err))
+        if "would DISCARD" in err:
+            FAILS.append("slow git: %s: message claims a loss nobody saw" % name)
+    return shim
+
+
+def _is(*words):
+    return lambda argv: any(w in argv for w in words)
+
+
+DESTRUCTIVE_FORMS = (
+    "git checkout -- a.txt", "git checkout .", "git checkout a.txt", "git checkout '*.txt'",
+    "git checkout ':(glob)*.txt'", "git checkout HEAD a.txt", "git checkout HEAD -- a.txt",
+    "git checkout -f", "git checkout --force main", "git checkout -fb x",
+    "git checkout --pathspec-from-file=l.txt", "git --icase-pathspecs checkout A.TXT",
+    "export GIT_ICASE_PATHSPECS=1; git checkout A.TXT",
+    "git restore a.txt", "git restore --source HEAD a.txt", "git restore --staged --worktree a.txt",
+    "git restore --pathspec-from-file=l.txt", "git switch -f main",
+    "git switch --discard-changes main", "git reset --hard", "git reset --hard HEAD",
+    "git clean -f", "git clean -fd", "git clean -fdx",
+    "export GIT_GLOB_PATHSPECS=1; git clean -fd",
+)
+HARMLESS_FORMS = (
+    "git status", "git log --grep=reset", "git commit -m 'checkout --'", "git diff",
+    "git checkout -b feat/x", "git checkout main", "git checkout feat/other",
+    "git switch main", "git switch -c x", "git restore --staged a.txt", "git reset",
+    "git reset --soft HEAD", "git reset a.txt", "git clean -n", "git clean -nfd",
+    "git stash push -m reset", "git fetch; git pull", "git merge main", "git merge --abort",
+    "git rebase main", "git cherry-pick HEAD", "git revert HEAD", "echo 'git reset --hard'",
+)
+
+
+def timeout_checks():
+    d = make_repo()
+    git(d, "branch", "-M", "main")
+    try:
+        # Nothing is dirty: only the timeout can be the reason for a block.
+        for cmd in DESTRUCTIVE_FORMS:
+            slow_check(cmd, cmd, d, "timeout")
+            slow_check("[PowerShell] " + cmd, cmd, d, "timeout", tool="PowerShell")
+        for cmd in HARMLESS_FORMS:
+            slow_check(cmd, cmd, d, "allow")
+            slow_check("[PowerShell] " + cmd, cmd, d, "allow", tool="PowerShell")
+        slow_check("timeout after harmless segments", "git status && git pull && git reset --hard",
+                   d, "timeout")
+        # A finished check still decides: clean -> allow, evidence -> the ordinary block.
+        slow_check("fast, clean", "git reset --hard", d, "allow", slow=lambda a: False)
+        # Only the "is it a ref?" probe is slow: both readings have nothing to lose -> allow.
+        ref = _is("rev-parse")
+        slow_check("slow ref probe, clean paths", "git checkout HEAD b.txt", d, "allow", slow=ref)
+        slow_check("slow ref probe, exclude magic", "git checkout HEAD ':!b.txt'", d, "timeout",
+                   slow=ref)
+        dirty(d)
+        slow_check("fast, dirty", "git reset --hard", d, "block", slow=lambda a: False)
+        slow_check("slow ref probe, other file dirty", "git checkout HEAD b.txt", d, "allow",
+                   slow=ref)
+        slow_check("slow ref probe, dirty path", "git checkout HEAD a.txt", d, "timeout", slow=ref)
+        git(d, "add", "a.txt")
+        slow_check("slow ref probe, staged-only dirty path", "git checkout HEAD a.txt", d,
+                   "timeout", slow=ref)
+        slow_check("slow second ref probe", "git checkout HEAD a.txt", d, "timeout",
+                   slow=lambda a: any("^{tree}" in x for x in a))
+        slow_check("evidence before a timeout", "git reset --hard && git clean -f", d, "block",
+                   slow=_is("clean"))
+        git(d, "reset", "-q", "--hard")
+
+        # "No such file" must really mean nothing is overwritten (REFUTE 2026-12-13).
+        # D1: a FILE now sits where the tracked directory was; the checkout replaces it.
+        os.makedirs(os.path.join(d, "sub", "deep"))
+        dirty(d, os.path.join("sub", "deep", "c.txt"))
+        git(d, "add", "sub")
+        git(d, "commit", "-qm", "sub")
+        shutil.rmtree(os.path.join(d, "sub"))
+        slow_check("path gone with its folder", "git checkout sub/deep/c.txt", d, "allow")
+        untracked(d, "sub")
+        slow_check("file in place of a tracked folder", "git checkout sub/deep/c.txt", d,
+                   "timeout")
+        slow_check("file in place of a tracked folder, slow ref probe only",
+                   "git checkout sub/deep/c.txt", d, "timeout", slow=ref)
+        os.remove(os.path.join(d, "sub"))
+        git(d, "checkout", "--", "sub")
+        # D2: past the Windows path limit Python cannot see a file that git can overwrite.
+        slow_check("path too long to look up", "git checkout " + "/".join(["p" * 60] * 5), d,
+                   "timeout")
+        # An inherited pathspec mode makes a plain name match more than itself.
+        slow_check("inherited pathspec mode", "git checkout main", d, "timeout",
+                   env={"GIT_ICASE_PATHSPECS": "1"})
+
+        # The other "no information" cases keep allowing, slow or not.
+        boom = lambda *a, **k: (_ for _ in ()).throw(ValueError("unparseable"))
+        slow_check("parse library missing", "git reset --hard", d, "allow",
+                   tweak=lambda m: setattr(m, "_parse", None))
+
+        def broken(m):
+            m._parse = type("P", (), {"tokenize_cmd_segments": staticmethod(boom),
+                                      "shell_dialects": staticmethod(lambda t: ("bash",))})
+        slow_check("unparseable command", "git reset --hard", d, "allow", tweak=broken)
+        slow_check("git missing (OSError)", "git reset --hard", d, "allow",
+                   exc=FileNotFoundError("git"))
+        nd = tempfile.mkdtemp(prefix="dgg-norepo-")
+        slow_check("not a repo (git error)", "git reset --hard", nd, "allow", slow=lambda a: False)
+        shutil.rmtree(nd, ignore_errors=True)
+
+        # `git clean`: the ignored-file filter.
+        with open(os.path.join(d, ".gitignore"), "w") as f:
+            f.write("*.log\n")
+        git(d, "add", ".gitignore")
+        git(d, "commit", "-qm", "ignore")
+        with open(os.path.join(d, "build.log"), "w") as f:
+            f.write("x\n")
+        slow_check("clean -fdX, slow check-ignore", "git clean -fdX", d, "timeout",
+                   slow=_is("check-ignore"))
+        slow_check("clean -fdX ignored only, slow show-toplevel", "git clean -fdX", d, "allow",
+                   slow=_is("--show-toplevel"))
+
+        # Override still wins.
+        tokdir = tempfile.mkdtemp(prefix="dgg-sess-")
+        od = os.path.join(tokdir, "dgg-test-session", "overrides")
+        os.makedirs(od)
+        with open(os.path.join(od, "allow-destructive-git"), "w") as f:
+            f.write("scope: destructive-git\nsession: dgg-test-session\nreason: test\n")
+        slow_check("override grants on timeout", "git reset --hard", d, "allow",
+                   env={"ORA_OVERRIDE_SESSIONS_DIR": tokdir})
+        shutil.rmtree(tokdir, ignore_errors=True)
+
+        # Probes that each finish, or that never block on their own, must not add up past the
+        # hook timeout (a hook killed there lets the command through).
+        many = " ; ".join(["git checkout -- b.txt"] * 200)
+        s = slow_check("200 slow-but-finishing probes, then a reset", many + " ; git reset --hard",
+                       d, "timeout", slow=lambda a: False, cost=7)
+        if s.now - 1000 > 60:
+            FAILS.append("slow probes added up to %.0f s" % (s.now - 1000))
+        s = slow_check("200 timed-out pulls", " ; ".join(["git pull"] * 200), d, "allow")
+        if s.now - 1000 > 60:
+            FAILS.append("timed-out pulls added up to %.0f s" % (s.now - 1000))
+        slow_check("timed-out pulls, then a reset", " ; ".join(["git pull"] * 200)
+                   + " ; git reset --hard", d, "timeout")
+        memory_timeout_checks()
+
+        # END TO END, real git: a hung fsmonitor hook keeps `git status` running. The helper
+        # outlives the killed git and holds its output pipe, so this also proves the guard
+        # does not wait for it.
+        hook = os.path.join(d, ".git", "slow.sh")
+        with open(hook, "w", newline="\n") as f:
+            f.write("#!/bin/sh\nsleep 50\n")
+        git(d, "config", "core.fsmonitor", ".git/slow.sh")
+        s = slow_check("real hung git, in process", "git reset --hard", d, "timeout",
+                       slow=lambda a: False, tweak=lambda m: setattr(m, "GIT_TIMEOUT", 2))
+        try:
+            s.last.wait(10)
+        except subprocess.TimeoutExpired:
+            FAILS.append("real hung git: the timed-out git was left running")
+        for via in ("script", "dispatcher"):
+            t0 = time.time()
+            rc, err = run("git reset --hard", d, via)
+            if rc != 2 or "timed out" not in err:
+                FAILS.append("real hung git [%s]: rc=%s err=%s" % (via, rc, err[-300:]))
+            if time.time() - t0 > 40:
+                FAILS.append("real hung git [%s]: the guard waited %.0f s" % (
+                    via, time.time() - t0))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def memory_timeout_checks():
+    """The claude-home memory forms (memory_hazard) over a slow git."""
+    home = tempfile.mkdtemp(prefix="dgg-memt-")
+    ch = os.path.join(home, ".claude")
+    mem_rel = "projects/C--Users-Owner-OneDrive---Oxford-Capital-Partners/memory"
+    os.makedirs(os.path.join(ch, *mem_rel.split("/")))
+    git(ch, "init", "-q", "-b", "main")
+    git(ch, "config", "user.email", "t@t")
+    git(ch, "config", "user.name", "t")
+    with open(os.path.join(ch, "README"), "w") as f:
+        f.write("r\n")
+    git(ch, "add", "README")
+    git(ch, "commit", "-qm", "one")
+    git(ch, "branch", "new")
+    git(ch, "commit", "-q", "--allow-empty", "-m", "two")
+    env = {"HOME": home, "USERPROFILE": home}
+    writes = ("git checkout new", "git switch new", "git reset --keep new", "git merge new",
+              "git pull", "git rebase new", "git cherry-pick new", "git revert HEAD",
+              "git read-tree -u new", "git restore --source new README", "git checkout new README",
+              "git cherry-pick new..main", "git fetch origin && git merge FETCH_HEAD")
+    harmless = ("git status", "git merge --abort", "git rebase --continue", "git checkout -b x",
+                "git switch -c x", "git reset --soft new", "git restore --staged README",
+                "git fetch origin")
+    try:
+        for cmd in writes:
+            slow_check("[claude-home] " + cmd, cmd, ch, "timeout", env=env)
+        for cmd in harmless:
+            slow_check("[claude-home] " + cmd, cmd, ch, "allow", env=env)
+        for cmd, probe in (("git checkout new", "ls-tree"), ("git merge new", "merge-base"),
+                           ("git cherry-pick new", "diff-tree"), ("git rebase new", "ls-tree"),
+                           ("git cherry-pick new..main", "log"),
+                           ("git checkout no-such", "for-each-ref"), ("git pull", "symbolic-ref")):
+            slow_check("[claude-home] %s, slow %s" % (cmd, probe), cmd, ch, "timeout",
+                       slow=_is(probe), env=env)
+        slow_check("[claude-home] only show-toplevel slow", "git checkout new", ch, "allow",
+                   slow=_is("--show-toplevel"), env=env)
+        # A repo nested under the config folder is not the config repo; neither is one with
+        # no local memory.
+        wt = os.path.join(ch, "worktrees", "w")
+        git(ch, "worktree", "add", "-q", "-b", "w", wt)
+        slow_check("[nested worktree] pull", "git pull", wt, "allow", env=env)
+        sub = os.path.join(ch, "projects")
+        slow_check("[claude-home subfolder] merge", "git merge new", sub, "timeout", env=env)
+        shutil.rmtree(os.path.join(ch, *mem_rel.split("/")))
+        slow_check("[no local memory] merge", "git merge new", ch, "allow", env=env)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
 def memory_checkout_checks():
     """PR 476 (2026-11-20): memory is local-only in claude-home but every older commit
     still TRACKS it. Moving the live checkout onto such a commit overwrites the ignored
@@ -901,6 +1186,7 @@ def main():
         check("clean -fdX ignored build output still allowed", "git clean -fdX", d, False)
         claude_home_checks()
         memory_checkout_checks()
+        timeout_checks()
 
         # --- override token (60 min, multi-use) lets it through
         tokdir = tempfile.mkdtemp(prefix="dgg-sess-")
