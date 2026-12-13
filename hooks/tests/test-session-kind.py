@@ -5,6 +5,7 @@ Every case passes explicit dirs= and env=, so ambient machine state cannot flip 
 result. Stdlib only. ASCII-only. Windows (`python`).
 """
 import atexit
+import contextlib
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(HOOKS_DIR)
@@ -33,6 +35,88 @@ def check(name, cond, detail=""):
     else:
         print("FAIL " + name + ("  " + detail if detail else ""))
         _failures.append(name)
+
+
+# Time in these tests. Whether a scan finishes inside, or overruns, its budget must not
+# depend on how busy the machine is, so SLOW I/O is simulated: _virtual_clock() replaces the
+# clock session_kind reads, and a fake open() advances it instead of sleeping. The module
+# still turns what is left of a virtual budget into REAL join/wait timeouts, so budget and
+# wall are scaled up there (CLOCK_SCALE) to keep those timeouts far above any scheduling
+# delay. BLOCKED I/O (a call that does not return) needs real waits; those checks bound the
+# return only from above, by the configured limits plus LOAD_SLACK seconds of scheduling
+# delay, and the blocked call lasts BLOCK_CAP seconds, so waiting for it fails the check.
+# A check that abandons threads releases them and calls _drain(): a late one would
+# otherwise run on against the next check's fake open() and clock.
+LOAD_SLACK = 10.0
+BLOCK_CAP = 30.0
+CLOCK_SCALE = 10
+
+
+class _Clock(object):
+    """Stands in for the time module inside session_kind. monotonic() moves only when
+    advance() is called; time() is the real wall clock (record ages)."""
+
+    def __init__(self):
+        self._now = 1000.0
+        self._lock = threading.Lock()
+
+    def monotonic(self):
+        with self._lock:
+            return self._now
+
+    def advance(self, seconds):
+        with self._lock:
+            self._now += seconds
+
+    @staticmethod
+    def time():
+        return time.time()
+
+
+def _drain():
+    """Wait until no scan or reader thread started by session_kind is left (a late scan
+    thread may still start readers, hence the loop)."""
+    deadline = time.monotonic() + BLOCK_CAP
+    while True:
+        left = [t for t in threading.enumerate() if t.name.startswith("session-kind-")]
+        if not left:
+            return
+        left[0].join(max(0.0, deadline - time.monotonic()))
+        if time.monotonic() >= deadline:
+            check("DR abandoned session_kind threads end once released", False, left[0].name)
+            return
+
+
+@contextlib.contextmanager
+def _virtual_clock():
+    """A fresh virtual clock, with the module's own budget and wall times CLOCK_SCALE."""
+    saved = (sk.time, sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
+    clock = _Clock()
+    sk.time = clock
+    sk.BUDGET_SECONDS = saved[1] * CLOCK_SCALE
+    sk.HARD_JOIN_SECONDS = saved[2] * CLOCK_SCALE
+    try:
+        yield clock
+    finally:
+        _drain()
+        sk.time, sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
+
+
+@contextlib.contextmanager
+def _attempt_spy(run=99):
+    """Yields the list of (seconds, wait) given to each scan attempt. Attempts after the
+    first `run` are not run: they report a timeout at once, as a blocked one would."""
+    real = sk._bounded_attempt
+    limits = []
+
+    def spy(session_id, dirs, seconds, wait):
+        limits.append((seconds, wait))
+        return real(session_id, dirs, seconds, wait) if len(limits) <= run else None
+    sk._bounded_attempt = spy
+    try:
+        yield limits
+    finally:
+        sk._bounded_attempt = real
 
 
 _TMP_DIRS = []
@@ -346,7 +430,8 @@ def test_junction_loop_and_dot_dirs():
                 r = sk.classify(SID, env=DESKTOP)
                 return r, time.time() - t0
             (k, tid, ev), dt = _with_appdata(root, run)
-            check("J1 junction loop: classify returns within 5 s", dt < 5.0, "%.2fs" % dt)
+            check("J1 junction loop: classify returns within 10 s (budget: 12 s)", dt < 10.0,
+                  "%.2fs" % dt)
             check("J2 junction loop: record still found -> SCHEDULED with task id",
                   k == sk.SCHEDULED and tid == "ora-pm-ledger", "%s %r" % (k, tid))
             dirs = _with_appdata(root, lambda: sk.store_dirs())
@@ -599,6 +684,7 @@ def test_budget_inside_judge():
         k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
         check("BJ1 budget expires inside the judge, Desktop -> SCHEDULED (budget)",
               k == sk.SCHEDULED and "budget" in ev, "%s %s" % (k, ev))
+        _drain()
     finally:
         sk._parse_record = real
         sk.BUDGET_SECONDS = saved
@@ -622,6 +708,7 @@ def test_budget_inside_judge():
         check("BJ2 budget spent before the parse, Desktop -> SCHEDULED (budget), no parse",
               k == sk.SCHEDULED and "budget" in ev and not calls,
               "%s %s %r" % (k, ev, calls))
+        _drain()
     finally:
         sk._is_candidate = real_cand
         sk._parse_record = real
@@ -630,12 +717,14 @@ def test_budget_inside_judge():
 
 class _Gate(object):
     """Stands in for builtins.open inside session_kind. For `victim` it can block on an
-    Event (block=True), sleep (delay), or raise PermissionError, either on every open or
-    only on the first `times` opens. Counts victim opens."""
+    Event (block=True), stall for `delay` seconds of the virtual `clock`, or raise
+    PermissionError, either on every open or only on the first `times` opens. Counts
+    victim opens."""
 
-    def __init__(self, victim, block=False, delay=0.0, error=False, times=None):
+    def __init__(self, victim, block=False, clock=None, delay=0.0, error=False, times=None):
         self.victim = os.path.normcase(victim)
         self.block, self.delay, self.error, self.times = block, delay, error, times
+        self.clock = clock
         self.release = threading.Event()
         self.hits = 0
 
@@ -644,9 +733,9 @@ class _Gate(object):
             self.hits += 1
             if self.times is None or self.hits <= self.times:
                 if self.block:
-                    self.release.wait(30.0)
+                    self.release.wait(BLOCK_CAP)
                 if self.delay:
-                    time.sleep(self.delay)
+                    self.clock.advance(self.delay)
                 if self.error:
                     raise PermissionError("transient")
         return open(path, *a, **kw)
@@ -669,68 +758,68 @@ def test_hard_join_and_retry():
             g = _Gate(mine, block=True)
             gates.append(g)
             sk.open = g
-            t0 = time.time()
+            t0 = time.monotonic()
             k, tid, ev = sk.classify(SID, env=env, dirs=[d])
-            dt = time.time() - t0
+            dt = time.monotonic() - t0
             check("HJ1 blocking open past HARD_JOIN, %s -> %s" % (label, want),
                   k == want, "%s %s" % (k, ev))
-            check("HJ2 blocking open: %s returns within HARD_JOIN + 1 s (%.2fs)" % (label, dt),
-                  dt < sk.HARD_JOIN_SECONDS + 1.0)
-        # HJ3: a transient one-time stall longer than the budget, then success on retry.
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 0.2, 5.0
-        g = _Gate(mine, delay=0.5, times=1)
-        sk.open = g
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
-        check("HJ3 transient first-open stall, retry succeeds -> INTERACTIVE",
-              k == sk.INTERACTIVE and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
-        # HJ4: a transient one-time read error, then success on retry.
-        g = _Gate(mine, error=True, times=1)
-        sk.open = g
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
-        check("HJ4 transient read error, retry succeeds -> INTERACTIVE",
-              k == sk.INTERACTIVE and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
-        # HJ5-6: a stall that persists across attempts (longer than the budget every time):
-        # never INTERACTIVE, and the retry is bounded (two attempts).
-        for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
-            g = _Gate(mine, delay=0.3)
-            sk.open = g
-            k, tid, ev = sk.classify(SID, env=env, dirs=[d])
-            check("HJ5 persistent stall, %s -> %s (never INTERACTIVE)" % (label, want),
-                  k == want, "%s %s" % (k, ev))
-            check("HJ6 persistent stall, %s: exactly 2 attempts" % label, g.hits == 2,
-                  repr(g.hits))
-        # HJ7: a persistent read error: never INTERACTIVE, two attempts.
-        g = _Gate(mine, error=True)
-        sk.open = g
-        k, tid, ev = sk.classify(SID, env=CLI, dirs=[d])
-        check("HJ7 persistent read error, cli -> UNKNOWN after 2 attempts",
-              k == sk.UNKNOWN and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
-        # HJ8: scheduled evidence ends the call at once: no retry even though an unreadable
-        # (newer) file made the first attempt incomplete.
-        ds = store([{"cliSessionId": OTHER, "x": SID}, {"cliSessionId": SID,
-                    "scheduledTaskId": "ora-early"}], ages=[5, 10])
-        g = _Gate(os.path.join(ds, "local_00.json"), error=True)
-        sk.open = g
-        real_scan = sk.scan
-        scans = []
-
-        def spy_scan(*a, **kw):
-            scans.append(1)
-            return real_scan(*a, **kw)
-        sk.scan = spy_scan
-        try:
-            k, tid, ev = sk.classify(SID, env=CLI, dirs=[ds])
-        finally:
-            sk.scan = real_scan
-        check("HJ8 scheduled evidence -> SCHEDULED with task id, one attempt (no retry)",
-              k == sk.SCHEDULED and tid == "ora-early" and len(scans) == 1,
-              "%s %r scans=%d" % (k, tid, len(scans)))
-        # HJ9: after the abandoned threads are released, a fresh call is unaffected.
-        for g in gates:
+            check("HJ2 blocking open: %s returns without waiting for the read (%.2fs)"
+                  % (label, dt), dt < sk.HARD_JOIN_SECONDS + LOAD_SLACK)
             g.release.set()
-        time.sleep(0.2)
-        del sk.open
+            _drain()
+        # HJ3-8 run on the virtual clock.
         sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
+        with _virtual_clock() as clock:
+            # HJ3: a transient one-time stall longer than the budget, then success on retry.
+            g = _Gate(mine, clock=clock, delay=sk.BUDGET_SECONDS + 1.0, times=1)
+            sk.open = g
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
+            check("HJ3 transient first-open stall, retry succeeds -> INTERACTIVE",
+                  k == sk.INTERACTIVE and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
+            # HJ4: a transient one-time read error, then success on retry.
+            g = _Gate(mine, error=True, times=1)
+            sk.open = g
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
+            check("HJ4 transient read error, retry succeeds -> INTERACTIVE",
+                  k == sk.INTERACTIVE and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
+            # HJ5-6: a stall that persists across attempts (longer than the budget every time):
+            # never INTERACTIVE, and the retry is bounded (two attempts).
+            for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
+                g = _Gate(mine, clock=clock, delay=sk.BUDGET_SECONDS + 1.0)
+                sk.open = g
+                k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+                check("HJ5 persistent stall, %s -> %s (never INTERACTIVE)" % (label, want),
+                      k == want, "%s %s" % (k, ev))
+                check("HJ6 persistent stall, %s: exactly 2 attempts" % label, g.hits == 2,
+                      repr(g.hits))
+            # HJ7: a persistent read error: never INTERACTIVE, two attempts.
+            g = _Gate(mine, error=True)
+            sk.open = g
+            k, tid, ev = sk.classify(SID, env=CLI, dirs=[d])
+            check("HJ7 persistent read error, cli -> UNKNOWN after 2 attempts",
+                  k == sk.UNKNOWN and g.hits == 2, "%s %s hits=%d" % (k, ev, g.hits))
+            # HJ8: scheduled evidence ends the call at once: no retry even though an unreadable
+            # (newer) file made the first attempt incomplete.
+            ds = store([{"cliSessionId": OTHER, "x": SID}, {"cliSessionId": SID,
+                        "scheduledTaskId": "ora-early"}], ages=[5, 10])
+            g = _Gate(os.path.join(ds, "local_00.json"), error=True)
+            sk.open = g
+            real_scan = sk.scan
+            scans = []
+
+            def spy_scan(*a, **kw):
+                scans.append(1)
+                return real_scan(*a, **kw)
+            sk.scan = spy_scan
+            try:
+                k, tid, ev = sk.classify(SID, env=CLI, dirs=[ds])
+            finally:
+                sk.scan = real_scan
+            check("HJ8 scheduled evidence -> SCHEDULED with task id, one attempt (no retry)",
+                  k == sk.SCHEDULED and tid == "ora-early" and len(scans) == 1,
+                  "%s %r scans=%d" % (k, tid, len(scans)))
+        # HJ9: after the abandoned threads were released, a fresh call is unaffected.
+        del sk.open
         check("HJ9 after released stalls, a normal call -> INTERACTIVE",
               sk.classify(SID, env=DESKTOP, dirs=[d])[0] == sk.INTERACTIVE)
     finally:
@@ -995,90 +1084,111 @@ def test_c4_lams_store():
     check("W3 Cowork plain record, local-agent -> INTERACTIVE", k == sk.INTERACTIVE, k)
 
 
-class _SlowOpen(object):
-    """Stands in for builtins.open inside session_kind: sleeps per open, counts opens."""
+class _FirstThenOthers(object):
+    """open() stand-in for session_kind: `first` opens at once; any other open waits until
+    the thread that opened `first` has ended, then costs `delay` s of the virtual clock.
+    That thread ends only after it stored its outcome and was refused another record, so
+    how many records get opened does not depend on thread scheduling."""
 
-    def __init__(self, delay):
-        self.delay = delay
+    def __init__(self, clock, first, delay):
+        self.clock, self.delay = clock, delay
+        self.first = os.path.normcase(first)
+        self.opened = threading.Event()
+        self.reader = None
         self.paths = []
 
     def __call__(self, path, *a, **kw):
         self.paths.append(path)
-        time.sleep(self.delay)
+        if os.path.normcase(path) == self.first:
+            self.reader = threading.current_thread()
+            self.opened.set()
+        else:
+            # Newest first means `first` is opened straight away; the 2 s matter only to a
+            # scan that gets to it late.
+            self.opened.wait(LOAD_SLACK if len(self.paths) <= sk.SCAN_WORKERS else 2.0)
+            if self.reader not in (None, threading.current_thread()):
+                self.reader.join(BLOCK_CAP)
+            self.clock.advance(self.delay)
         return open(path, *a, **kw)
 
 
 class _SlowOthers(object):
-    """Like _SlowOpen, but opens the `fast` path with no delay."""
+    """open() stand-in for session_kind: every path but `fast` waits for the `ready` event,
+    then costs `delay` seconds of the virtual clock."""
 
-    def __init__(self, delay, fast):
-        self.delay = delay
+    def __init__(self, clock, fast, delay, ready):
+        self.clock, self.delay, self.ready = clock, delay, ready
         self.fast = os.path.normcase(fast)
-        self.paths = []
 
     def __call__(self, path, *a, **kw):
-        self.paths.append(path)
         if os.path.normcase(path) != self.fast:
-            time.sleep(self.delay)
+            self.ready.wait(BLOCK_CAP)
+            self.clock.advance(self.delay)
         return open(path, *a, **kw)
 
 
 def test_c3_slow_store():
-    # Reviewer finding C3: on a slow (cold) store the 3 s budget ran out and a session was
-    # misclassified. Monkeypatched slow reader; the budget is shrunk to keep the test fast.
-    saved = sk.BUDGET_SECONDS
-    slow = _SlowOpen(0.02)
+    # Reviewer finding C3: on a slow (cold) store the budget ran out and a session was
+    # misclassified. Every classify() call gets its own virtual clock and fake open().
     try:
-        sk.BUDGET_SECONDS = 0.2
-        sk.open = slow
-        # 30 files; the scheduled record is the NEWEST but sorts last by name.
-        recs = [{"cliSessionId": "cccccccc-0000-0000-0000-%012d" % i} for i in range(29)]
-        recs.append({"cliSessionId": SID, "scheduledTaskId": "ora-slow"})
-        ages = [1000 + i for i in range(29)] + [1]
-        d = store(recs, ages)
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
+        with _virtual_clock() as clock:
+            # 30 files; the scheduled record is the NEWEST but sorts last by name. Reading
+            # the 29 others first would cost 29/24 of the budget.
+            recs = [{"cliSessionId": "cccccccc-0000-0000-0000-%012d" % i} for i in range(29)]
+            recs.append({"cliSessionId": SID, "scheduledTaskId": "ora-slow"})
+            ages = [1000 + i for i in range(29)] + [1]
+            d = store(recs, ages)
+            slow = _FirstThenOthers(clock, os.path.join(d, "local_29.json"),
+                                    sk.BUDGET_SECONDS / 24)
+            sk.open = slow
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
         check("S1 slow store: newest scheduled record found before the budget, task id kept",
               k == sk.SCHEDULED and tid == "ora-slow", "%s %r %s" % (k, tid, ev))
-        # Records are inspected by up to SCAN_WORKERS threads, so the records already in
-        # flight when the evidence lands (at most one more each) are still opened; dispatch
-        # stops there instead of reading the rest of the store.
-        workers = getattr(sk, "SCAN_WORKERS", 1)
-        check("S2 slow store: scan stops at the scheduled record (opens <= 2 x SCAN_WORKERS, "
-              "< 30)", len(slow.paths) <= 2 * workers and len(slow.paths) < 30,
-              repr(len(slow.paths)))
-        # A partial scan that HAS judged a fresh plain match: our own (newest) record opens
-        # at once, every other record takes 0.3 s, longer than the whole 0.2 s budget, so no
-        # attempt can complete however many readers run.
+        # Only the records already in flight when the evidence lands (one per reader) are
+        # opened; dispatch stops there instead of reading the rest of the store.
+        check("S2 slow store: scan stops at the scheduled record (opens <= SCAN_WORKERS)",
+              len(slow.paths) <= sk.SCAN_WORKERS < 30, repr(len(slow.paths)))
+        # A partial scan that HAS judged a fresh plain match: the others wait until our own
+        # (newest) record is judged, then each costs more than the whole budget, so the scan
+        # cannot complete however many readers run.
         recs = [{"cliSessionId": SID}] + [
-            {"cliSessionId": "cccccccc-0000-0000-0000-%012d" % i, "pad": SID} for i in range(29)]
-        ages = [1] + [1000 + i for i in range(29)]
-        d = store(recs, ages)
-        slow = _SlowOthers(0.3, os.path.join(d, "local_00.json"))
-        sk.open = slow
-        judged = []
-        real_judge = sk._judge
+            {"cliSessionId": "cccccccc-0000-0000-0000-%012d" % i, "pad": SID}
+            for i in range(29)]
+        d = store(recs, [1] + [1000 + i for i in range(29)])
 
-        def spy_judge(*a, **kw):
-            r = real_judge(*a, **kw)
-            judged.append(r[0])
-            return r
-        sk._judge = spy_judge
-        try:
-            k, tid, ev = sk.classify(SID, env=CLI, dirs=[d])
-        finally:
-            sk._judge = real_judge
+        def plain_then(env, share):
+            """classify() with every other open costing `share` of the budget. Returns
+            (kind, evidence, our own record was judged plain)."""
+            plain = threading.Event()
+            real_judge = sk._judge
+
+            def spy_judge(*a, **kw):
+                out = real_judge(*a, **kw)
+                if out[0] == "plain":
+                    plain.set()
+                return out
+            with _virtual_clock() as clock:
+                sk.open = _SlowOthers(clock, os.path.join(d, "local_00.json"),
+                                      sk.BUDGET_SECONDS * share, plain)
+                sk._judge = spy_judge
+                try:
+                    k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+                finally:
+                    _drain()
+                    sk._judge = real_judge
+            return k, ev, plain.is_set()
+        k, ev, judged = plain_then(CLI, 1.1)
         check("S3 partial scan with a plain match, cli -> UNKNOWN, never INTERACTIVE",
               k == sk.UNKNOWN, "%s %s" % (k, ev))
-        check("S3b the partial scan did judge our own fresh plain record", "plain" in judged,
-              repr(judged))
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
+        check("S3b the partial scan did judge our own fresh plain record", judged)
+        k, ev, judged = plain_then(DESKTOP, 1.1)
         check("S4 partial scan with a plain match, Desktop -> SCHEDULED (budget)",
               k == sk.SCHEDULED and "budget" in ev, "%s %s" % (k, ev))
-        sk.BUDGET_SECONDS = 30.0
-        check("S5 same store with enough budget -> INTERACTIVE",
-              sk.classify(SID, env=DESKTOP, dirs=[d])[0] == sk.INTERACTIVE)
+        check("S4b the partial scan did judge our own fresh plain record", judged)
+        k, ev, judged = plain_then(DESKTOP, 0.01)
+        check("S5 same store when the whole scan fits the budget -> INTERACTIVE",
+              k == sk.INTERACTIVE, "%s %s" % (k, ev))
     finally:
-        sk.BUDGET_SECONDS = saved
         try:
             del sk.open
         except AttributeError:
@@ -1111,13 +1221,14 @@ class _Script(object):
     actions, one per open of that path (last action repeats). An action is "ok", "error"
     (PermissionError), "gone" (the file is removed, then FileNotFoundError: a record that
     really vanished mid-scan; a not-found file its directory still lists is unreadable,
-    not gone), "block" (Event.wait, bounded by `cap`), or ("sleep_error", seconds).
+    not gone), "block" (Event.wait, at most BLOCK_CAP), or ("stall_error", seconds): the
+    virtual `clock` advances by that much, then PermissionError.
     `on_error` is called when an "error" action fires."""
 
-    def __init__(self, scripts, cap=8.0, on_error=None):
+    def __init__(self, scripts, clock=None, on_error=None):
         self.scripts = dict((os.path.normcase(k), v) for k, v in scripts.items())
         self.counts = {}
-        self.cap = cap
+        self.clock = clock
         self.on_error = on_error
         self.release = threading.Event()
 
@@ -1141,9 +1252,9 @@ class _Script(object):
             if act == "notfound":  # not-found by this path, yet still listed (unreadable)
                 raise FileNotFoundError("scripted")
             if act == "block":
-                self.release.wait(self.cap)
-            if isinstance(act, tuple) and act[0] == "sleep_error":
-                time.sleep(act[1])
+                self.release.wait(BLOCK_CAP)
+            if isinstance(act, tuple) and act[0] == "stall_error":
+                self.clock.advance(act[1])
                 raise PermissionError("scripted")
         return open(path, *a, **kw)
 
@@ -1151,57 +1262,48 @@ class _Script(object):
 def test_clock_step_back():
     # A wall-clock step backwards (NTP/manual/VM resume) must not stretch the deadlines:
     # they run on time.monotonic(). Attempt 1 ends with a read error and the wall clock
-    # then jumps back 30 s; attempt 2 blocks. With time.time() deadlines the join would wait
-    # ~HARD_JOIN + 30 s; with monotonic it ends at ~HARD_JOIN.
-    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
+    # then jumps back 30 s. With time.time() deadlines attempt 2 would be given ~HARD_JOIN +
+    # 30 s; with monotonic it gets at most HARD_JOIN. Real monotonic clock.
     real_time = time.time
     off = [0.0]
     d = store([{"cliSessionId": SID}, {"cliSessionId": OTHER}], ages=[5, 10])
     mine = os.path.join(d, "local_00.json")
-    sc = _Script({mine: ["error", "block"]}, cap=8.0,
-                 on_error=lambda: off.__setitem__(0, -30.0))
+    sk.open = _Script({mine: ["error"]}, on_error=lambda: off.__setitem__(0, -30.0))
     try:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 1.0, 2.0
-        sk.open = sc
-        sk.time.time = lambda: real_time() + off[0]
-        t0 = time.monotonic()
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
-        dt = time.monotonic() - t0
+        with _attempt_spy(run=1) as limits:
+            sk.time.time = lambda: real_time() + off[0]
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
     finally:
         sk.time.time = real_time
-        sc.release.set()
         del sk.open
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
     check("CS1 wall clock steps back 30 s mid-call: Desktop -> SCHEDULED",
           k == sk.SCHEDULED, "%s %s" % (k, ev))
-    check("CS2 wall clock steps back: classify returns within HARD_JOIN + 1 s (%.2fs)" % dt,
-          dt < 2.0 + 1.0)
-    check("CS3 both attempts ran (error, then block)", sc.counts.get(
-        os.path.normcase(mine)) == 2, repr(sc.counts))
+    check("CS2 wall clock steps back: no attempt is given more than HARD_JOIN",
+          all(w <= sk.HARD_JOIN_SECONDS for _b, w in limits), repr(limits))
+    check("CS3 the clock did step back, and a second attempt followed",
+          off[0] == -30.0 and len(limits) == 2, "%r %r" % (off, limits))
 
 
 def test_total_wall():
-    # Both attempts share ONE HARD_JOIN wall. Attempt 1 ends incomplete just before the
-    # wall; attempt 2 blocks. A fresh wall per attempt would run to ~2 x HARD_JOIN.
-    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
+    # Both attempts share ONE HARD_JOIN wall. Attempt 1 uses 17 of its 20 (virtual) seconds
+    # and ends incomplete, so attempt 2 may be given only the 3 s left (the spy does not run
+    # it and reports a timeout, as for a blocked attempt). A fresh
+    # wall per attempt would give it 20 s.
     d = store([{"cliSessionId": SID}, {"cliSessionId": OTHER}], ages=[5, 10])
     mine = os.path.join(d, "local_00.json")
-    sc = _Script({mine: [("sleep_error", 1.7), "block"]}, cap=8.0)
     try:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 5.0, 2.0
-        sk.open = sc
-        t0 = time.monotonic()
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
-        dt = time.monotonic() - t0
+        with _virtual_clock() as clock, _attempt_spy(run=1) as limits:
+            sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 30.0, 20.0
+            sk.open = _Script({mine: [("stall_error", 17.0)]}, clock=clock)
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
     finally:
-        sc.release.set()
         del sk.open
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
-    check("TW1 attempt 1 ends just before the wall, attempt 2 blocks: SCHEDULED",
-          k == sk.SCHEDULED, "%s %s" % (k, ev))
-    check("TW2 whole classify wall <= HARD_JOIN + 1 s (%.2fs)" % dt, dt <= 2.0 + 1.0)
-    check("TW3 a second attempt did start", sc.counts.get(os.path.normcase(mine)) == 2,
-          repr(sc.counts))
+    waits = [w for _b, w in limits]
+    check("TW1 attempt 1 ends just before the wall, attempt 2 times out: SCHEDULED",
+          k == sk.SCHEDULED and "hard wall" in ev, "%s %s" % (k, ev))
+    check("TW2 attempt 2 is given only what is left of the wall (20 s, then 3 s)",
+          len(waits) == 2 and abs(waits[0] - 20.0) < 1e-6 and abs(waits[1] - 3.0) < 1e-6,
+          repr(limits))
 
 
 def test_undecodable_or_across_attempts():
@@ -1236,14 +1338,21 @@ def test_undecodable_or_across_attempts():
 
 class _ColdOpen(object):
     """open() stand-in for session_kind that simulates a cold on-access antivirus scan: every
-    open sleeps `delay` before opening. OI-396, measured on the live store 2026-11-05 (1482
-    records, 818 MB): a cold pass spent 29.7 s of 31.1 s inside open() (Defender scans each
-    whole record inside CreateFile, ~16-20 ms per record); a warm pass took 1.0 s. Thread-
-    safe; records the peak number of opens in flight."""
+    open costs `delay` s of the virtual clock. OI-396, measured on the live store 2026-11-05
+    (1482 records, 818 MB): a cold pass spent 29.7 s of 31.1 s inside open() (Defender scans
+    each whole record inside CreateFile, ~16-20 ms per record); a warm pass took 1.0 s.
 
-    def __init__(self, delay):
-        self.delay = delay
+    Opens in flight together overlap: each waits until SCAN_WORKERS of them are open, and
+    that batch costs `delay` once. A scan that never has that many in flight (a serial one)
+    breaks the barrier, and from then on every open costs `delay` by itself. The store size
+    must be a multiple of SCAN_WORKERS unless the budget ends the scan first. Thread-safe;
+    records the peak number of opens in flight."""
+
+    def __init__(self, clock, delay):
+        self.clock, self.delay = clock, delay
         self.lock = threading.Lock()
+        self.batch = threading.Barrier(
+            sk.SCAN_WORKERS, action=lambda: clock.advance(delay), timeout=BLOCK_CAP)
         self.inflight = 0
         self.peak = 0
         self.opens = 0
@@ -1254,7 +1363,10 @@ class _ColdOpen(object):
             self.inflight += 1
             self.peak = max(self.peak, self.inflight)
         try:
-            time.sleep(self.delay)
+            try:
+                self.batch.wait()
+            except threading.BrokenBarrierError:
+                self.clock.advance(self.delay)
             return open(path, *a, **kw)
         finally:
             with self.lock:
@@ -1272,23 +1384,24 @@ def _cold_store(n_other, mine, mine_age):
 def test_cold_store_parallel():
     # OI-396: an attended Desktop session must classify INTERACTIVE inside the soft budget
     # on a cold store whose serial scan cost (records x per-open latency) exceeds the hard
-    # wall. Scaled down: 201 records x 25 ms = 5.0 s serial against a 3.0 s budget and a
-    # 4.5 s wall (live: 1482 x ~20 ms = ~30 s against 12 s / 20 s); 8 readers need ~0.65 s.
-    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
-    n = 200
-    workers = getattr(sk, "SCAN_WORKERS", 1)
+    # wall. Virtual clock: 200 records whose serial cost is 1.5 x the wall, as on the live
+    # store; 8 overlapping readers need an eighth of that.
+    workers = sk.SCAN_WORKERS
+    n = 25 * workers - 1
     try:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 3.0, 4.5
-        d = _cold_store(n, {"cliSessionId": SID}, 1)
-        cold = _ColdOpen(0.025)
-        sk.open = cold
-        t0 = time.monotonic()
-        k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
-        dt = time.monotonic() - t0
+        with _virtual_clock() as clock:
+            delay = 1.5 * sk.HARD_JOIN_SECONDS / (n + 1)
+            budget = sk.BUDGET_SECONDS
+            d = _cold_store(n, {"cliSessionId": SID}, 1)
+            cold = _ColdOpen(clock, delay)
+            sk.open = cold
+            t0 = clock.monotonic()
+            k, tid, ev = sk.classify(SID, env=DESKTOP, dirs=[d])
+            dt = clock.monotonic() - t0
         check("CP1 cold store (serial cost > hard wall), attended Desktop session -> INTERACTIVE",
               k == sk.INTERACTIVE, "%s %s" % (k, ev))
-        check("CP2 cold store: classified inside the soft budget (%.2fs < %.1fs)"
-              % (dt, sk.BUDGET_SECONDS), dt < sk.BUDGET_SECONDS)
+        check("CP2 cold store: classified inside the soft budget (%.1fs < %.1fs, virtual)"
+              % (dt, budget), dt < budget)
         check("CP3 cold store: record opens overlap, never more than SCAN_WORKERS at once "
               "(peak %d, workers %d)" % (cold.peak, workers), 1 < cold.peak <= workers)
         check("CP3b cold store: every record opened exactly once (one complete attempt)",
@@ -1296,24 +1409,48 @@ def test_cold_store_parallel():
         # The scheduled record is the OLDEST: only a complete pass finds it.
         d = _cold_store(n, {"cliSessionId": SID, "scheduledTaskId": "ora-cold"}, 30 * 86400)
         for label, env in (("cli", CLI), ("Desktop", DESKTOP)):
-            sk.open = _ColdOpen(0.025)
-            k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+            with _virtual_clock() as clock:
+                sk.open = _ColdOpen(clock, delay)
+                k, tid, ev = sk.classify(SID, env=env, dirs=[d])
             check("CP4 cold store, backdated scheduled record behind %d others, %s -> "
                   "SCHEDULED with its task id" % (n, label),
                   k == sk.SCHEDULED and tid == "ora-cold", "%s %r %s" % (k, tid, ev))
-        # Too cold even for the parallel readers (41 x 0.4 s / 8 ~ 2 s > a 1.6 s wall):
-        # never INTERACTIVE, bounded by the wall.
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 1.0, 1.6
-        d = _cold_store(40, {"cliSessionId": SID}, 1)
+    finally:
+        try:
+            del sk.open
+        except AttributeError:
+            pass
+
+
+def test_partial_scan_both_attempts():
+    # Too cold even for the parallel readers. Real clock: our own plain record opens at
+    # once, every other open outlasts both attempts. A partial scan is never INTERACTIVE,
+    # not even the last one, and classify does not wait for readers past the soft budget.
+    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
+    d = _cold_store(40, {"cliSessionId": SID}, 1)
+    mine = os.path.normcase(os.path.join(d, "local_40.json"))
+    try:
+        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 3.0, 25.0
         for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
-            sk.open = _ColdOpen(0.4)
-            t0 = time.monotonic()
-            k, tid, ev = sk.classify(SID, env=env, dirs=[d])
-            dt = time.monotonic() - t0
+            release = threading.Event()
+
+            def busy(path, *a, **kw):
+                if os.path.normcase(path) != mine:
+                    release.wait(BLOCK_CAP)
+                return open(path, *a, **kw)
+            sk.open = busy
+            try:
+                t0 = time.monotonic()
+                k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+                dt = time.monotonic() - t0
+            finally:
+                release.set()
+                _drain()
             check("CP5 store too cold even in parallel, %s -> %s (never INTERACTIVE)"
                   % (label, want), k == want, "%s %s" % (k, ev))
-            check("CP5b store too cold, %s: returns within HARD_JOIN + 1 s (%.2fs)"
-                  % (label, dt), dt < sk.HARD_JOIN_SECONDS + 1.0)
+            check("CP5b store too cold, %s: both attempts end at the soft budget (%.2fs)"
+                  % (label, dt), "time budget" in ev and "after 2 attempts" in ev
+                  and dt < 2 * sk.BUDGET_SECONDS + LOAD_SLACK, ev)
     finally:
         sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
         try:
@@ -1327,21 +1464,25 @@ def test_budget_label_and_counts():
     # (blocking read)": attempt 2's soft budget equalled its join wait, so a scan that was
     # merely slow raced the wall and was labelled a blocked read. A budget-limited attempt
     # must report the budget, and the evidence must say how much of the store it covered.
-    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
+    # Virtual clock: each batch of opens costs 5/12 of the budget, so both attempts overrun.
     d = _cold_store(40, {"cliSessionId": SID}, 1)
     try:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 0.5, 0.8
         for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
-            sk.open = _ColdOpen(0.45)
-            k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+            with _virtual_clock() as clock, _attempt_spy() as limits:
+                sk.open = _ColdOpen(clock, sk.BUDGET_SECONDS * 5 / 12)
+                k, tid, ev = sk.classify(SID, env=env, dirs=[d])
             check("BL1 slow (not blocked) store, %s -> %s" % (label, want), k == want,
                   "%s %s" % (k, ev))
             check("BL2 slow store, %s: evidence names the time budget, not the hard wall"
                   % label, "time budget" in ev and "hard wall" not in ev, ev)
             check("BL3 slow store, %s: evidence counts the record files inspected" % label,
                   re.search(r"\b\d+ of 41 record files inspected\b", ev) is not None, ev)
+            # The race itself: every attempt's budget must end before its join wait does.
+            check("BL4 slow store, %s: two attempts, each budget ends before its join wait"
+                  % label, len(limits) == 2 and all(
+                      0 < b <= w - sk.JOIN_SLACK_SECONDS + 1e-6 for b, w in limits)
+                  and sk.JOIN_SLACK_SECONDS >= 0.1, repr(limits))
     finally:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
         try:
             del sk.open
         except AttributeError:
@@ -1350,33 +1491,76 @@ def test_budget_label_and_counts():
 
 def test_blocked_listing_hits_hard_wall():
     # The hard wall still bounds a scan whose coordinating thread itself blocks (a record
-    # directory listing that never returns), not only a blocked record open.
+    # directory listing that never returns), not only a blocked record open. The virtual
+    # clock stands still, so the scan cannot run out of budget before it reaches the
+    # listing; the wait for the wall is real.
     d = store([{"cliSessionId": SID}])
     real = sk.os.scandir
-    release = threading.Event()
+    real_threading = sk.threading
     target = os.path.normcase(os.path.abspath(d))
+    for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
+        release = threading.Event()
+        waits = []
 
-    def stuck(path, *a, **kw):
-        if os.path.normcase(os.path.abspath(path)) == target:
-            release.wait(8.0)
-        return real(path, *a, **kw)
-    saved = (sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS)
-    sk.os.scandir = stuck
-    try:
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = 0.3, 0.6
-        for label, env, want in (("Desktop", DESKTOP, sk.SCHEDULED), ("cli", CLI, sk.UNKNOWN)):
-            t0 = time.monotonic()
-            k, tid, ev = sk.classify(SID, env=env, dirs=[d])
-            dt = time.monotonic() - t0
-            check("HW1 blocked record-dir listing, %s -> %s within HARD_JOIN + 1 s (%.2fs)"
-                  % (label, want, dt), k == want and dt < sk.HARD_JOIN_SECONDS + 1.0,
-                  "%s %s" % (k, ev))
-            check("HW2 blocked listing, %s: evidence names the hard wall" % label,
-                  "hard wall" in ev, ev)
-    finally:
-        sk.os.scandir = real
-        release.set()
-        sk.BUDGET_SECONDS, sk.HARD_JOIN_SECONDS = saved
+        def stuck(path, *a, **kw):
+            if os.path.normcase(os.path.abspath(path)) == target:
+                release.wait(BLOCK_CAP)
+            return real(path, *a, **kw)
+
+        class SpyEvent(threading.Event):
+            def wait(self, timeout=None):
+                waits.append(timeout)
+                return threading.Event.wait(self, timeout)
+        with _virtual_clock():
+            sk.HARD_JOIN_SECONDS = 1.0
+            sk.os.scandir = stuck
+            sk.threading = types.SimpleNamespace(
+                Thread=threading.Thread, Lock=threading.Lock, Event=SpyEvent)
+            try:
+                t0 = time.monotonic()
+                k, tid, ev = sk.classify(SID, env=env, dirs=[d])
+                dt = time.monotonic() - t0
+            finally:
+                release.set()
+                _drain()
+                sk.os.scandir = real
+                sk.threading = real_threading
+        check("HW1 blocked record-dir listing, %s -> %s without waiting for it (%.2fs)"
+              % (label, want, dt), k == want and dt < 1.0 + LOAD_SLACK, "%s %s" % (k, ev))
+        check("HW2 blocked listing, %s: evidence names the hard wall" % label,
+              "hard wall" in ev, ev)
+        check("HW3 blocked listing, %s: the one wait for the scan is the wall, no longer" % label,
+              len(waits) == 1 and waits[0] is not None and 0 < waits[0] <= 1.0, repr(waits))
+
+
+def test_real_timeouts():
+    # The real timeouts one attempt uses, not just the ones it is given: readers are joined
+    # until the soft budget, the attempt until its wait. The virtual clock stands still, so
+    # both are exact.
+    d = store([{"cliSessionId": SID}])
+    real_threading = sk.threading
+    joins, waits = [], []
+
+    class SpyThread(threading.Thread):
+        def join(self, timeout=None):
+            joins.append(timeout)
+            return threading.Thread.join(self, timeout)
+
+    class SpyEvent(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return threading.Event.wait(self, timeout)
+    with _virtual_clock():
+        sk.threading = types.SimpleNamespace(
+            Thread=SpyThread, Lock=threading.Lock, Event=SpyEvent)
+        try:
+            sk._bounded_attempt(SID, [d], 50.0, 70.0)
+            used = (list(joins), list(waits))
+        finally:
+            _drain()
+            sk.threading = real_threading
+    check("RT1 an attempt joins its reader for its soft budget and is waited for exactly as "
+          "long as it was given", used == ([50.0], [70.0]), repr(used))
 
 
 _XP = chr(92) * 2 + "?" + chr(92)  # Win32 extended-length prefix (no MAX_PATH, no name munging)
@@ -1594,7 +1778,7 @@ def test_worker_base_exception():
 
 
 _CHILD = r"""
-import sys, threading
+import sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import session_kind as sk
 sk.HARD_JOIN_SECONDS = float(sys.argv[2])
@@ -1605,46 +1789,45 @@ def blocked_open(path, *a, **kw):
 sk.open = blocked_open
 k, tid, ev = sk.classify("%s", env={"CLAUDE_CODE_ENTRYPOINT": "claude-desktop"}, dirs=[sys.argv[3]])
 print(k)
+print(repr(time.monotonic()))
 sys.stdout.flush()
 """
 
 
-def test_process_exit_with_blocked_worker():
-    # The worker thread must be a daemon: with a read blocked forever, the process must still
-    # exit on its own right after classify returns. Run in a child with a hard subprocess
-    # timeout so this test cannot hang.
+def _blocked_child(d):
+    """(kind, seconds) for a child process whose every record read blocks forever: what it
+    classified, and how long it took to exit after that (None: it was killed because it
+    never exited, or it printed something unexpected).
+    The monotonic clock is system-wide, so the child's reading compares with ours."""
     lib = os.path.dirname(os.path.abspath(sk.__file__))
-    d = store([{"cliSessionId": SID}], ages=[5])
     hard = 2.0
-    t0 = time.monotonic()
-    timed_out, out = False, ""
     try:
         r = subprocess.run([sys.executable, "-I", "-c", _CHILD % SID, lib, str(hard), d],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=hard + 3.0)
-        out = r.stdout.decode("ascii", "replace").strip()
+                           timeout=hard + 2 * BLOCK_CAP)
     except subprocess.TimeoutExpired:
-        timed_out = True
-    dt = time.monotonic() - t0
-    check("PX1 child exits on its own within HARD_JOIN + 3 s despite a forever-blocked read "
-          "(%.2fs)" % dt, not timed_out)
+        return "", None
+    end = time.monotonic()
+    out = r.stdout.decode("ascii", "replace").split()
+    if len(out) != 2:
+        return repr((out, r.stderr[-300:])), None
+    return out[0], end - float(out[1])
+
+
+def test_process_exit_with_blocked_worker():
+    # The worker thread must be a daemon: with a read blocked forever, the process must still
+    # exit on its own right after classify returns. Run in a child that is killed if it does
+    # not, so this test cannot hang.
+    out, dt = _blocked_child(store([{"cliSessionId": SID}], ages=[5]))
+    check("PX1 child exits right after classify despite a forever-blocked read",
+          dt is not None and dt < LOAD_SLACK, repr(dt))
     check("PX2 child classified the blocked store as SCHEDULED", out == sk.SCHEDULED, repr(out))
     # Same with more records than SCAN_WORKERS: every reader thread blocks forever, and the
     # process must still exit (the readers must be daemon threads, never a pool that the
     # interpreter joins at exit).
-    d = _cold_store(19, {"cliSessionId": SID}, 5)
-    t0 = time.monotonic()
-    timed_out, out = False, ""
-    try:
-        r = subprocess.run([sys.executable, "-I", "-c", _CHILD % SID, lib, str(hard), d],
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           timeout=hard + 3.0)
-        out = r.stdout.decode("ascii", "replace").strip()
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    dt = time.monotonic() - t0
-    check("PX3 child with 20 records, every read blocked forever, exits within HARD_JOIN + 3 s "
-          "(%.2fs)" % dt, not timed_out)
+    out, dt = _blocked_child(_cold_store(19, {"cliSessionId": SID}, 5))
+    check("PX3 child with 20 records, every read blocked forever, exits right after classify",
+          dt is not None and dt < LOAD_SLACK, repr(dt))
     check("PX4 child classified the 20-record blocked store as SCHEDULED", out == sk.SCHEDULED,
           repr(out))
 
@@ -1679,8 +1862,10 @@ def _run_all():
     test_process_exit_with_blocked_worker()
     test_c6_other_session_oversized()
     test_cold_store_parallel()
+    test_partial_scan_both_attempts()
     test_budget_label_and_counts()
     test_blocked_listing_hits_hard_wall()
+    test_real_timeouts()
     test_worker_base_exception()
     test_listed_but_unopenable()
     test_case_sensitive_siblings()
