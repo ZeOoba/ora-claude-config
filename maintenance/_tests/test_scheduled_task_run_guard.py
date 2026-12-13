@@ -208,9 +208,6 @@ UNGUARDED_BACKLOG = {
 # The ONLY way to declare a task harmless. Each entry means a human read the spec
 # and confirmed no external side effect -- not that a regex failed to find one.
 NO_SIDE_EFFECT_REVIEWED = {
-    # "Never pushes, never switches branches ... purely additive local commits";
-    # "Do not send any email or Outlook message ... Do not touch Notion." (SKILL.md:18,23)
-    "ora-memory-commit-sweep",
     # One-time 2026-10-23 17:00 status brief, read-only (read 2026-10-27): "Do NOT edit,
     # commit, push, create, delete, send email, or change anything in Notion, the
     # workbook, or any repo. Report only." (SKILL.md:6); "do not email anyone." (:18).

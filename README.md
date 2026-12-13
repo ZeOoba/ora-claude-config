@@ -156,9 +156,10 @@ flowchart LR
 ```
 <!-- diagram-verified: 2026-11-10 -->
 
-Settled memory changes are committed locally by the `ora-memory-commit-sweep` task (it never
-pushes); the heartbeat push job carries a backup leg that pushes `main` (fast-forward only,
-else a clean merge, aborting on any conflict). Both still pass through the pre-push gates.
+The memory folder is local-only and git-ignored here; the `ora-memory-private-backup` task mirrors
+it to a separate private repo (`ora-memory-commit-sweep`, which committed it here, was retired
+2026-12-12). The heartbeat push job carries a backup leg that pushes `main` (fast-forward only,
+else a clean merge, aborting on any conflict), through the pre-push gates.
 
 ### Detail diagrams
 
