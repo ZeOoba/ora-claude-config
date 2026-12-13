@@ -1236,7 +1236,7 @@ def findings(cmd, cwd, dialects=("bash",)):
     absolute targets there let 1500 `-C` probes after a bad `cd` take 70 s) -- so it finds
     the old guard's hits at the old guard's cost, and a hit there returns at once.
     Every block the old guard made is therefore made in the old time (an unknown or
-    git-rejected pathspec mode costs one or two more probes per segment). Only when pass 0
+    git-rejected pathspec mode costs up to four more probes per segment). Only when pass 0
     finds nothing do the wider readings run (bash with pushd/popd, then PowerShell); a
     timeout there can only lose NEW coverage, never an old block.
     RESIDUAL: when pass 0 blocks, hits only a wider reading would add are not listed in
