@@ -569,7 +569,7 @@ print("== B15: REFUTE round-10 (pass 0 does not record a pull whose directory is
 _seen_fetches = []
 _orig_mh = dgg.memory_hazard
 try:
-    dgg.memory_hazard = lambda where, sub, args, fetches, cfg: (_seen_fetches.append(list(fetches)) or [])
+    dgg.memory_hazard = lambda where, sub, args, fetches, cfg, pmode=None: (_seen_fetches.append(list(fetches)) or [])
     dgg._findings_one("git -C /nonexist_b15 pull; git reset --hard", dirty, "bash", mixed=False, legacy=True)
 finally:
     dgg.memory_hazard = _orig_mh

@@ -61,7 +61,7 @@ it sat broken at HEAD until the next session happened to run the suite by hand. 
 behavior-changing hook fix landing without its own test updated in the SAME commit is
 exactly the failure class this gate exists to catch at push time, not by luck later.
 
-WHAT IT RUNS: every python test file in the three tracked test trees, each as its own
+WHAT IT RUNS: every python test file in the tracked test trees (TEST_ROOTS), each as its own
 subprocess (matching how a human runs them: `python <file>`, exit 0 = pass). Aggregates
 PASS/FAIL/ENV-SKIP and BLOCKS the push if any test genuinely fails.
 
@@ -78,9 +78,10 @@ green (max 14.3s each, well inside PER_TEST_TIMEOUT_SECONDS) before being made b
 
 NOT a discovery root: hooks/ itself. It contains hooks/test-ora-autonomy-gate.py, a
 STALE duplicate of the hooks/tests/ copy (different content, last touched an earlier
-commit) — a gate must not certify an orphan as live. Nor is test-stuck-session-watchdog.ps1
-covered: this runner is `python <file>`, and a PowerShell test needs a different runner.
-Both are tracked as separate cleanups, not silently absorbed here.
+commit) — a gate must not certify an orphan as live. This runner is `python <file>`:
+PowerShell tests run through two Python wrappers and Node tests run nowhere. NOT_RUN lists
+each one, and this gate's own test fails on any tracked test that is neither run nor listed. maintenance/_tests/integration/
+runs in CI only (CI_TEST_ROOTS).
 
 ENV-SKIP, not FAIL: a test can print a line containing the literal sentinel
 `CANNOT RUN:` and exit non-zero to declare "I cannot execute in this environment" --
@@ -199,6 +200,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -292,9 +294,45 @@ TEST_ROOTS = (
     ("hooks", "tests"),
     ("maintenance",),
     ("maintenance", "_tests"),
+    ("maintenance", "tests"),
+    ("maintenance", "_shared"),
+    ("maintenance", "headless"),
+    ("scheduled-tasks", "_shared"),
+    ("scheduled-tasks", "ora-renewal-hubspot-reconcile"),
 )
+# Swept only in GitHub Actions: these suites build real git repos and remotes, and on a
+# loaded dev box they overran the per-file budget and would block unrelated pushes.
+CI_TEST_ROOTS = (("maintenance", "_tests", "integration"),)
 # Both repo naming conventions, applied to every root (see docstring).
 TEST_FILE_PATTERNS = ("test-*.py", "test_*.py")
+
+# Tracked tests this gate does not run itself, each with the reason. The gate's own test fails on
+# any tracked test that is neither discovered nor listed here (audit 2026-12-10 #10), so a
+# suite cannot silently go unrun again. Adding a line is a decision, not a fix.
+_PS_MAINT = "PowerShell: run by maintenance/test-powershell-suites.py"
+_PS_SEND = ("PowerShell: run by maintenance/_tests/test_send_contract_suite.py when a push "
+            "touches the send path")
+_NO_NODE = "Node: NOT RUN ANYWHERE: this runner is `python <file>`; run by hand after changes"
+NOT_RUN = {
+    "maintenance/test-ensure-claude-renderer.ps1": _PS_MAINT,
+    "maintenance/test-fleet-deadman-ps1.ps1": _PS_MAINT,
+    "maintenance/test-guard-integrity-engine.ps1": _PS_MAINT,
+    "maintenance/test-push-fleet-heartbeat-ps1.ps1": _PS_MAINT,
+    "maintenance/test-stuck-session-watchdog.ps1": _PS_MAINT,
+    "maintenance/test-sweep-override-tokens.ps1": _PS_MAINT,
+    "maintenance/test-task-integrity-lib.ps1": _PS_MAINT,
+    "maintenance/test-wake-cause-lib.ps1": _PS_MAINT,
+    "scheduled-tasks/_shared/test-send-contract-keyed.ps1": _PS_SEND,
+    "scheduled-tasks/_shared/test-send-contract-legacy.ps1": _PS_SEND,
+    "scheduled-tasks/_shared/test-send-via-outlook.ps1": _PS_SEND,
+    "skills/county-parcel-screen/workflows/test-pipeline-match.mjs": _NO_NODE,
+    "workflows/_tests/cc-eval-plan-premortem.args.test.mjs": _NO_NODE,
+    "workflows/_tests/test-verified-deal-recon.mjs": _NO_NODE,
+    "workflows/_tests/test.mjs": _NO_NODE,
+    "mods/ora-ops-panel/tests/pane.test.tsx": _NO_NODE,
+}
+_TEST_NAME_RE = re.compile(r"(^|/)(tests?|test[-_][^/]*|[^/]+(?:[-_.]tests?|\.spec))\.(py|ps1|sh|[cm]?[jt]sx?)$", re.I)
+_ARCHIVE_RE = re.compile(r"(^|/)_?archive[^/]*/", re.I)
 
 # Test seam only (mirrors the doctrine gate's EVENT_LOG_OVERRIDE/STATUS_PATH_OVERRIDE):
 # when set, discovery reads from THIS directory alone instead of the real TEST_ROOTS.
@@ -318,12 +356,21 @@ def default_tests_dir():
     return TESTS_DIR_OVERRIDE or os.path.join(CLAUDE_DIR, "hooks", "tests")
 
 
-def default_test_dirs():
+def default_test_dirs(env=None):
     """Every directory discovery sweeps. The override seam collapses this to one dir so
     a test can point the gate at a throwaway fixture tree."""
     if TESTS_DIR_OVERRIDE:
         return [TESTS_DIR_OVERRIDE]
-    return [os.path.join(CLAUDE_DIR, *parts) for parts in TEST_ROOTS]
+    env = os.environ if env is None else env
+    roots = TEST_ROOTS + (CI_TEST_ROOTS if env.get("GITHUB_ACTIONS") == "true" else ())
+    return [os.path.join(CLAUDE_DIR, *parts) for parts in roots]
+
+
+def undiscovered_tests(tracked, discovered):
+    """Tracked files named like a test that are neither in `discovered` nor in NOT_RUN.
+    Archived copies are not live tests."""
+    return sorted(p for p in tracked if _TEST_NAME_RE.search(p) and not _ARCHIVE_RE.search(p)
+                  and p not in discovered and p not in NOT_RUN)
 
 
 def discover_test_files(root=None):
@@ -1126,8 +1173,8 @@ def main(argv=None, stdin_text=None):
     # FULL calls run_suite() exactly as before the tier split (existing test stubs and
     # the weekly sweep depend on that call shape).
     results = run_suite() if tier["mode"] == "full" else run_suite(only=tier["selected"])
-    # Fail-closed floor (code review finding, 2026-07-25): discovery now sweeps three
-    # independently-vanishable roots instead of one. glob.glob() on a missing directory
+    # Fail-closed floor (code review finding, 2026-07-25): discovery now sweeps several
+    # independently-vanishable roots. glob.glob() on a missing directory
     # returns [] rather than raising, so a miscomputed CLAUDE_DIR or an accidentally
     # emptied/renamed root would otherwise silently produce "0 pass, 0 fail, 0 env-skip"
     # and exit 0 -- a fully neutered, silently-passing gate. That is a DIFFERENT failure
@@ -1146,7 +1193,7 @@ def main(argv=None, stdin_text=None):
             "scope for an empty suite.\n" % ", ".join(default_test_dirs()))
         return 1
     # Same floor, per-root (independent review finding, 2026-07-25): the check above only
-    # catches TOTAL emptiness across all three roots. If exactly one root silently vanished
+    # catches TOTAL emptiness across all the roots. If exactly one root silently vanished
     # (e.g. hooks/tests/ itself -- which also carries this gate's OWN sentinel test, so its
     # loss would otherwise be invisible: the other two roots still yield files, any_fail
     # stays False, and the gate would exit 0 having quietly dropped a third of its coverage)
@@ -1160,7 +1207,8 @@ def main(argv=None, stdin_text=None):
         sys.stderr.write(
             "pre-push BLOCKED: git-prepush-hook-tests-gate.py found test files overall, "
             "but these discovery root(s) yielded ZERO: %s. That silently drops a slice of "
-            "coverage rather than exercising it -- fix discovery, do not override; no "
+            "coverage rather than exercising it -- fix discovery (if the folder was retired "
+            "on purpose, remove it from TEST_ROOTS), do not override; no "
             "allow-hook-test-failure token can bypass this, it is the wrong scope for a "
             "vanished root.\n" % ", ".join(empty_roots))
         return 1

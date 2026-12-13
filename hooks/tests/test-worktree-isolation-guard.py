@@ -66,8 +66,8 @@ def _env(repo_root, sessions_dir=None):
     return env
 
 
-def run_guard(cmd, cwd, repo_root, session="testsess", sessions_dir=None):
-    payload = {"tool_name": "Bash", "tool_input": {"command": cmd},
+def run_guard(cmd, cwd, repo_root, session="testsess", sessions_dir=None, tool="Bash"):
+    payload = {"tool_name": tool, "tool_input": {"command": cmd},
                "cwd": cwd, "session_id": session}
     p = subprocess.run([PY, GUARD], input=json.dumps(payload), capture_output=True,
                        text=True, env=_env(repo_root, sessions_dir))
@@ -176,6 +176,158 @@ try:
     rc, err = run_guard("git commit -m x", other, repo)
     check("9 unrelated repo with a hooks/ dir is untouched", rc == 0,
           "rc=%s err=%r" % (rc, err[:200]))
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("== audit #9: the repo is the one the COMMIT lands in, not the payload cwd ==")
+tmp = tempfile.mkdtemp()
+try:
+    repo = make_repo(tmp)
+    other = make_repo(tmp, name="other")
+    wt = os.path.join(tmp, "wt 9")
+    git(repo, "worktree", "add", "-q", "-b", "feat/nine", wt)
+    stage(repo, "hooks/some-guard.py")       # a peer session's staged change
+    stage(wt, "hooks/some-guard.py", "v3\n")
+    R, W, O = (x.replace("\\", "/") for x in (repo, wt, other))
+    msys = "/" + R[0].lower() + R[2:] if R[1:2] == ":" else R
+    ps = repo.replace("/", "\\")
+
+    def case(name, want, cmd, cwd=other, tool="Bash"):
+        rc, err = run_guard(cmd, cwd, repo, tool=tool)
+        ok = (rc == 2 and "BLOCKED (worktree-isolation-guard)" in err) if want else rc == 0
+        check(name, ok, "rc=%s err=%r" % (rc, err[:200]))
+
+    case("9a cd <shared> && git commit", True, "cd %s && git commit -m x" % R)
+    case("9b git -C <shared> commit", True, "git -C %s commit -m x" % R)
+    case("9c cd; newline and Git Bash path", True, "cd %s\ngit commit -m x" % msys)
+    case("9d relative cd", True, "cd ../repo; git commit -m x")
+    case("9e relative -C after cd", True, "cd .. && git -C repo commit -m x")
+    case("9f variable set in the command", True, 'R=%s; git -C "$R" commit -m x' % R)
+    case("9g pushd", True, "pushd %s && git commit -m x" % R)
+    case("9h cd with || guard", True, "cd %s || exit 1; git commit -m x" % R)
+    case("9i subdirectory of the shared checkout", True, "cd %s/docs && git commit -m x" % R)
+    case("9j -c option beside -C", True, "git -c user.name=t -C %s commit -m x" % R)
+    case("9k heredoc message", True,
+         "cd %s && git commit -m \"$(cat <<'EOF'\nfix: it's (done)\n\ncd /nowhere\nEOF\n)\"" % R)
+    case("9l earlier -C elsewhere does not hide a commit here", True,
+         "git -C \"%s\" status && git commit -m x" % W, cwd=repo)
+    case("9m a subshell cd does not outlive the subshell", True,
+         "(cd \"%s\" && git status); git commit -m x" % W, cwd=repo)
+    case("9n the shared commit among several", True,
+         "git -C %s commit -m x; git -C %s commit -m y" % (R, O))
+    case("9o PowerShell Set-Location", True, "Set-Location '%s'; git commit -m x" % ps,
+         tool="PowerShell")
+    case("9p PowerShell -C with backslashes", True, "git -C %s commit -m x" % ps,
+         tool="PowerShell")
+    case("9q PowerShell variable", True, "$r = '%s'; git -C $r commit -m x" % ps,
+         tool="PowerShell")
+
+    case("9r cd <worktree> from the shared checkout is the remediation", False,
+         "cd \"%s\" && git commit -m x" % W, cwd=repo)
+    case("9s git -C <worktree> from the shared checkout", False,
+         "git -C \"%s\" commit -m x" % W, cwd=repo)
+    case("9t variable naming the worktree", False,
+         "WT=\"%s\"; cd \"$WT\" && git add -A && git commit -m x" % W, cwd=repo)
+    case("9u subshell in the worktree", False,
+         "(cd \"%s\" && git commit -m x)" % W, cwd=repo)
+    case("9v commit elsewhere after visiting the shared checkout", False,
+         "cd %s && git status && cd %s && git commit -m x" % (R, O))
+    case("9w unresolvable directory is no information", False,
+         "cd \"$NO_SUCH_VAR_9\" && git commit -m x")
+    case("9x popd returns", False, "pushd %s && popd && git commit -m x" % R)
+    case("9y a message that names the command", False,
+         "git commit -m 'cd %s && git commit'" % R)
+    case("9z mention without a commit", False, "git -C %s log --grep commit" % R)
+
+    case("9F unresolvable directory does not fall back to the shared cwd", False,
+         "cd \"$NO_SUCH_VAR_9\" && git commit -m x", cwd=repo)
+    case("9G a $(...) value does not end the subshell", False,
+         "(cd \"%s\" && git commit -m \"$(date)\" && git commit -m y)" % W, cwd=repo)
+    case("9H pathspec after a multi-line message is kept", False,
+         "cd %s && git commit -m \"$(cat <<'EOF'\na\n\nb\nEOF\n)\" -- docs/notes.md" % R)
+
+    # Review round 1: subshells that end in a redirect, both directions.
+    for n, tail in enumerate(("2>&1 | tail -3;", "> out.txt;", ">/dev/null &&", "2>/dev/null;")):
+        case("9I%d redirected worktree subshell, commit in shared" % n, True,
+             "(cd \"%s\" && git status) %s git commit -m x" % (W, tail), cwd=repo)
+        case("9J%d redirected shared subshell, commit in worktree" % n, False,
+             "(cd %s && git status) %s git commit -m x" % (R, tail), cwd=wt)
+    case("9K redirect glued to the subshell", True,
+         "(cd \"%s\" && git diff)>/dev/null; git commit -m x" % W, cwd=repo)
+    case("9L array literal inside a worktree subshell", False,
+         "(cd \"%s\" && a=(x y) && git commit -m x)" % W, cwd=repo)
+    case("9M if-wrapped subshell", False,
+         "if (cd \"%s\" && git commit -m x); then echo ok; fi" % W, cwd=repo)
+    case("9N cd to the repo root", True,
+         'cd "$(git rev-parse --show-toplevel)" && git commit -m x', cwd=repo)
+    case("9O repo root in a variable", True,
+         'R=$(git rev-parse --show-toplevel); git -C "$R" commit -m x', cwd=repo)
+    case("9P repo root of the worktree", False,
+         'cd "%s" && cd "$(git rev-parse --show-toplevel)" && git commit -m x' % W, cwd=repo)
+    case("9Q cd - returns", True, "cd docs && ls && cd - && git commit -m x", cwd=repo)
+    case("9R cd - back to a worktree", False, "cd %s && cd - && git commit -m x" % R, cwd=wt)
+    case("9S a cd that fails stays put", True,
+         "cd no-such-dir 2>/dev/null || true; git commit -m x", cwd=repo)
+    case("9T a directory this command creates", False,
+         "git worktree add ../new9 -b n9 && cd ../new9 && git commit -m x", cwd=repo)
+    case("9U $PWD", True, 'git -C "$PWD" commit -m x', cwd=repo)
+    case("9V quoted multi-line text is not commands", False,
+         "gh pr create --body \"steps\ncd %s\ngit commit -m x\n\"" % R, cwd=wt)
+    case("9W quoted cd line before a real commit", True,
+         "echo \"a\ncd %s\n\"; git commit -m x" % W, cwd=repo)
+    case("9X comment apostrophe does not swallow the commit", True,
+         "# don't\ncd %s\ngit commit -m x" % R)
+    tail = os.path.basename(repo)
+    parent = os.path.dirname(repo)
+    case("9Y PowerShell variable built from another", True,
+         "$b = '%s'; [string]$Repo = \"$b\\%s\"; git -C $repo commit -m x" % (parent, tail),
+         tool="PowerShell")
+    case("9Z PowerShell variable assigned twice is unknown", False,
+         "$r = '%s'; $r = '%s'; git -C $r commit -m x" % (ps, other), tool="PowerShell")
+    case("9c2 two comment apostrophes do not join the lines between them", True,
+         "# don't\ncd %s\n# it's\ngit commit -m x" % R)
+    case("9d2 a later PowerShell assignment does not apply to an earlier commit", False,
+         "$r = '%s'; git -C $r commit -m x; $r = '%s'" % (other, ps), tool="PowerShell")
+    case("9e2 unquoted PowerShell backslash path out of the shared checkout", False,
+         "Set-Location %s; git commit -m x" % os.path.relpath(other, repo).replace("/", "\\"),
+         cwd=repo, tool="PowerShell")
+    # Review round 2.
+    for n, sep in enumerate(("; ", "\n")):
+        case("9f2%d PowerShell repo root without parentheses" % n, True,
+             "$root = git rev-parse --show-toplevel%sSet-Location $root%sgit commit -m x" % (sep, sep),
+             cwd=repo, tool="PowerShell")
+    case("9g2 PowerShell repo root, git -C, from a subfolder", True,
+         "$root = git rev-parse --show-toplevel\ngit -C $root commit -m x",
+         cwd=os.path.join(repo, "docs"), tool="PowerShell")
+    case("9h2 PowerShell command output is not a path", False,
+         "$old = Get-Location; Set-Location '%s'; git pull; Set-Location $old; git commit -m x" % ps,
+         cwd=wt, tool="PowerShell")
+    case("9i2 PowerShell computed cd target is unknown", False,
+         "Set-Location '%s'; Set-Location (Join-Path 'a' 'b'); git commit -m x" % ps,
+         cwd=wt, tool="PowerShell")
+    case("9j2 an unquoted multi-word $(...) clears the old value", False,
+         "R=%s; ls $R; R=$(git -C \"%s\" rev-parse --show-toplevel); cd $R; git commit -m x" % (R, W),
+         cwd=wt)
+    case("9k2 a Git Bash mount is not a failed cd", False, "cd /no-such-mount/x && git commit -m x", cwd=repo)
+    case("9l2 PowerShell variable copied from a variable", True,
+         "$b = '%s'; $a = $b; git -C $a commit -m x" % ps, tool="PowerShell")
+    case("9a2 PowerShell relative worktree path from the shared checkout", False,
+         "Set-Location '..\\wt 9'; git commit -m x", cwd=repo, tool="PowerShell")
+    case("9b2 computed directory is no information", False,
+         'git -C "$(cat where.txt)" commit -m x', cwd=repo)
+
+    git(repo, "reset", "-q", "--hard", "HEAD")
+    edit(repo, "hooks/some-guard.py", "v4\n")
+    case("9A add by a path relative to the cd", True,
+         "cd %s/hooks && git add some-guard.py && git commit -m x" % R)
+    case("9B pathspec relative to the cd", True,
+         "cd %s/hooks && git commit -m x -- some-guard.py" % R)
+    case("9C add . is limited to the directory it runs in", False,
+         "cd %s/docs && git add . && git commit -m x" % R)
+    case("9D an add in another repo is not this commit's", False,
+         "git -C \"%s\" add -A && git -C %s commit --allow-empty -m x" % (W, R))
+    case("9E add and commit both by -C", True,
+         "git -C %s add -A && git -C %s commit -m x" % (R, R))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
