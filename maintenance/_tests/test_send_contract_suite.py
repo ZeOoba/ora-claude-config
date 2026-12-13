@@ -2,8 +2,7 @@
 """Puts the R-05 send-contract PowerShell suites under the pre-push hook-tests gate, and pins
 three static properties of send-via-outlook.ps1 that no PowerShell case can observe.
 
-WHY: hooks/git-prepush-hook-tests-gate.py runs only `python <file>` tests from hooks/tests,
-maintenance and maintenance/_tests, and maintenance/test-powershell-suites.py covers only
+WHY: hooks/git-prepush-hook-tests-gate.py runs only `python <file>` tests, and maintenance/test-powershell-suites.py covers only
 maintenance/test-*.ps1. Nothing gated scheduled-tasks/_shared/test-*.ps1. The existing
 test-send-via-outlook.ps1 sat at 2 FAIL / 21 on 2026-10-18 and no gate noticed.
 

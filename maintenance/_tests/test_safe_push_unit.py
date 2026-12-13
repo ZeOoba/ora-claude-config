@@ -1,9 +1,9 @@
 """safe-push.py pure-unit checks: race classifier, rebase ownership, source guards (no git spawns).
 
-This is the only safe-push suite the pre-push hook-tests gate runs. The git-heavy suites
-(push/race paths, refusals) live in _tests/integration/, which the gate does not discover:
+This is the only safe-push suite a local pre-push runs. The git-heavy suites
+(push/race paths, refusals) live in _tests/integration/, which the gate runs in CI only:
 under heavy machine load each took 600-1000s, past the gate's 240s per-file budget.
-Run them by hand after any change to safe-push.py:
+To run them by hand:
     python maintenance/_tests/integration/test_safe_push_core.py
     python maintenance/_tests/integration/test_safe_push_refusals.py
 """

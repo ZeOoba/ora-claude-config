@@ -1,8 +1,8 @@
 """push-live-backup.py end-to-end against real git: a bare 'remote', a clone on
 live/primary-checkout, and a REAL pre-push hook that runs a stand-in confidential scan.
 
-Not discovered by the pre-push hook-tests gate (git-spawn suite; see
-_tests/test_push_live_backup.py). Run by hand after any change to push-live-backup.py:
+The hook-tests gate runs this in CI only (git-spawn suite; see
+_tests/test_push_live_backup.py). By hand:
     python maintenance/_tests/integration/test_push_live_backup_git.py
 """
 import importlib.util
@@ -66,10 +66,11 @@ class PushLiveBackupGitTest(unittest.TestCase):
         run(self.repo, "config", "commit.gpgsign", "false")
         run(self.repo, "remote", "add", "origin", self.remote)
         hooks = os.path.join(self.repo, "hooks")
-        os.makedirs(os.path.join(hooks, "lib"))
+        # The whole lib: the scan fails closed on any helper it cannot import.
+        shutil.copytree(os.path.join(REAL_HOOKS, "lib"), os.path.join(hooks, "lib"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
         self.scan = os.path.join(hooks, "git-prepush-confidential-scan.py")
         shutil.copy(os.path.join(REAL_HOOKS, "git-prepush-confidential-scan.py"), self.scan)
-        shutil.copy(os.path.join(REAL_HOOKS, "lib", "secret_patterns.py"), os.path.join(hooks, "lib"))
         with open(os.path.join(hooks, "git-prepush-hook-tests-gate.py"), "w", newline="\n", encoding="utf-8") as fh:
             fh.write(HOOK_TESTS_STUB)
         with open(os.path.join(hooks, "git-prepush-doctrine-gate.py"), "w", newline="\n", encoding="utf-8") as fh:
