@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for git-prepush-hook-tests-gate.py — the pre-push gate that runs the FULL
-tracked test suite (`hooks/tests/`, `maintenance/`, `maintenance/_tests/`) and blocks a
+tracked test suite (every folder in its TEST_ROOTS) and blocks a
 push when any test genuinely fails.
 
 Fully isolated: TESTS_DIR_OVERRIDE points discovery at a throwaway fixture directory
@@ -21,6 +21,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import time
 import sys
 import tempfile
@@ -104,7 +105,7 @@ expect("discover: still excludes non-test files (helper.py)",
 os.remove(os.path.join(fixture_root, "test_underscore.py"))
 
 # --- discover_test_files(), CANONICAL roots (no explicit root) -----------------------
-# The gate must sweep all three real trees. Asserted by MEMBERSHIP of known-tracked
+# The gate must sweep every real tree. Asserted by MEMBERSHIP of known-tracked
 # files, never by count, so landing or retiring an unrelated test never breaks this.
 canonical = gt.discover_test_files()
 canonical_rel = {gt.display_name(p) for p in canonical}
@@ -117,6 +118,41 @@ for expected in ("hooks/tests/test-secret-patterns.py",          # hyphen style
     expect("discover (canonical): covers %s" % expected,
            expected in canonical_rel,
            "not in discovered set of %d" % len(canonical_rel))
+
+# Audit 2026-12-10 #10: 12 tracked Python suites sat outside every root and never ran.
+# Every tracked test must be discovered, or be listed in NOT_RUN with a reason.
+for expected in ("maintenance/headless/test-run-check.py",
+                 "maintenance/tests/test_snapshot_validate.py",
+                 "maintenance/_shared/test-write-doctrine-status.py",
+                 "scheduled-tasks/_shared/test-block-sentinel.py",
+                 "scheduled-tasks/ora-renewal-hubspot-reconcile/test-read_rent_roll.py"):
+    expect("discover (canonical): covers %s" % expected, expected in canonical_rel)
+
+ls = subprocess.run(["git", "-C", gt.CLAUDE_DIR, "ls-files"], capture_output=True, text=True,
+                    encoding="utf-8")
+tracked = ls.stdout.splitlines()
+expect("lint: git lists the tracked files", ls.returncode == 0 and len(tracked) > 100,
+       "rc=%r, %d files" % (ls.returncode, len(tracked)))
+ci_rel = {gt.display_name(p) for d in gt.default_test_dirs(env={"GITHUB_ACTIONS": "true"})
+          for p in gt.discover_test_files(d)}
+gaps = gt.undiscovered_tests(tracked, ci_rel)
+expect("lint: every tracked test is run by CI or listed in NOT_RUN", gaps == [], "never run: %r" % gaps)
+stale = sorted(p for p in gt.NOT_RUN if p not in tracked or p in ci_rel)
+expect("lint: NOT_RUN holds only tracked files the gate does not run", stale == [], "stale: %r" % stale)
+expect("lint: every NOT_RUN entry gives a reason", all(gt.NOT_RUN.values()))
+expect("lint: a new test outside every root is reported, whatever its naming style",
+       gt.undiscovered_tests(["new/dir/test_a.py", "x/b-test.py", "x/c_test.py", "y/d.test.mjs",
+                              "y/test-e.ps1", "z/test.mjs", "z/Foo.Tests.ps1", "z/a.spec.ts", "y/testing.py", "y/latest.py", "y/task-spec.py", "y/contest.py",
+                              "y/_archive/test_old.py", "y/_archive_2026/test_old.py",
+                              "hooks/archive/test-old.py"], set())
+       == ["new/dir/test_a.py", "x/b-test.py", "x/c_test.py", "y/d.test.mjs", "y/test-e.ps1",
+           "z/Foo.Tests.ps1", "z/a.spec.ts", "z/test.mjs"])
+
+integration = "maintenance/_tests/integration/test_safe_push_core.py"
+expect("integration suites run in CI", integration in ci_rel)
+expect("integration suites stay out of a local run",
+       integration not in {gt.display_name(p) for d in gt.default_test_dirs(env={})
+                           for p in gt.discover_test_files(d)})
 
 expect("discover (canonical): no duplicate paths across roots/patterns",
        len(canonical) == len(set(canonical)),
@@ -1309,6 +1345,8 @@ _w(tier_repo, "hooks/foo-guard.py", "x = 1\n")
 _w(tier_repo, "hooks/tests/test-foo-guard.py", "# loads foo-guard.py\nprint('ok')\n")
 _w(tier_repo, "hooks/tests/test-slow-unrelated.py", "print('slow')\n")
 _w(tier_repo, "maintenance/_tests/test_placeholder.py", "print('ok')\n")
+for _parts in gt.TEST_ROOTS[3:] + gt.CI_TEST_ROOTS:  # the empty-root floor needs a test in every root
+    _w(tier_repo, "/".join(_parts) + "/test-filler.py", "print('ok')\n")
 _g(tier_repo, "add", "-A")
 _g(tier_repo, "commit", "-q", "-m", "base")
 base_sha = _g(tier_repo, "rev-parse", "HEAD")

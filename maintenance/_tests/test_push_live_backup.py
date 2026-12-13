@@ -2,9 +2,9 @@
 off-box verdict. No git network, no pushes.
 
 The git-heavy suite (real bare remote, real pre-push hook, lease, containment) lives in
-_tests/integration/test_push_live_backup_git.py, which the pre-push hook-tests gate does
-not discover (same reason as safe-push's: git-spawn suites blow the 240s per-file budget
-under load). Run it by hand after any change to push-live-backup.py:
+_tests/integration/test_push_live_backup_git.py, which the hook-tests gate runs
+in CI only (same reason as safe-push's: git-spawn suites blow the 240s per-file budget
+under load). By hand:
     python maintenance/_tests/integration/test_push_live_backup_git.py
 """
 import importlib.util

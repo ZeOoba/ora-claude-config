@@ -2,7 +2,7 @@
 
 Split from one file (2026-09-23): under heavy machine load the combined suite took ~600s,
 past the pre-push hook-tests gate's 240s per-file budget (480s on its one retry), so these
-live in _tests/integration/, which the gate does not discover. Run by hand after changes.
+live in _tests/integration/, which the gate runs in CI only.
 """
 import os
 import sys
