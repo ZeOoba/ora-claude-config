@@ -17,9 +17,11 @@ This file pins:
               against stdlib shlex under EACH guard's exact constructor arguments, tokens AND
               exception type+message (both guards branch on the exception), plus the real
               guard entry points against the ORIGINAL stdlib code copied verbatim below.
-  * TIME   -- time.thread_time GROWTH RATIO (4x input must cost < 7x: linear ~4x, quadratic
-              ~16x). Absolute bounds flake under load, so the absolute cap is loose.
-  * WALL   -- process-boundary wall clock through the real guards on a 512KB command.
+  * TIME   -- time.thread_time GROWTH RATIO (one 4x input against FOUR 1x inputs: linear
+              ~1x, quadratic ~4x, limit 1.75x; see growth()). Absolute bounds flake under
+              load, so the absolute cap is loose.
+  * PROC   -- CPU time of the real guard PROCESS on a 512KB command (not wall clock, which
+              measures the rest of the machine too).
   * SAFE   -- a huge commit command still gets the guard's verdict (advisory / deny).
   * DEGRADE-- with the lib module missing each guard stays live on the stdlib class.
 
@@ -304,12 +306,33 @@ def cpu(fn, *args):
     return time.thread_time() - t0, r
 
 
+GROWTH_ROUNDS = 5
+
+
+def growth(fn, small, big, abs_cap):
+    """(ok, best 4-x-small seconds, best big seconds); `big` is 4x `small`. Both sides do
+    the SAME amount of work when `fn` is linear (ratio ~1; quadratic ~4; limit 1.75), so
+    load and the ~16ms Windows thread-clock tick hit both alike. The old one-shot rule
+    (1 x big against 7 x ONE small sample) failed on a loaded machine (2026-12-12). A miss
+    is re-measured keeping the MINIMUM of each side: interference only ever adds time, so
+    that clears noise but cannot clear a real regression."""
+    def four():
+        for _ in range(4):
+            fn(small)
+    best_s = best_b = float("inf")
+    ok = False
+    for _ in range(GROWTH_ROUNDS):
+        best_s = min(best_s, cpu(four)[0])
+        best_b = min(best_b, cpu(fn, big)[0])
+        ok = best_b < 1.75 * best_s + 0.1 and best_b < abs_cap
+        if ok or best_b >= abs_cap:     # over the cap: not noise, and too slow to repeat
+            break
+    return ok, best_s, best_b
+
+
 def _growth(label, fn, mk, abs_cap=6.0):
-    small, big = mk(131072), mk(524288)
-    dt_s, _ = cpu(fn, small)
-    dt_b, _ = cpu(fn, big)
-    check("%s scales linearly: 128KB %.3fs, 512KB %.3fs" % (label, dt_s, dt_b),
-          dt_b < 7 * dt_s + 0.1 and dt_b < abs_cap)
+    ok, dt_s, dt_b = growth(fn, mk(131072), mk(524288), abs_cap)
+    check("%s scales linearly: 4 x 128KB %.3fs, 512KB %.3fs" % (label, dt_s, dt_b), ok)
 
 
 SHAPES = (("one long token", lambda n: "git commit -m " + "a" * n),
@@ -337,18 +360,56 @@ def test_memory_orphan_cpu_growth():
             lambda c: MO._commit_would_include(c, "memory/MEMORY.md", False), SHAPES[0][1])
 
 
-# ---------------------------------------------------------------------------- WALL
-WALL_BOUND = 5.0
+# ---------------------------------------------------------------------------- PROC
+# CPU seconds one guard process may use on a 512KB command. Wall clock cannot be bounded
+# here: the FIXED guards took up to 5.2s at 512KB and 24s at 1MB on a loaded machine
+# (2026-12-12), because that also counts waiting for other processes.
+PROC_CPU_BOUND = 5.0
+PROC_ROUNDS = 3
+
+# Runs a guard as __main__ in its own process and writes that process's CPU time on exit.
+_CPU_RUNNER = """
+import atexit, os, runpy, sys, time
+out, script = sys.argv[1:3]
+def _write():
+    with open(out, "w") as fh:
+        fh.write(repr(time.process_time()))
+atexit.register(_write)
+sys.argv = [script]
+sys.path[0] = os.path.dirname(script)
+runpy.run_path(script, run_name="__main__")
+"""
 
 
-def _run_guard(script, payload, env_extra=None):
+def _run_guard(script, payload, env_extra=None, pre=None):
     env = dict(os.environ)
     env.update(env_extra or {})
     t0 = time.monotonic()
-    proc = subprocess.run([sys.executable, script], input=json.dumps(payload).encode("utf-8"),
+    proc = subprocess.run([sys.executable] + (pre or []) + [script],
+                          input=json.dumps(payload).encode("utf-8"),
                           capture_output=True, env=env, timeout=300)
     return (time.monotonic() - t0, proc.returncode, proc.stdout.decode("utf-8", "replace"),
             proc.stderr.decode("utf-8", "replace"))
+
+
+def _run_guard_cpu(script, payload, env_extra=None):
+    """(CPU seconds, rc, out, err). Repeated while ONLY the CPU bound is missed, keeping the
+    lowest; a wrong exit code is returned at once, never retried away. No CPU file (the
+    guard died without running its exit handlers) raises: never a silent pass."""
+    best = None
+    for _ in range(PROC_ROUNDS):
+        fd, path = tempfile.mkstemp(prefix="lscg-cpu-")
+        os.close(fd)
+        _dt, rc, out, err = _run_guard(script, payload, env_extra,
+                                       pre=["-c", _CPU_RUNNER, path])
+        with open(path) as fh:
+            cpu_s = float(fh.read())
+        os.remove(path)
+        if best is None or rc != 0 or cpu_s < best[0]:
+            best = (cpu_s, rc, out, err)
+        if rc != 0 or best[0] < PROC_CPU_BOUND:
+            break
+    return best
 
 
 def _git(repo, *args):
@@ -377,7 +438,7 @@ def _bash(cmd, cwd):
             "session_id": "lscg-session-0123456789"}
 
 
-def test_real_guards_finish_in_bounded_wall_time():
+def test_real_guards_finish_in_bounded_cpu_time():
     repo, idx = _make_repo()
     sess = tempfile.mkdtemp(prefix="lscg-sess-")
     ch = os.path.join(HOOKS_DIR, "commit-hygiene-guard.py")
@@ -386,12 +447,12 @@ def test_real_guards_finish_in_bounded_wall_time():
     mo_env = {"ORA_MEMORY_INDEX": idx}
     for label, cmd in (("git commit -m <512KB token>", "git commit -am " + "a" * 524288),
                        ("echo commit; <512KB token>", "echo commit; echo " + "a" * 524288)):
-        dt, rc, _out, err = _run_guard(ch, _bash(cmd, repo), ch_env)
-        check("commit-hygiene-guard wall-clock bound (%s): %.2fs rc=%s" % (label, dt, rc),
-              rc == 0 and dt < WALL_BOUND, err[:160])
-        dt, rc, _out, err = _run_guard(mo, _bash(cmd, repo), mo_env)
-        check("memory-orphan-link-guard wall-clock bound (%s): %.2fs rc=%s" % (label, dt, rc),
-              rc == 0 and dt < WALL_BOUND, err[:160])
+        dt, rc, _out, err = _run_guard_cpu(ch, _bash(cmd, repo), ch_env)
+        check("commit-hygiene-guard process CPU bound (%s): %.2fs rc=%s" % (label, dt, rc),
+              rc == 0 and dt < PROC_CPU_BOUND, err[:160])
+        dt, rc, _out, err = _run_guard_cpu(mo, _bash(cmd, repo), mo_env)
+        check("memory-orphan-link-guard process CPU bound (%s): %.2fs rc=%s" % (label, dt, rc),
+              rc == 0 and dt < PROC_CPU_BOUND, err[:160])
 
 
 # ---------------------------------------------------------------------------- SAFE
@@ -404,15 +465,15 @@ def test_huge_commit_commands_still_get_their_verdict():
                                   {"ORA_MEMORY_INDEX": idx})
     check("memory-orphan-link-guard still DENIES an orphan index link behind a 256KB "
           "message: %.2fs" % dt,
-          rc == 0 and '"permissionDecision": "deny"' in out and "ghost_body.md" in out
-          and dt < WALL_BOUND, (out + err)[:200])
+          rc == 0 and '"permissionDecision": "deny"' in out and "ghost_body.md" in out,
+          (out + err)[:200])
     repo2, _idx2 = _make_repo()
     dt, rc, out, err = _run_guard(os.path.join(HOOKS_DIR, "commit-hygiene-guard.py"),
                                   _bash('git commit -am "%s"' % blob, repo2),
                                   {"COMMIT_HYGIENE_SESSIONS_DIR": sess})
     check("commit-hygiene-guard still emits its BRANCH + UNSCOPED advisory behind a 256KB "
           "message: %.2fs" % dt,
-          rc == 0 and "BRANCH" in out and "UNSCOPED STAGE" in out and dt < WALL_BOUND,
+          rc == 0 and "BRANCH" in out and "UNSCOPED STAGE" in out,
           (out + err)[:200])
 
 
@@ -473,7 +534,7 @@ if __name__ == "__main__":
     test_huge_commit_commands_still_get_their_verdict()
     test_commit_hygiene_cpu_growth()
     test_memory_orphan_cpu_growth()
-    test_real_guards_finish_in_bounded_wall_time()
+    test_real_guards_finish_in_bounded_cpu_time()
     if _failures:
         print("\n%d FAILURE(S):\n  %s" % (len(_failures), "\n  ".join(_failures)))
         sys.exit(1)

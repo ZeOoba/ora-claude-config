@@ -302,6 +302,30 @@ def test_tcp_cpu_bounds():
         check("cpu bound (%s): %.3fs" % (label, dt), dt < CPU_BOUND)
 
 
+GROWTH_ROUNDS = 5
+
+
+def growth(fn, small, big, abs_cap):
+    """(ok, best 4-x-small seconds, best big seconds); `big` is 4x `small`. Both sides do
+    the SAME amount of work when `fn` is linear (ratio ~1; quadratic ~4; limit 1.75), so
+    load and the ~16ms Windows thread-clock tick hit both alike. The old one-shot rule
+    (1 x big against 7 x ONE small sample) failed on a loaded machine (2026-12-12). A miss
+    is re-measured keeping the MINIMUM of each side: interference only ever adds time, so
+    that clears noise but cannot clear a real regression."""
+    def four():
+        for _ in range(4):
+            fn(small)
+    best_s = best_b = float("inf")
+    ok = False
+    for _ in range(GROWTH_ROUNDS):
+        best_s = min(best_s, cpu(four)[0])
+        best_b = min(best_b, cpu(fn, big)[0])
+        ok = best_b < 1.75 * best_s + 0.1 and best_b < abs_cap
+        if ok or best_b >= abs_cap:     # over the cap: not noise, and too slow to repeat
+            break
+    return ok, best_s, best_b
+
+
 def test_interior_dot_and_shlex_cpu_bounds():
     dt, _ = cpu(CWG._strip_interior_component_dots, "x" + "." * 40000)
     check("config-write-guard _strip_interior_component_dots cpu bound (x + 40000 dots): "
@@ -310,24 +334,22 @@ def test_interior_dot_and_shlex_cpu_bounds():
     check("config-write-guard _strip_interior_component_dots cpu bound (x + 20000 '. '): "
           "%.3fs" % dt, dt < CPU_BOUND)
     # shlex costs ~1us per char even when linear, so an absolute bound tight enough to
-    # catch the quadratic flakes under load. Use the GROWTH instead: 4x the input must
-    # cost < 7x (linear ~4x, quadratic ~16x; stdlib shlex measured 6.3s at 512KB), plus
-    # a loose absolute cap.
+    # catch the quadratic flakes under load. Use the GROWTH instead (see growth(); stdlib
+    # shlex measured 6.3s at 512KB), plus a loose absolute cap.
     shapes = (("one long token", lambda n: "echo " + "a" * n + " > out.txt"),
               ("glued quoted fragments",
                lambda n: "echo " + "'a'\"b\"" * (n // 5) + " > out.txt"))
     for label, mk in shapes:
         small, big = mk(131072), mk(524288)
-        dt_s, toks = cpu(CWG._tokenize, small, True)
-        dt_b, toks_b = cpu(CWG._tokenize, big, True)
-        check("config-write-guard _tokenize scales linearly (%s): 128KB %.3fs, 512KB %.3fs"
-              % (label, dt_s, dt_b),
-              toks is not None and toks_b is not None
-              and dt_b < 7 * dt_s + 0.1 and dt_b < 3.0)
-    dt_s, _ = cpu(CWG._shlex_passes, "echo " + "a" * 131072 + " > out.txt")
-    dt_b, _ = cpu(CWG._shlex_passes, "echo " + "a" * 524288 + " > out.txt")
-    check("config-write-guard _shlex_passes scales linearly (3 passes): 128KB %.3fs, "
-          "512KB %.3fs" % (dt_s, dt_b), dt_b < 7 * dt_s + 0.1 and dt_b < 6.0)
+        parsed = []
+        ok, dt_s, dt_b = growth(
+            lambda c: parsed.append(CWG._tokenize(c, True) is not None), small, big, 3.0)
+        check("config-write-guard _tokenize scales linearly (%s): 4 x 128KB %.3fs, "
+              "512KB %.3fs" % (label, dt_s, dt_b), all(parsed) and ok)
+    ok, dt_s, dt_b = growth(CWG._shlex_passes, "echo " + "a" * 131072 + " > out.txt",
+                            "echo " + "a" * 524288 + " > out.txt", 6.0)
+    check("config-write-guard _shlex_passes scales linearly (3 passes): 4 x 128KB %.3fs, "
+          "512KB %.3fs" % (dt_s, dt_b), ok)
 
 
 def test_review_round_cpu_bounds():
