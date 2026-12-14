@@ -27,9 +27,8 @@ flowchart TB
     OTH["FleetMirror (60s), Stuck-Session Watchdog,<br/>Disk Clean, Desktop Wake, PM crons, CC Mirror Deploy"]
     HLS["maintenance/headless twins (burn-in)"]
   end
-  HB --> EM["emit-fleet-heartbeat.py"]
-  EM --> HBJ[("_state/fleet-heartbeat.json<br/>TRACKED, ~58 commits since 08-01")]
-  HBJ --> PUB["publish-fleet-heartbeat.py (GitHub API)"]
+  HB --> PUB["publish-fleet-heartbeat.py (GitHub API)<br/>builds its payload in memory"]
+  EM["emit-fleet-heartbeat.py<br/>(integrity guard STEP 1.5)"] --> HBJ[("_state/fleet-heartbeat.json<br/>live copy; not committed by the push job since v3.4")]
   PUB --> BR["deadman-heartbeat branch"]
   BR --> GHA["fleet-deadman.yml cron 14:00 UTC"]
   GHA -->|"stale / late / below floor"| ISS["GitHub issue"]
