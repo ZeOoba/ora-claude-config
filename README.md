@@ -272,7 +272,7 @@ the egress and governance gates noted below **fail closed**.
 | `eos-review-gate` | Requires a recorded review for blast-radius and financial code |
 | `commit-provenance-guard` | Stops a commit from sweeping another live session's work |
 | `worktree-isolation-guard` | Blast-radius commits must come from a worktree |
-| `destructive-git-guard` | Blocks `checkout --`, `reset --hard`, `clean -f` only when they would discard uncommitted work |
+| `destructive-git-guard` | Blocks `checkout --`, `reset --hard`, `clean -f` only when they would discard uncommitted work, or when git is too slow to say (timed out: retry) |
 | `memory-orphan-link-guard` | No orphan links into the memory index |
 | `commit-hygiene-guard` | Two commit-time hygiene checks (warn-only) |
 | `shared-checkout-guard` | Warns on edits into a dirty shared main checkout |
