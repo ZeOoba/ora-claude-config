@@ -43,7 +43,7 @@ def ask():
     if err: return "FAIL","HTTP 200 with a stream error: "+err
     if not done: return "FAIL","HTTP 200 but the answer never finished: "+(text or raw)[:300]
     low=text.lower()
-    if re.search(r"\bsorry\b|\bunable to\b|\b(?:cannot|can.?t|not able to) (?:answer|help|assist|respond)\b",low): return "FAIL","HTTP 200 but the answer is a refusal or apology: "+text[:300]
+    if re.search(r"\bsorry\b|\bunable to\b|\bnot something i can\b|\b(?:cannot|can.?t|not able to) (?:answer|help|assist|respond)\b",low): return "FAIL","HTTP 200 but the answer is a refusal or apology: "+text[:300]
     # a healthy answer names both core markets; one alone can be an office address or a cut-off reply
     if not (re.search("maryland|baltimore",low) and re.search("columbus|ohio",low)): return "FAIL","HTTP 200 but the answer does not name both core markets (Maryland and Columbus): "+(text or raw)[:300]
     return "PASS",text[:200]
