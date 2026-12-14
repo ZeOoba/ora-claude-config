@@ -178,10 +178,11 @@ a false alarm into the fleet — and invite someone to "fix" it by removing the 
 
 ### Fail-open, by design
 
-A corrupt/unreadable state file, an untakeable lock, or any internal error yields
+A corrupt/unreadable/empty state file, an untakeable lock, or any internal error yields
 `PROCEED` with the problem in `stateFileError`. Surface that string in the run summary:
 because the guard fails open, a degraded Layer 1 looks exactly like a normal run, and
-that string is the only early warning.
+that string is the only early warning. A *missing* file is not reported: it looks exactly
+like a first run.
 
 ### `--force`
 

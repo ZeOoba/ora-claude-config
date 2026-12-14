@@ -35,7 +35,7 @@ The TTL is load-bearing in BOTH directions. A COMPLETE-only sentinel does not st
 two OVERLAPPING fires (fire #2 arrives while fire #1 is still generating). An
 IN_PROGRESS sentinel with no expiry permanently wedges the task after any crash.
 
-FAIL-OPEN. Consistent with every other ORA guard: an unreadable/corrupt state file,
+FAIL-OPEN. Consistent with every other ORA guard: an unreadable/corrupt/empty state file,
 a lock we cannot take, or any unexpected internal error yields PROCEED with the
 degradation surfaced in `stateFileError`. This guard must never become the reason
 the morning brief stops going out.
@@ -371,14 +371,17 @@ class _Lock(object):
 
 
 def load_state(path):
-    """Return (data, error). A missing file is not an error -- it is a virgin date."""
+    """Return (data, error). A missing file is not an error -- it is a virgin date.
+
+    An EMPTY file is an error: save_state never writes one, so its records were lost.
+    """
     if not os.path.exists(path):
         return {}, None
     try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read().strip()
         if not text:
-            return {}, None
+            return {}, "state file is empty (earlier records lost) -- failing open"
         data = json.loads(text)
         if not isinstance(data, dict):
             return {}, "state file root is %s, expected object" % type(data).__name__

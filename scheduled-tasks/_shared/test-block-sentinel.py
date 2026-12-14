@@ -270,6 +270,30 @@ def test_corrupt_state_fails_open():
     os.remove(st)
 
 
+def test_empty_state_fails_open_loudly():
+    """save_state never writes an empty file, so one is damage, not a virgin state."""
+    print("\ntest_empty_state_fails_open_loudly")
+    for label, content in (("zero-byte", ""), ("whitespace", " \n\n")):
+        st = tmp_state()
+        with open(st, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r"], st)
+        check("%s: exit 0 (fail open)" % label, rc == 0, "got %s (%s)" % (rc, out))
+        check("%s: degradation surfaced" % label,
+              "empty" in (out.get("stateFileError") or ""), str(out))
+        check("%s: claim still written" % label,
+              read_state(st)[et_today()]["blockB"]["status"] == "IN_PROGRESS", str(out))
+        rc, out = run(["complete", "--task", "t", "--block", "blockB", "--run-id", "r"], st)
+        check("%s: next call is clean again" % label,
+              rc == 0 and out.get("stateFileError") is None, "got %s (%s)" % (rc, out))
+        os.remove(st)
+    st = tmp_state()
+    rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r"], st)
+    check("missing file is still a clean first run",
+          rc == 0 and out.get("stateFileError") is None, "got %s (%s)" % (rc, out))
+    os.remove(st)
+
+
 def test_status_is_read_only():
     print("\ntest_status_is_read_only")
     st = tmp_state()
@@ -841,6 +865,7 @@ if __name__ == "__main__":
     test_et_date_not_utc_date()
     test_force_overrides_complete()
     test_corrupt_state_fails_open()
+    test_empty_state_fails_open_loudly()
     test_status_is_read_only()
     test_old_dates_pruned()
     test_et_date_at_utc_boundary_is_deterministic()
