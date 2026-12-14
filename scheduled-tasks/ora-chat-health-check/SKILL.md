@@ -14,11 +14,13 @@ LIMITS: read-only. Never edit, build or deploy the website, never change Netlify
 STEP 1. Run `date '+%A %Y-%m-%d'` once. Use that date everywhere below as RUN_DATE (the YYYY-MM-DD part). Then make the double-fire claim (a catch-up burst can fire this task twice). Make up one run id, e.g. `chat-` plus the current UTC time, and use it for <run_id> here and in Step 4:
 
 ```bash
-"C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe" C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-chat-health-check --block main --run-id <run_id> --ttl-min 30
+"C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe" C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-chat-health-check --slot-times 09:35 --run-id <run_id> --ttl-min 30
 ```
 
+The claim is per slot, not per day: a late catch-up run before 09:35 ET gets its own slot (`slot-pre09`) and never uses up that morning's check (`slot-09`). Note the `block` value it prints; Step 4 needs it.
+
 - Exit 0: proceed to Step 2.
-- Exit 10 (already checked today) or 11 (another run is live): stop. Send nothing, call neither `complete` nor `fail`, and end with "already checked today" or "another run is live".
+- Exit 10 (this slot is already checked) or 11 (another run is live): stop. Send nothing, call neither `complete` nor `fail`, and end with "already checked" or "another run is live".
 - Any other exit: the guard itself is broken. Do NOT skip the check: proceed to Step 2, skip the close in Step 4, and say the guard failed in the summary. The email has its own duplicate protection.
 
 STEP 2. Run this block exactly as written, as its own Bash call with timeout 600000. It tries up to 3 times, 60 seconds apart, and takes up to about 7 minutes when the chat is down. Do not add anything else to this command, in particular no email address.
@@ -95,7 +97,7 @@ Body, in plain words: the chat on oxfordra.net did not answer correctly in 3 tri
 
 Email rules: Outlook COM through that script is the SOLE send path. TO ggoldberg@oxfordra.net ONLY, no cc, never any other recipient. With the dedup flags the script already retries exit 2 and 4 once itself, so do not retry any exit code. On a non-zero exit, state it loudly in the run summary with the code (exit 6 means the send state is unknown) and finish the run.
 
-STEP 4. Close the claim, only if Step 1 exited 0. Use the same python path, script and `--task ora-chat-health-check --block main --run-id <run_id>` as the claim:
+STEP 4. Close the claim, only if Step 1 exited 0. Use the same python path, script and `--task ora-chat-health-check --run-id <run_id>` as the claim, plus `--block <block>` with the exact `block` value the claim printed:
 - PASS, or an email sent (send exit 0): `block-sentinel.py complete`.
 - PC-OFFLINE, RATE-LIMITED, or a send that exited non-zero: `block-sentinel.py fail` with `--error "<short reason>"`, so a later run the same day can check again.
 
