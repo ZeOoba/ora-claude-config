@@ -17,7 +17,7 @@ STEP 1. Run `date '+%A %Y-%m-%d'` once. Use that date everywhere below as RUN_DA
 "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe" C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-chat-health-check --slot-times 09:35 --run-id <run_id> --ttl-min 30
 ```
 
-The claim is per slot, not per day: a late catch-up run before 09:35 ET gets its own slot (`slot-pre09`) and never uses up that morning's check (`slot-09`). Note the `block` value it prints; Step 4 needs it.
+The claim is per slot, not per day: a late catch-up run before 09:35 ET gets its own slot (`slot-pre09`) and never uses up that morning's check (`slot-09`). Note the `block` value it prints; Step 4 needs it. Also set ALERT_KEY = RUN_DATE, a hyphen, then that block, e.g. `2026-12-15-slot-09`. If no block was printed, ALERT_KEY = RUN_DATE followed by `-noguard`.
 
 - Exit 0: proceed to Step 2.
 - Exit 10 (this slot is already checked) or 11 (another run is live): stop. Send nothing, call neither `complete` nor `fail`, and end with "already checked" or "another run is live".
@@ -87,11 +87,13 @@ STEP 3. Act on the VERDICT line only:
 - FAIL: send exactly one email (below).
 - No VERDICT line (the script itself crashed or timed out): run Step 2 once more. If there is still no verdict, send the email with the subject "ORA website chat check COULD NOT RUN RUN_DATE" and the error text.
 
-Email: write the plain-text body to `C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/RUN_DATE.txt` with the Write tool, then run, as its own Bash call:
+Email: write the plain-text body to `C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/ALERT_KEY.txt` with the Write tool, then run, as its own Bash call:
 
 ```bash
-powershell -NoProfile -File C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA website chat check FAILED RUN_DATE" -BodyFile "C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/RUN_DATE.txt" -BodyFormat text -DedupTaskId ora-chat-health-check -DedupPeriodKey RUN_DATE
+powershell -NoProfile -File C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA website chat check FAILED RUN_DATE" -BodyFile "C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/ALERT_KEY.txt" -BodyFormat text -DedupTaskId ora-chat-health-check -DedupPeriodKey ALERT_KEY
 ```
+
+The key is per slot, so an alert from a late run just after midnight does not block a separate alert at 09:35. If the script prints DEDUP-SKIP, this slot's alert already went out: report "already alerted", not "sent".
 
 Body, in plain words: the chat on oxfordra.net did not answer correctly in 3 tries on RUN_DATE; the attempt lines verbatim; then "Likely causes: the AI model was retired or renamed (an upstream_error with status 404 was the 2026-11-30 outage), the Anthropic key or billing, or a bad deploy. If the attempts say the answer does not name both core markets, the website's market wording may simply have changed and this check needs updating. Next step: open a Claude Code session and say 'the website chat is down', and paste this email. Any production fix needs your go-ahead."
 
