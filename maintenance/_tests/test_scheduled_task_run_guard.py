@@ -53,6 +53,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -679,9 +680,9 @@ def test_second_invocation_in_same_cycle_is_a_noop():
         for argv in cmds:
             block = flag_value(argv, "--block", "main")
             label = "%s/%s" % (task, block)
-            fd, state = tempfile.mkstemp(suffix=".json")
-            os.close(fd)
-            os.remove(state)
+            # Own folder: the sentinel also writes a .seen marker beside the state file.
+            folder = tempfile.mkdtemp(prefix="run-guard-test-")
+            state = os.path.join(folder, "state.json")
             try:
                 rc1, out1 = run_sentinel(argv, state)
                 if rc1 != 0:
@@ -731,8 +732,7 @@ def test_second_invocation_in_same_cycle_is_a_noop():
                         % (monthly, rc2, out2.get("decision"), before != after),
                         label=label)
             finally:
-                if os.path.exists(state):
-                    os.remove(state)
+                shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

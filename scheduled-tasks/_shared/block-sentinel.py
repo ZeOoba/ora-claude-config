@@ -35,7 +35,7 @@ The TTL is load-bearing in BOTH directions. A COMPLETE-only sentinel does not st
 two OVERLAPPING fires (fire #2 arrives while fire #1 is still generating). An
 IN_PROGRESS sentinel with no expiry permanently wedges the task after any crash.
 
-FAIL-OPEN. Consistent with every other ORA guard: an unreadable/corrupt state file,
+FAIL-OPEN. Consistent with every other ORA guard: an unreadable/corrupt/empty/deleted state file,
 a lock we cannot take, or any unexpected internal error yields PROCEED with the
 degradation surfaced in `stateFileError`. This guard must never become the reason
 the morning brief stops going out.
@@ -370,15 +370,38 @@ class _Lock(object):
         return False
 
 
+def seen_path(path):
+    """Marker beside the state file: "this file has been written at least once"."""
+    return path + ".seen"
+
+
+def mark_seen(path):
+    """Best effort, and never overwritten. Without it a deleted file looks like a first run."""
+    try:
+        with open(seen_path(path), "x", encoding="ascii") as fh:
+            fh.write("block-sentinel: the state file beside this one exists. Do not delete.\n")
+    except OSError:
+        pass
+
+
 def load_state(path):
-    """Return (data, error). A missing file is not an error -- it is a virgin date."""
+    """Return (data, error). A file that never existed is not an error -- it is a first run.
+
+    Two cases mean earlier records were lost: an EMPTY file (save_state never writes one)
+    and a missing file whose .seen marker shows save_state wrote it before.
+    """
     if not os.path.exists(path):
-        return {}, None
+        if not os.path.exists(seen_path(path)):
+            return {}, None
+        # Look again: another run's first save may have landed between the two checks.
+        if not os.path.exists(path):
+            return {}, ("state file is missing but was written before (deleted or moved, "
+                        "earlier records lost) -- failing open")
     try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read().strip()
         if not text:
-            return {}, None
+            return {}, "state file is empty (earlier records lost) -- failing open"
         data = json.loads(text)
         if not isinstance(data, dict):
             return {}, "state file root is %s, expected object" % type(data).__name__
@@ -410,6 +433,7 @@ def save_state(path, data):
     for _ in range(6):
         try:
             os.replace(tmp, path)
+            mark_seen(path)
             return None
         except OSError as exc:
             last = exc
