@@ -11,6 +11,9 @@ work to lose:
     `GIT_ICASE_PATHSPECS=1 git ...`, glob/noglob/literal); a variable named literally
     elsewhere in the command makes the mode unknown and the whole repo is probed instead
     (see pathspec_mode, incl. its residual for obfuscated names).
+    Paths are probed as typed AND as the shell hands them to git: `/c/x` (Git Bash makes it
+    `C:/x`), `~`, `$HOME`, `$PWD` and variables this hook can see (see _shell_args, incl.
+    its residual).
   * `git switch -f|--force|--discard-changes`
   * `git reset --hard`                  -> any dirty tracked file
   * `git clean -f` (not `-n`)           -> anything `git clean -n` would remove
@@ -1177,6 +1180,57 @@ def _ps_expand(p):
     return _PS_ENV_RE.sub(lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), p)
 
 
+def _drive_path(p):
+    """Git Bash hands `/c/x` to a Windows program as `C:/x`; anything else is unchanged."""
+    if len(p) >= 2 and p[0] == "/" and p[1].isalpha() and (len(p) == 2 or p[2] == "/"):
+        return p[1].upper() + ":/" + p[3:]
+    return p
+
+
+# Not os.path.expandvars: on Windows it reads `$A-b` as the variable `A-b` and stops at an
+# apostrophe (REFUTE 2026-12-13), and it expands `%A%`, which bash does not.
+_BASH_VAR_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+_PS_PWD_RE = re.compile(r"\$(?:\{pwd\}|pwd(?![A-Za-z0-9_:]))", re.I)
+
+
+def _shell_args(args, pwd, dialect):
+    """`args` as the shell hands them to git when its current folder is `pwd` (None:
+    unknown): `~`, `$HOME`, `$PWD`, variables in this hook's environment and (bash) `/c/...`
+    paths expanded. Gabriel 2026-12-13: probed as typed, `git checkout -- /c/repo/a.txt`
+    matched nothing and was allowed.
+
+    OVER-READING (blocks a command git would reject, or that names another file): quoting is
+    not visible here, so a quoted '$HOME' is expanded too; Git Bash leaves a `/c/...` argument
+    holding one of `*?[';:` alone, as does MSYS_NO_PATHCONV=1; a variable set only in this
+    hook's environment, or in another letter case, is read. Callers probe the typed form first, so
+    this only ever adds evidence.
+    RESIDUAL (still missed): a variable set in the command itself (`D=/c/x; git checkout --
+    $D/a`, a `for` loop), `$(...)`, `${V:-x}` and the other `${...}` operators, `~+`, brace
+    expansion and `/tmp/...`."""
+    home = os.environ.get("HOME") or os.path.expanduser("~")  # bash's order
+
+    def bash_var(m):
+        name = m.group(1) or m.group(2)
+        val = {"HOME": home, "PWD": pwd}.get(name, os.environ.get(name))
+        return m.group(0) if val is None or (name == "PWD" and pwd is None) else val
+
+    out = []
+    for a in args:
+        e = a
+        if dialect == "powershell":
+            if pwd is not None:
+                e = _PS_PWD_RE.sub(lambda m: pwd, e)
+            e = os.path.expanduser(_ps_expand(e))
+        else:
+            if e == "~" or e.startswith("~/"):
+                e = home + e[1:]
+            e = _BASH_VAR_RE.sub(bash_var, e)
+        if e != a:
+            e = e.replace("\\", "/")  # in a pathspec a backslash escapes the next character
+        out.append(e if dialect == "powershell" else _drive_path(e))
+    return out
+
+
 def _resolve_dir(p, here, dialect="bash"):
     """Real directory for a `cd`/`-C` argument, or None when it cannot be resolved.
     Handles ~, $VARS and Git Bash /c/... paths (PowerShell: also $env:NAME and $HOME).
@@ -1190,9 +1244,7 @@ def _resolve_dir(p, here, dialect="bash"):
         # leaves %VAR% alone (REFUTE round 3, M1).
         p = os.path.expanduser(_ps_expand(p))
     else:
-        p = os.path.expandvars(os.path.expanduser(p))
-        if len(p) >= 2 and p[0] == "/" and p[1].isalpha() and (len(p) == 2 or p[2] == "/"):
-            p = p[1].upper() + ":/" + p[3:]
+        p = _drive_path(os.path.expandvars(os.path.expanduser(p)))
     if not os.path.isabs(p):
         if here is None:
             return None  # relative to an unknown directory -> no information
@@ -1390,6 +1442,33 @@ def _findings_one(cmd, cwd, dialect, mixed=False, legacy=False):
         return []  # fail open for THIS reading only; the other reading still counts
 
 
+def _reading_hits(where, sub, args, fetches, seg, pmode):
+    """What one reading of a git command would lose in `where`: a list of `lost` lists (the
+    memory form, the uncommitted-work form). Raises TimeoutExpired; every other failure is
+    no information."""
+    hits = []
+    try:
+        mem = memory_hazard(where, sub, list(args), list(fetches), segment_config(seg), pmode)
+    except subprocess.TimeoutExpired:
+        raise
+    except Exception:
+        mem = []
+    if mem:
+        hits.append(mem)
+    try:
+        c = classify(sub, list(args))
+        lost = at_risk(where, c[0], c[1], pmode) if c else None
+    except subprocess.TimeoutExpired:
+        if hits:
+            return hits
+        raise
+    except Exception:
+        lost = None
+    if lost:
+        hits.append(lost)
+    return hits
+
+
 def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
     """Location tracking keeps a LIST of candidate directories; a git command is probed in
     every one of them.
@@ -1461,35 +1540,33 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
             continue
         cdir = _git_c_dir(seg)
         wheres = []
+        pwds = {}  # where -> the shell's own folder(s), which `$PWD` names (not `-C`'s)
         for base in heres or [None]:
             w = _resolve_dir(cdir, base, dialect) if cdir else base
-            if w is not None and w not in wheres:
-                wheres.append(w)  # unresolvable directory -> no information for that base
-        c = classify(sub, list(args))
+            if w is None:
+                continue  # unresolvable directory -> no information for that base
+            if w not in wheres:
+                wheres.append(w)
+            pwds.setdefault(w, []).append(base)
         pmode = pathspec_mode(seg, cmd)
         shown = " ".join(["git", sub] + list(args))[:200]
         for where in wheres:
-            try:
-                mem = memory_hazard(where, sub, list(args), list(fetches),
-                                    segment_config(seg), pmode)
-            except subprocess.TimeoutExpired:
-                # Stop: more probes would only be slower. Evidence already found decides
-                # (and is the better message); otherwise the timeout does.
-                return out or [(shown, where, TIMED_OUT)]
-            except Exception:
-                mem = []
-            if mem:
-                out.append((shown, where, mem))
-            if not c:
-                continue
-            try:
-                lost = at_risk(where, c[0], c[1], pmode)
-            except subprocess.TimeoutExpired:
-                return out or [(shown, where, TIMED_OUT)]
-            except Exception:
-                lost = None
-            if lost:
-                out.append((shown, where, lost))
+            # As typed first, then as the shell expands it (only when that differs).
+            readings = [list(args)]
+            for pwd in pwds[where]:
+                expanded = _shell_args(args, pwd, dialect)
+                if expanded not in readings:
+                    readings.append(expanded)
+            for rargs in readings:
+                try:
+                    found = _reading_hits(where, sub, rargs, fetches, seg, pmode)
+                except subprocess.TimeoutExpired:
+                    # Stop: more probes would only be slower. Evidence already found decides
+                    # (and is the better message); otherwise the timeout does.
+                    return out or [(shown, where, TIMED_OUT)]
+                if found:
+                    out.extend((shown, where, lost) for lost in found)
+                    break
         # The old guard skipped a segment whose directory did not resolve BEFORE recording
         # its pull; pass 0 must too (REFUTE round 10: recording 600 unresolvable `-C x pull`s
         # made every later claude-home probe replay them all -- 60 s, a fail-open).
