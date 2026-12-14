@@ -58,10 +58,10 @@ Note: a delinquency export lists only currently delinquent tenants, so paid-off 
 The live server loads overlay.json into memory only at startup, so new AR/lease data is not served until it restarts. Only if Step 1 or Step 2 ran (OK): run `pwsh -NoProfile -File C:/Users/Owner/ora-live/restart-task.ps1 -Role server`. Do NOT run rebuild-live.ps1 (that deploys new code, which is Gabriel's call). Then poll `C:/Windows/System32/curl.exe -s -o NUL -w "%{http_code}" --max-time 8 http://127.0.0.1:8911/api/snapshot` every 20 s for up to 15 minutes until it returns 200. If it never does: FAILED ("live server not healthy after restart") and quote the last 10 lines of `C:\Users\Owner\ora-live\server.log`. If Steps 1-2 were both skipped, mark SKIPPED.
 
 ## Step 7: freshness read
-`curl -s -m 60 http://127.0.0.1:8911/api/health` and read `feeds[]`. For every feed whose status is `stale` or `missing`, record: label, ageDays / maxAgeDays, and its `fix` text verbatim. Known-by-design: the `dailyBrief` feed reads `missing` on the live server because it looks for brief-health.json in its own folder (code fix pending); list it under "known" rather than as a new problem.
+`curl -s -m 60 http://127.0.0.1:8911/api/health` and read `feeds[]`. For every feed whose status is `stale` or `missing`, record: label, ageDays / maxAgeDays, and its `fix` text verbatim. No feed is exempt: report `dailyBrief` like any other (Gabriel 2026-12-14).
 
 ## Step 8: report
-- Send NOTHING when every step is OK or an expected SKIPPED (no new CoStar file) AND Step 7 found no stale/missing feed other than the known dailyBrief one.
+- Send NOTHING when every step is OK or an expected SKIPPED (no new CoStar file) AND Step 7 found no stale/missing feed.
 - Otherwise send ONE email: write the subject and body to .txt files in a temp folder, then
   `<SEND> -To "ggoldberg@oxfordra.net" -SubjectFile "<subject.txt>" -BodyFile "<body.txt>" -BodyFormat text -DedupTaskId ora-cc-weekly-data-refresh -DedupPeriodKey <YYYY-MM-DD>`
   Subject: `ORA CC data refresh <YYYY-MM-DD> - <F> step(s) failed, <S> feed(s) stale` (plain ASCII).
