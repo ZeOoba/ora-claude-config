@@ -1340,9 +1340,9 @@ def test_send_log_is_saved_printed_and_in_json_unit():
                                            json_output=False)
     assert len(runs) == 1, runs
     a = runs[0]
-    assert a[:7] == ["powershell", "-NoProfile", "-File", prg.SEND_SCRIPT, "-To", "ggoldberg@oxfordra.net",
+    assert a[:9] == ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", prg.SEND_SCRIPT, "-To", "ggoldberg@oxfordra.net",
                      "-Subject"], a
-    assert a[7] == STRANDED_SUBJECT % (1, 1) and a[8] == "-BodyFile" and a[10:] == ["-BodyFormat", "text"], a
+    assert a[9] == STRANDED_SUBJECT % (1, 1) and a[10] == "-BodyFile" and a[12:] == ["-BodyFormat", "text"], a
     log = state["_sendLog"]
     assert len(log) == 1 and (log[0]["ok"], log[0]["rc"]) == (False, 1), log
     assert "class not registered" in log[0]["stderr"], log
