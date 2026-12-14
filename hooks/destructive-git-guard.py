@@ -16,7 +16,7 @@ work to lose:
     its residual).
   * `git switch -f|--force|--discard-changes`
   * `git reset --hard`                  -> any dirty tracked file
-  * `git clean -f` (not `-n`)           -> anything `git clean -n` would remove
+  * `git clean` that deletes (not `-n`) -> anything `git clean -n` would remove
     (ignored paths are exempt as build output, EXCEPT in the claude-home config repo and
     for any ignored path whose name is sensitive -- see _protected_ignored, audit M01)
   * `git checkout|switch <commit>` / `git reset --hard|--keep|--merge <commit>` in the
@@ -44,8 +44,9 @@ them together past PROBE_BUDGET -- the command is blocked with a "timed out, ret
 because letting it through could discard work exactly when this PC is busiest. A command
 that cannot discard work is never blocked by a timeout. The memory forms block this way only
 where local memory is at stake (the claude-home repo; found from the file system when git
-itself cannot answer). Tradeoff, accepted: a harmless `git restore <clean file>` can be
-blocked while the machine is slow.
+itself cannot answer). Tradeoff, accepted: a harmless `git restore <clean file>`, or a
+`git clean` without -f (which deletes only when clean.requireForce is off), can be blocked
+while the machine is slow.
 PROBE_BUDGET exists because a hook that outlives the harness's own hook timeout is killed and
 the command then RUNS: many slow probes must reach a decision here first. It bounds git time
 only: parsing, and the other guards that share the dispatcher's time, are not counted.
@@ -205,27 +206,84 @@ def _gitp(repo, mode, *args):
     return _git(repo, *(tuple(gflags) + tuple(args)), extra_env=env)
 
 
-_CLEAN_VALUE_OPTS = ("-e", "--exclude")
+_CLEAN_LONG_OPTS = ("dry-run", "exclude", "force", "interactive", "quiet")
 
 
-def _clean_options_only(args):
-    """`git clean` args with every pathspec dropped, keeping options and the values of
-    -e/--exclude (ignore patterns, not pathspecs). The caller adds `-- :/`."""
-    out = []
+def _clean_args(args):
+    """`git clean` arguments as git reads them: (options, pathspecs, flags), or None when git
+    refuses them (an unknown option, an exclude without a value). Long names may be
+    shortened and the last of `--x` / `--no-x` wins; flags["force"] counts (`-ff` differs).
+
+    SAFETY: `options` goes into this hook's OWN `git clean`, so it is rebuilt from fixed
+    words and never holds a typed one: only -d, -x, -X, -f and `--exclude=<value>` (one word,
+    so the value cannot act as an option). REFUTE 2026-12-14: gluing typed fragments together
+    turned `-n-force --no-d --no-d` into a real `--force`, and the probe DELETED files."""
+    paths, excludes = [], []
+    flags = {"force": 0}
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--":
-            break
-        if a in _CLEAN_VALUE_OPTS or (a.startswith("-") and not a.startswith("--")
-                                      and a.endswith("e") and "e" not in a[1:-1]):
-            out.extend(args[i:i + 2])
-            i += 2
-            continue
-        if a.startswith("-"):
-            out.append(a)
         i += 1
-    return out
+        if a in ("--", "--end-of-options"):
+            paths.extend(args[i:])
+            break
+        if a.startswith("--"):
+            name, eq, value = a[2:].partition("=")
+            no = name.startswith("no-")
+            if no:
+                name = name[3:]
+            full = next((o for o in _CLEAN_LONG_OPTS if name and o.startswith(name)), None)
+            if full is None or (eq and (no or full != "exclude")):
+                return None
+            if full == "force":
+                flags["force"] = 0 if no else flags["force"] + 1
+            elif full != "exclude":
+                flags[full] = not no
+            if full != "exclude" or no:
+                continue
+            needs_value = not eq
+        elif a.startswith("-") and len(a) > 1:
+            letters, e, value = a[1:].partition("e")  # everything after an `e` is its value
+            if letters.strip("dfinqxX"):
+                return None
+            flags["force"] += letters.count("f")
+            for letter, name in (("n", "dry-run"), ("i", "interactive"), ("d", "-d"),
+                                 ("x", "-x"), ("X", "-X")):
+                if letter in letters:
+                    flags[name] = True
+            if not e:
+                continue
+            needs_value = not value
+        else:
+            paths.append(a)
+            continue
+        if needs_value:
+            if i >= len(args):
+                return None
+            value = args[i]
+            i += 1
+        excludes.append("--exclude=" + value)
+    opts = [o for o in ("-d", "-x", "-X") if flags.get(o)] + ["-f"] * min(flags["force"], 2)
+    return opts + excludes, paths, flags
+
+
+def _clean_needs_force(repo, seg, cmd):
+    """git refuses this `git clean` without -f. False when clean.requireForce is (or may be)
+    off: a value this guard cannot read counts as off, and the dry run then decides."""
+    own = segment_config(seg)
+    if own is None or re.search(r"GIT_CONFIG|include\.path|includeif", cmd or "", re.I):
+        return False  # another config file may turn it off
+    key = _norm_key("clean.requireForce")
+    if key in own:
+        if re.search(r"[$`%]", own[key]):
+            return False  # the shell expands it
+        pre = ("-c", "clean.requireForce=" + own[key])
+    elif re.search(r"requireforce", cmd or "", re.I):
+        return False  # set earlier in this command
+    else:
+        pre = ()
+    v = _git(repo, *(pre + ("config", "--type=bool", "--get", "clean.requireForce")))
+    return not (v and v[0].strip() == "false")
 
 
 def _expand_pff(args):
@@ -317,11 +375,13 @@ def classify(sub, args):
             return ("tracked", [])
         return None
     if sub == "clean":
-        if "n" in shorts or "--dry-run" in longs:
+        parsed = _clean_args(args)
+        if parsed is None or parsed[2].get("dry-run"):
             return None
-        if "f" in shorts or "--force" in longs:
-            return ("clean", args)
-        return None
+        # Without -f git refuses, unless clean.requireForce is off (_clean_needs_force) or
+        # -i is given, whose answers can be piped in.
+        forced = parsed[2]["force"] or parsed[2].get("interactive")
+        return ("clean" if forced else "clean-unforced", args)
     return None
 
 
@@ -412,8 +472,8 @@ def _at_risk(repo, kind, spec, mode):
         # `git clean` with NO pathspec covers only the current directory and skips untracked
         # directories, so dropping the pathspecs would NARROW it; `:/` is the whole repo
         # (safe here: _UNSET_MODE clears literal mode) (REFUTE 2026-12-12, round 3).
-        opts = _clean_options_only(spec) if kind == "clean" else []
-        unseen = kind == "clean" and opts != [a for a in spec if a != "--"]
+        opts, named, _flags = (kind == "clean" and _clean_args(spec)) or ([], [], {})
+        unseen = bool(named)
         spec = opts + ["--", ":/"] if kind == "clean" else []
     if kind in ("tracked", "worktree"):
         cmd = ["status", "--porcelain", "--untracked-files=no"]
@@ -427,18 +487,15 @@ def _at_risk(repo, kind, spec, mode):
         # Restoring worktree FROM THE INDEX loses only unstaged edits: porcelain
         # column 2 (REFUTE MED: a staged-only change false-blocked).
         return [ln for ln in lines if len(ln) > 1 and ln[1] != " "]
-    # clean: dry-run the same flags with force stripped.
-    dry = []
-    for a in spec:
-        if a == "--force":
-            continue
-        if a.startswith("-") and not a.startswith("--") and "f" in a[1:]:
-            rest = a[1:].replace("f", "")
-            if rest:
-                dry.append("-" + rest)
-            continue
-        dry.append(a)
-    lines = _gitp(repo, mode, "clean", "-n", *dry)
+    # clean: the same clean as a dry run, built from fixed words (see _clean_args), with `-n`
+    # both first and last. -f stays: `-ff` also removes nested repositories. Quiet is left
+    # out, because it silences the list (2026-12-14).
+    parsed = _clean_args(spec)
+    if parsed is None:
+        return []
+    lines = _gitp(repo, mode, "clean", "-n", *(parsed[0] + ["-n", "--"] + parsed[1]))
+    # git names a nested repository that it will NOT remove; that is no loss.
+    lines = lines and [ln for ln in lines if not ln.startswith("Would skip repository ")]
     if not lines:
         return lines
     # Ignored files (build output, node_modules, logs) are not uncommitted work: drop
@@ -1563,7 +1620,7 @@ def _findings_one(cmd, cwd, dialect, mixed=False, legacy=False):
         return []
 
 
-def _reading_hits(where, sub, args, fetches, seg, pmode):
+def _reading_hits(where, sub, args, fetches, seg, pmode, cmd=""):
     """What one reading of a git command would lose in `where`: a list of `lost` lists (the
     memory form, the uncommitted-work form). Raises TimeoutExpired; every other failure is
     no information."""
@@ -1578,6 +1635,8 @@ def _reading_hits(where, sub, args, fetches, seg, pmode):
         hits.append(mem)
     try:
         c = classify(sub, list(args))
+        if c and c[0] == "clean-unforced":
+            c = None if _clean_needs_force(where, seg, cmd) else ("clean", c[1])
         lost = at_risk(where, c[0], c[1], pmode) if c else None
     except subprocess.TimeoutExpired:
         if hits:
@@ -1700,7 +1759,7 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False, bare=False):
                     readings.append(expanded)
             for rargs in readings:
                 try:
-                    found = _reading_hits(where, sub, rargs, fetches, seg, pmode)
+                    found = _reading_hits(where, sub, rargs, fetches, seg, pmode, cmd)
                 except subprocess.TimeoutExpired:
                     # Stop: more probes would only be slower. Evidence already found decides
                     # (and is the better message); otherwise the timeout does.
