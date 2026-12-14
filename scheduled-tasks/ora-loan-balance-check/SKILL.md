@@ -1,9 +1,11 @@
 ---
 name: ora-loan-balance-check
-description: Monthly (21st, 11:35 AM ET) report-only loan balance check: recomputes expected balances for six Loans External notes from documented lender terms, compares them with the Notion Loans DB, and emails differences, the 3540 LTV watch and near maturities to ggoldberg only. Never writes to Notion, the workbook or the terms file. [MODEL: UNVERIFIABLE | checked 2026-09-21]
+description: Monthly (21st, 11:35 AM ET) report-only loan balance check: recomputes expected balances for the Loans External notes from documented lender terms, compares them with the Notion Loans DB, and emails differences, the 3540 LTV watch and near maturities to ggoldberg only. Never writes to the Loans DB, the workbook or the terms file. Re-enabled 2026-12-14 (Gabriel in-turn). [MODEL: UNVERIFIABLE | checked 2026-12-14]
 ---
 
-ORA Loan Balance Check (v1.0, created 2026-09-21 at Gabriel's direction: monthly, report-only).
+CONNECTOR SCOPE: Notion only (read the Loans DB; write one Operations Hub row). Call no other connector; email goes through the Outlook COM script.
+
+ORA Loan Balance Check (v1.1, created 2026-09-21 at Gabriel's direction: monthly, report-only).
 
 PURPOSE: catch stale loan balances before anyone relies on them. On 2026-09-21 the Notion Loans DB held balances up to five payments stale (Information Lane, 3540, Red Branch, Restoration). This task recomputes what each balance SHOULD be from documented terms and reports differences. It is REPORT-ONLY: never edit a Notion loan record, the Master Workbook, or the terms file. If a difference is found, state it; Gabriel or a supervised session decides.
 
@@ -21,11 +23,11 @@ Write the rows as a JSON list [{"name":..., "balance":..., "maturity":...}] to %
 
 STEP 2 - RUN THE CALCULATOR.
 C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe C:/Users/Owner/.claude/maintenance/loan_balance_check.py --as-of <today YYYY-MM-DD> --notion-json <the json from Step 1> --html-out %TEMP%\ora-loan-balance-<YYYY-MM-DD>.html --md-out "C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\02_Outputs\<YYYY-MM-DD>_LoanBalanceCheck_Report_v01.md"
-It reads C:\Users\Owner\.claude\data\loan-terms.json (lender schedules and executed-note terms, last verified 2026-09-21). Exit 2 = unreadable input: go to the failure path in Step 5. Do NOT hand-compute or "fix" balances.
+It reads C:\Users\Owner\.claude\data\loan-terms.json (lender schedules and executed-note terms; _meta.verified_on holds the last verification date). Exit 2 = unreadable input: go to the failure path in Step 5. Do NOT hand-compute or "fix" balances.
 
 HOW TO READ THE REPORT (do not editorialize beyond this):
-- "Differences": Notion balance vs expected, tolerance $5. A difference on the Restoration Church note usually means the latest installment (due the 20th) was assumed received but not yet recorded; say so and ask Gabriel to confirm receipt. The Restoration note is a receivable; holder and payoff context is local-only (deal-figures.local.md in this task folder) - read it if present, never guess it.
-- "Watch list": (1) 3540 E. Fifth LTV on the lender's 1/2025 appraisal is above ORA's 65% per-property ceiling; Gabriel decided on 2026-09-21 to ACCEPT AND MONITOR, so report the current figure every month as informational, never as an alarm. (2) Information Lane maturity is unresolved (form Note reads "__10, 2031" vs Symetra's schedule 12/10/2030); repeat the line until the signed Note is read. (3) Any note maturing within 18 months.
+- "Differences": Notion balance vs expected, tolerance $5. A note whose share is 0 in the terms file is closed: its expected balance is 0, its "Full loan" column is history rather than money owed, and you never ask for an installment on it. Any nonzero Notion balance on it is a real difference. Context for closed notes is local-only (deal-figures.local.md in this task folder) - read it if present, never guess it.
+- "Watch list": (1) 3540 E. Fifth LTV on the lender's 1/2025 appraisal is above ORA's 65% per-property ceiling; Gabriel decided on 2026-09-21 to ACCEPT AND MONITOR, so report the current figure every month as informational, never as an alarm. (2) Any note maturing within 18 months; a closed note (share 0) can still print here with its maturity note, so report it as closed, not as an upcoming maturity.
 - "Notes": unmodeled Notion records (internal loans: Rarig, Northwood/EGFLLC, Livingston, EGFLLC-from-Oxford, Muirkirk-from-EG) are intentionally not checked; a terms file older than 120 days is flagged for re-verification.
 
 STEP 3 - EMAIL (ggoldberg@oxfordra.net ONLY, no cc, routing canon).
