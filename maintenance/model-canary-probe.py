@@ -355,7 +355,13 @@ def load_rows(jsonl_path):
 
 def sessions_for_tasks(store_json):
     """-> {task_id: [session_record, ...]} newest first, from the session store
-    that sits alongside the registry."""
+    that sits alongside the registry.
+
+    The store directory also holds non-session app-state files that share the
+    .json extension (observed: account-plugins-sent.json, mod-commands.json --
+    both JSON lists, not per-session objects). A session record is always a
+    dict; anything else there is some other app's state file, not a nested
+    session, so it is skipped rather than descended into."""
     store_dir = os.path.dirname(store_json)
     out = {}
     for p in glob.glob(os.path.join(store_dir, "*.json")):
@@ -364,6 +370,8 @@ def sessions_for_tasks(store_json):
         try:
             d = json.load(open(p, encoding="utf-8"))
         except Exception:
+            continue
+        if not isinstance(d, dict):
             continue
         tid = d.get("scheduledTaskId")
         if not tid:
