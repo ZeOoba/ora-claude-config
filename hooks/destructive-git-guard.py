@@ -1207,33 +1207,132 @@ def _shell_args(args, pwd, dialect):
     RESIDUAL (still missed): a variable set in the command itself (`D=/c/x; git checkout --
     $D/a`, a `for` loop), `$(...)`, `${V:-x}` and the other `${...}` operators, `~+`, brace
     expansion and `/tmp/...`."""
-    home = os.environ.get("HOME") or os.path.expanduser("~")  # bash's order
-
-    def bash_var(m):
-        name = m.group(1) or m.group(2)
-        val = {"HOME": home, "PWD": pwd}.get(name, os.environ.get(name))
-        return m.group(0) if val is None or (name == "PWD" and pwd is None) else val
-
     out = []
     for a in args:
-        e = a
-        if dialect == "powershell":
-            if pwd is not None:
-                e = _PS_PWD_RE.sub(lambda m: pwd, e)
-            e = os.path.expanduser(_ps_expand(e))
-        else:
-            if e == "~" or e.startswith("~/"):
-                e = home + e[1:]
-            e = _BASH_VAR_RE.sub(bash_var, e)
+        e = _expand_word(a, pwd, dialect)
         if e != a:
             e = e.replace("\\", "/")  # in a pathspec a backslash escapes the next character
         out.append(e if dialect == "powershell" else _drive_path(e))
     return out
 
 
+def _expand_word(word, pwd, dialect):
+    """`word` with `~`, `$HOME`, `$PWD` (the shell's folder `pwd`, never this hook's own
+    environment; left alone when `pwd` is None) and environment variables expanded."""
+    if dialect == "powershell":
+        if pwd is not None:
+            word = _PS_PWD_RE.sub(lambda m: pwd, word)
+        return os.path.expanduser(_ps_expand(word))
+    home = os.environ.get("HOME") or os.path.expanduser("~")  # bash's order
+
+    def bash_var(m):
+        name = m.group(1) or m.group(2)
+        if name.upper() == "PWD":  # os.environ ignores case on Windows: `$pwd` is not PWD
+            val = pwd if name == "PWD" else None
+        else:
+            val = home if name == "HOME" else os.environ.get(name)
+        return m.group(0) if val is None else val
+
+    if word == "~" or word.startswith("~/"):
+        word = home + word[1:]
+    return _BASH_VAR_RE.sub(bash_var, word)
+
+
+# A redirection operator inside a word. Longest first.
+_REDIR_OP_RE = re.compile(r"&>>|&>|<<<|<<-|<<|<>|>>|>\||>&|<&|>|<")
+_SUBST_OPEN_RE = re.compile(r"[$<>]\(|`")
+_QUOTED_TAG_RE = re.compile(r"<[^<>&()]+>$")  # `'<name>'`: a quoted placeholder or address
+_REDIR_START_RE = re.compile(r"(?:\d+|\*|\{\w+\})?(?:&>|[<>](?!\())")
+_BASH_PWD_RE = re.compile(r"\$(?:PWD(?![A-Za-z0-9_])|\{PWD\})")
+_REDIR_FD_RE = {"bash": re.compile(r"\d+|\{[A-Za-z_][A-Za-z0-9_]*\}"),
+                "powershell": re.compile(r"\d|\*")}
+
+
+def _after_substitution(text, seg, i):
+    """`text` opens a substitution that may run on through seg[i:]. (index of the next word,
+    what is glued on after its end), or None when it does not close within 32 words."""
+    depth = text.count("(") - text.count(")")
+    ticks = text.count("`")
+    k = i
+    while depth > 0 or ticks % 2:
+        if k >= len(seg) or k - i >= 32:
+            return None
+        text = seg[k]
+        k += 1
+        depth += text.count("(") - text.count(")")
+        ticks += text.count("`")
+    return k, text[max(text.rfind(")"), text.rfind("`")) + 1:]
+
+
+def _strip_redirects(seg, dialect):
+    """`seg` without its redirections, which the shell never hands to the command:
+    `> f`, `2>f`, `2>&1`, `&> f`, `< f`, `<<< w`, `{fd}> f`, `a.txt>f`, `>x>y`,
+    `> >(cmd f)`, `> log-$(date +%F)`.
+    OVER-READING: quoting is not visible here, so a quoted `'a > b'` is cut as well; this is
+    only ever probed in addition to the words as typed (_findings_one).
+    RESIDUAL (still missed): `NAME=1> f git ...`, `<in> out`, a quoted parenthesis inside a
+    substitution (`> $(echo '(')`), and a target holding a pipe, `||` or more than 32 words
+    (`> o-$(date +%F | tr - _).log`: the tokenizer splits it into two commands).
+    COST: linear in the command, by construction: every step below consumes a word or
+    shortens `rest`, and no text is joined. No git call is made here, so PROBE_BUDGET could
+    not stop a slow one (REFUTE 2026-12-13, round 2)."""
+    out = []
+    i = 0
+    n = len(seg)
+    while i < n and _ENV_ASSIGN.match(seg[i]):
+        out.append(seg[i])  # `NAME='a>' git ...`: never an argument of git
+        i += 1
+    while i < n:
+        word = seg[i]
+        i += 1
+        m = _REDIR_OP_RE.search(word)
+        if not m or _QUOTED_TAG_RE.search(word):
+            out.append(word)
+            continue
+        kept = len(out)
+        before = word[:m.start()]
+        is_fd = not before or _REDIR_FD_RE[dialect].fullmatch(before)
+        if not is_fd:
+            out.append(before)
+        rest = word[m.end():]  # the target, and whatever is glued on after it
+        bare_operator = is_fd and not rest
+        while True:
+            if _SUBST_OPEN_RE.search(rest):
+                closed = _after_substitution(rest, seg, i)
+                if closed is None:
+                    if rest.startswith((">(", "<(")):
+                        i = n  # process substitution: never an argument
+                    break  # otherwise it was quoted: one word
+                i, rest = closed
+                if not _REDIR_OP_RE.search(rest):
+                    break
+            for m in _REDIR_OP_RE.finditer(rest):
+                pass  # `>x>y`: only the last target can go on in the next word
+            if m.string is rest:
+                rest = rest[m.end():]
+            if rest or i >= n:
+                break
+            if _REDIR_START_RE.match(seg[i]):
+                if bare_operator:
+                    i += 1  # `<<< '<x>'`: a quoted target
+                else:
+                    out[kept:] = [word]  # no target: `word` was a quoted text ending in `>`
+                break
+            rest = seg[i]
+            i += 1
+            if not (_SUBST_OPEN_RE.search(rest) or _REDIR_OP_RE.search(rest)):
+                break
+    return out
+
+
+def _names_pwd(word, dialect):
+    """`word` uses the shell's current folder, `$PWD`."""
+    return (_PS_PWD_RE if dialect == "powershell" else _BASH_PWD_RE).search(word) is not None
+
+
 def _resolve_dir(p, here, dialect="bash"):
     """Real directory for a `cd`/`-C` argument, or None when it cannot be resolved.
-    Handles ~, $VARS and Git Bash /c/... paths (PowerShell: also $env:NAME and $HOME).
+    Handles ~, $VARS and Git Bash /c/... paths (PowerShell: $env:NAME, $HOME and $PWD).
     None means NO INFORMATION: callers
     must stop probing rather than fall back to a stale directory (REFUTE HIGH: an
     unresolved `cd /c/...` used to probe the OLD cwd and block on ITS state)."""
@@ -1242,16 +1341,24 @@ def _resolve_dir(p, here, dialect="bash"):
     if dialect == "powershell":
         # PowerShell expands only $env:/$HOME/~ here; it reads `/c/x` as `C:\c\x` and
         # leaves %VAR% alone (REFUTE round 3, M1).
-        p = os.path.expanduser(_ps_expand(p))
+        readings = [_expand_word(p, here, dialect)]
     else:
-        p = _drive_path(os.path.expandvars(os.path.expanduser(p)))
-    if not os.path.isabs(p):
-        if here is None:
-            return None  # relative to an unknown directory -> no information
-        p = os.path.join(here, p)
-    # An ABSOLUTE target resolves even when `here` is unknown (REFUTE round 2, N1: after a
-    # popd the guard used to skip `git -C <abs dirty> reset --hard` entirely).
-    return p if os.path.isdir(p) else None
+        # `$PWD` is `here`, never this hook's own PWD (missing or stale, 2026-12-13). The
+        # guard's older reading (`~` from USERPROFILE, `%VAR%`) is used only where the first
+        # one names no directory.
+        readings = [_drive_path(_expand_word(p, here, dialect))]
+        if not re.search(r"\$\{?PWD(?![A-Za-z0-9_])", p, re.I):
+            readings.append(_drive_path(os.path.expandvars(os.path.expanduser(p))))
+    for r in readings:
+        if not os.path.isabs(r):
+            if here is None:
+                continue  # relative to an unknown directory -> no information
+            r = os.path.join(here, r)
+        # An ABSOLUTE target resolves even when `here` is unknown (REFUTE round 2, N1: after
+        # a popd the guard used to skip `git -C <abs dirty> reset --hard` entirely).
+        if os.path.isdir(r):
+            return r
+    return None
 
 
 def _git_c_dir(seg):
@@ -1392,13 +1499,14 @@ def findings(cmd, cwd, dialects=("bash",)):
 
     ORDER (REFUTE rounds 7-9): the union-only location tracking costs (#location changes x
     #git commands) probes; a reading that runs past the HOOK timeout is killed and the
-    command runs (PROBE_BUDGET now stops the probes first). So PASS 0 is the EXACT old reading -- bash rules, mixed=False,
-    legacy=True: only `cd` moves, one directory, and once that directory is unknown it
+    command runs (PROBE_BUDGET now stops the probes first). So PASS 0 follows locations as the old guard did -- bash rules, mixed=False,
+    legacy=True: only `cd` moves, one directory (with a `$PWD` target, bases_for's two), and once that directory is unknown it
     STAYS unknown and the scan stops, as the old guard's did (round 9: resolving later
     absolute targets there let 1500 `-C` probes after a bad `cd` take 70 s) -- so it finds
-    the old guard's hits at the old guard's cost, and a hit there returns at once.
-    Every block the old guard made is therefore made in the old time (an unknown or
-    git-rejected pathspec mode costs up to four more probes per segment). Only when pass 0
+    the old guard's hits at about the old guard's cost, and a hit there returns at once.
+    Every block the old guard made is therefore made in about the old time (an unknown or
+    git-rejected pathspec mode costs up to four more probes per segment; arguments the shell
+    rewrites and redirections add readings, _shell_args and _findings_one, after the typed one). Only when pass 0
     finds nothing do the wider readings run (bash with pushd/popd, then PowerShell).
     A timed-out probe of a destructive form is a hit too (TIMED_OUT), and ends the scan.
     RESIDUAL: when pass 0 blocks, hits only a wider reading would add are not listed in
@@ -1436,10 +1544,23 @@ TIMED_OUT = ("the check timed out",)  # a hit's `lost`: unknown, not evidence
 
 
 def _findings_one(cmd, cwd, dialect, mixed=False, legacy=False):
+    """The command as typed; if that finds nothing and it holds redirections, once more
+    without them. 2026-12-13: read as arguments, `> /dev/null` made the probe fail (a path
+    outside the repository) or narrowed a `git clean`, and the command was allowed. A whole
+    second pass, so it only ever adds evidence.
+    COST: one `<` or `>` in the command doubles the probes of a command that loses
+    nothing (PROBE_BUDGET still bounds them). A line of a multi-line quoted message that
+    reads as a destructive command blocks with a redirection in it as it does without."""
     try:
-        return _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy)
+        hits = _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy)
     except Exception:
-        return []  # fail open for THIS reading only; the other reading still counts
+        hits = []  # fail open for THIS reading only; the other reading still counts
+    if hits or not re.search(r"[<>]", cmd):
+        return hits
+    try:
+        return _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy, bare=True)
+    except Exception:
+        return []
 
 
 def _reading_hits(where, sub, args, fetches, seg, pmode):
@@ -1469,7 +1590,7 @@ def _reading_hits(where, sub, args, fetches, seg, pmode):
     return hits
 
 
-def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
+def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False, bare=False):
     """Location tracking keeps a LIST of candidate directories; a git command is probed in
     every one of them.
 
@@ -1490,21 +1611,41 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
     legacy=True (findings() pass 0 only): once the candidate list is empty -- the old
     guard's "directory unknown" -- stop, exactly as the old guard did; the absolute-target
     resolution after an unknown directory (round 2, N1) is left to the wider readings. The
-    Bash tool runs only pass 0, so its decisions are the old guard's."""
+    Bash tool runs only pass 0.
+
+    bare=True: redirections are dropped first (_strip_redirects); nothing is probed when
+    that changes no segment."""
     out = []
     if dialect == "powershell":
         segs = _parse.tokenize_cmd_segments(cmd, dialect="powershell")
     else:
         segs = _parse.tokenize_cmd_segments(cmd, dialect=dialect)
+    if bare:
+        typed = segs
+        segs = [_strip_redirects(seg, dialect) for seg in typed]
+        if segs == typed:
+            return out
     heres = [cwd]
     stack = []    # candidate lists saved by pushes; a pop adds the saved list back
     fetches = []  # (sub, args) of fetch/pull segments earlier in this command (OI-409)
+
+    def bases_for(target):
+        # A `cd` is followed even when it may not have run in this shell (`false && cd x`,
+        # `cd x | cat`, `cd x &`), so `$PWD` may still be the session's folder: both count
+        # (REFUTE 2026-12-13, B2). COST: `cd clean && git -C "$PWD" reset --hard` blocks
+        # when the session's folder is dirty.
+        if target and _names_pwd(target, dialect):
+            return _union(heres, [cwd])
+        return heres
 
     def resolve_all(target, bases):
         new = []
         for base in bases or [None]:
             r = _resolve_dir(target, base, dialect)
-            if r is not None and r not in new:
+            if r is None:
+                continue
+            r = os.path.normpath(r).replace("\\", "/")  # one spelling, or `d/x/..` is probed again
+            if r not in new:
                 new.append(r)
         return new
 
@@ -1516,7 +1657,7 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
         kind, target = _cd_target(seg, dialect, mixed)
         if kind:
             if dialect != "powershell" and seg[0] == "cd":
-                heres = resolve_all(target, heres)  # HEAD semantics: unresolvable -> nothing
+                heres = resolve_all(target, bases_for(target))  # unresolvable -> nothing
             elif kind in ("cd", "push"):
                 if kind == "push":
                     stack.append(list(heres))
@@ -1541,7 +1682,7 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False):
         cdir = _git_c_dir(seg)
         wheres = []
         pwds = {}  # where -> the shell's own folder(s), which `$PWD` names (not `-C`'s)
-        for base in heres or [None]:
+        for base in bases_for(cdir) or [None]:
             w = _resolve_dir(cdir, base, dialect) if cdir else base
             if w is None:
                 continue  # unresolvable directory -> no information for that base
