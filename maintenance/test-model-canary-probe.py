@@ -320,6 +320,36 @@ with tempfile.TemporaryDirectory() as td:
     expect("missing file -> None",
            mcp_probe.read_description(os.path.join(td, "nope.md")) is None)
 
+# --------------------------------------------------------------- sessions_for_tasks
+# REAL SHAPE, 2026-12-14 crash: the store directory also holds non-session
+# app-state files that share the .json extension (account-plugins-sent.json,
+# mod-commands.json) -- both JSON LISTS, not per-session dicts. sessions_for_tasks
+# must not assume every *.json file beside scheduled-tasks.json is a dict.
+with tempfile.TemporaryDirectory() as td:
+    store_json = os.path.join(td, "scheduled-tasks.json")
+    open(store_json, "w", encoding="utf-8").write('{"scheduledTasks": []}')
+    open(os.path.join(td, "account-plugins-sent.json"), "w", encoding="utf-8").write(
+        '["plugin_a@2026-11-18T00:00:00Z"]')
+    open(os.path.join(td, "mod-commands.json"), "w", encoding="utf-8").write(
+        '[{"folder": "C:\\\\x", "rows": []}]')
+    open(os.path.join(td, "local_1.json"), "w", encoding="utf-8").write(
+        '{"scheduledTaskId": "task-a", "createdAt": "2026-01-01T00:00:00Z", '
+        '"cliSessionId": "s1"}')
+    open(os.path.join(td, "local_2.json"), "w", encoding="utf-8").write(
+        '{"scheduledTaskId": "task-a", "createdAt": "2026-02-01T00:00:00Z", '
+        '"cliSessionId": "s2"}')
+    open(os.path.join(td, "local_3.json"), "w", encoding="utf-8").write(
+        '{"cliSessionId": "s3"}')  # no scheduledTaskId -- interactive session
+
+    by_task = mcp_probe.sessions_for_tasks(store_json)
+    expect("list-typed JSON files do not crash the scan", True)
+    expect("only the real session dict with a scheduledTaskId is grouped",
+           list(by_task.keys()) == ["task-a"], str(list(by_task.keys())))
+    expect("newest session sorts first",
+           by_task["task-a"][0]["cliSessionId"] == "s2", str(by_task["task-a"]))
+    expect("both sessions for the task are kept",
+           len(by_task["task-a"]) == 2, str(by_task["task-a"]))
+
 # ------------------------------------------------------------------- report
 failed = [r for r in results if not r[0]]
 for ok, label, detail in results:
