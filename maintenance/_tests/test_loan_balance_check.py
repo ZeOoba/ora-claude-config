@@ -102,6 +102,23 @@ class Compare(unittest.TestCase):
         rb = next(r for r in f["loans"] if r["id"] == "red_branch")
         self.assertAlmostEqual(rb["expected_share"], rb["expected_full"] * 0.5, places=2)
 
+    def installment_difference(self, share):
+        """The one difference line for a made-up amortizing note whose Notion balance is wrong."""
+        loan = {"id": "sample", "notion_name": "Sample Note", "share": share, "kind": "anchor_amortizing",
+                "anchor": {"date": "2026-01-01", "principal": 1000.0}, "rate": 0.06, "payment": 100.0, "day": 1, "maturity": "2030-01-01"}
+        f = lbc.compute({"loans": [loan]}, date(2026, 1, 15), [{"name": "Sample Note", "balance": 5000.0}])
+        self.assertEqual(len(f["differences"]), 1)
+        return f["differences"][0]
+
+    def test_closed_note_difference_never_asks_for_an_installment(self):
+        line = self.installment_difference(share=0.0)
+        self.assertNotIn("installment", line)
+        self.assertIn("closed", line)
+
+    def test_open_note_difference_still_asks_for_the_installment(self):
+        for share in (0.5, 1.0):
+            self.assertIn("verify the latest installment was received", self.installment_difference(share))
+
 
 class Watch(unittest.TestCase):
     def test_3540_ltv_above_ceiling_is_on_watch_list(self):
