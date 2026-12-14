@@ -123,14 +123,6 @@
     },
     {
       "fleet": "cc",
-      "id": "ora-loan-balance-check",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
       "id": "ora-monthly-portfolio-briefing",
       "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
       "ruledBy": "Gabriel",
