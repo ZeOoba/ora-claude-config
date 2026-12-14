@@ -104,9 +104,15 @@ def compute(terms, as_of, notion_rows=None, tolerance=5.0):
                 if hit.get("balance") is not None:
                     row["diff"] = round(hit["balance"] - exp, 2)
                     if abs(row["diff"]) > tolerance:
+                        if share == 0:  # paid off: the entry is kept for history only
+                            hint = "; this loan is closed, so its Notion balance should be zero"
+                        elif loan["kind"] == "anchor_amortizing":
+                            hint = "; verify the latest installment was received"
+                        else:
+                            hint = ""
                         findings["differences"].append(
                             f"{loan['id']}: Notion balance ${hit['balance']:,.2f} vs expected ${exp:,.2f} ({'ORA share' if share != 1 else 'full loan'}) as of {as_of}: difference ${row['diff']:+,.2f}"
-                            + ("; verify the latest installment was received" if loan["kind"] == "anchor_amortizing" else ""))
+                            + hint)
                 if loan.get("maturity") and hit.get("maturity") and str(hit["maturity"])[:10] != loan["maturity"]:
                     findings["differences"].append(f"{loan['id']}: Notion maturity {str(hit['maturity'])[:10]} vs documented {loan['maturity']}.")
         findings["loans"].append(row)
