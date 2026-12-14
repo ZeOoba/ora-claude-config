@@ -178,10 +178,14 @@ a false alarm into the fleet — and invite someone to "fix" it by removing the 
 
 ### Fail-open, by design
 
-A corrupt/unreadable state file, an untakeable lock, or any internal error yields
+A corrupt/unreadable/empty/deleted state file, an untakeable lock, or any internal error yields
 `PROCEED` with the problem in `stateFileError`. Surface that string in the run summary:
 because the guard fails open, a degraded Layer 1 looks exactly like a normal run, and
 that string is the only early warning.
+
+A deleted file is recognised by its marker, `<state file>.seen`, which the guard writes beside
+the state file on every first save. Delete or move both and the next run looks like a first run
+again, so do that only to reset or retire a task on purpose.
 
 ### `--force`
 
