@@ -35,6 +35,9 @@ Contract under test:
 
 Stdlib only. ASCII-only. Windows (`python`). Run: python test-block-sentinel.py
 """
+import atexit
+import shutil
+import importlib.util
 import json
 import os
 import subprocess
@@ -68,10 +71,10 @@ def check(name, cond, detail=""):
 
 
 def tmp_state():
-    fd, path = tempfile.mkstemp(suffix=".json", prefix="sentinel-test-")
-    os.close(fd)
-    os.remove(path)  # want the path, not the file -- virgin state
-    return path
+    # Own folder per call, removed at exit: the sentinel also writes sidecars (.seen) there.
+    folder = tempfile.mkdtemp(prefix="sentinel-test-")
+    atexit.register(shutil.rmtree, folder, True)
+    return os.path.join(folder, "state.json")  # the path, not the file -- virgin state
 
 
 def write_state(path, obj):
@@ -292,6 +295,57 @@ def test_empty_state_fails_open_loudly():
     check("missing file is still a clean first run",
           rc == 0 and out.get("stateFileError") is None, "got %s (%s)" % (rc, out))
     os.remove(st)
+
+
+def test_deleted_state_fails_open_loudly():
+    """A state file that was written before and is now gone is loss, not a first run."""
+    print("\ntest_deleted_state_fails_open_loudly")
+    st = tmp_state()
+    rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r1"], st)
+    check("real first run is clean", rc == 0 and out.get("stateFileError") is None, str(out))
+    os.remove(st)
+    rc, out = run(["status", "--task", "t", "--block", "blockB"], st)
+    check("status reports the loss", "missing" in (out.get("stateFileError") or ""), str(out))
+    check("status still writes nothing", not os.path.exists(st), "status wrote a file")
+    rc, out = run(["complete", "--task", "t", "--block", "blockB", "--run-id", "r1"], st)
+    check("complete: still refused (12), loss reported",
+          rc == 12 and "missing" in (out.get("stateFileError") or ""), "got %s (%s)" % (rc, out))
+    rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r2"], st)
+    check("claim: exit 0 (fail open)", rc == 0 and out.get("persisted") is True, "got %s (%s)" % (rc, out))
+    check("claim: loss reported", "missing" in (out.get("stateFileError") or ""), str(out))
+    rc, out = run(["complete", "--task", "t", "--block", "blockB", "--run-id", "r2"], st)
+    check("reported once, then clean", rc == 0 and out.get("stateFileError") is None,
+          "got %s (%s)" % (rc, out))
+
+    # Another run's first save can land between the state check and the marker check.
+    spec = importlib.util.spec_from_file_location("block_sentinel", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    st = tmp_state()
+    real_exists, calls = os.path.exists, []
+
+    def exists(p):
+        calls.append(p)
+        if len(calls) == 1:
+            mod.save_state(st, {"k": {}})  # lands just after the reader saw no file
+            return False
+        return real_exists(p)
+
+    os.path.exists = exists
+    try:
+        got = mod.load_state(st)
+    finally:
+        os.path.exists = real_exists
+    check("first save racing a reader is not a loss", got == ({"k": {}}, None), str(got))
+
+    # A state file from before the marker existed gets one on its next save.
+    st = tmp_state()
+    write_state(st, {et_today(): {}})
+    rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r"], st)
+    check("existing file: clean claim", rc == 0 and out.get("stateFileError") is None, str(out))
+    os.remove(st)
+    rc, out = run(["claim", "--task", "t", "--block", "blockB", "--run-id", "r"], st)
+    check("existing file: later loss reported", "missing" in (out.get("stateFileError") or ""), str(out))
 
 
 def test_status_is_read_only():
@@ -866,6 +920,7 @@ if __name__ == "__main__":
     test_force_overrides_complete()
     test_corrupt_state_fails_open()
     test_empty_state_fails_open_loudly()
+    test_deleted_state_fails_open_loudly()
     test_status_is_read_only()
     test_old_dates_pruned()
     test_et_date_at_utc_boundary_is_deterministic()
