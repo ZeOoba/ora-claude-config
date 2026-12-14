@@ -11,7 +11,15 @@ PURPOSE: the public chat on oxfordra.net went down when its AI model was retired
 
 LIMITS: read-only. Never edit, build or deploy the website, never change Netlify settings, never try to fix the chat. Only fires while the desktop app is open; a missed day is expected, not a defect. Never invent a result: report only what the script printed.
 
-STEP 1. Run `date '+%A %Y-%m-%d'` once. Use that date everywhere below as RUN_DATE (the YYYY-MM-DD part).
+STEP 1. Run `date '+%A %Y-%m-%d'` once. Use that date everywhere below as RUN_DATE (the YYYY-MM-DD part). Then make the double-fire claim (a catch-up burst can fire this task twice). Make up one run id, e.g. `chat-` plus the current UTC time, and use it for <run_id> here and in Step 4:
+
+```bash
+"C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe" C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --task ora-chat-health-check --block main --run-id <run_id> --ttl-min 30
+```
+
+- Exit 0: proceed to Step 2.
+- Exit 10 (already checked today) or 11 (another run is live): stop. Send nothing, call neither `complete` nor `fail`, and end with "already checked today" or "another run is live".
+- Any other exit: the guard itself is broken. Do NOT skip the check: proceed to Step 2, skip the close in Step 4, and say the guard failed in the summary. The email has its own duplicate protection.
 
 STEP 2. Run this block exactly as written, as its own Bash call with timeout 600000. It tries up to 3 times, 60 seconds apart, and takes up to about 7 minutes when the chat is down. Do not add anything else to this command, in particular no email address.
 
@@ -79,10 +87,16 @@ STEP 3. Act on the VERDICT line only:
 
 Email: write the plain-text body to `C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/RUN_DATE.txt` with the Write tool, then run, as its own Bash call:
 
-`powershell -NoProfile -File C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA website chat check FAILED RUN_DATE" -BodyFile "C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/RUN_DATE.txt" -BodyFormat text -DedupTaskId ora-chat-health-check -DedupPeriodKey RUN_DATE`
+```bash
+powershell -NoProfile -File C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA website chat check FAILED RUN_DATE" -BodyFile "C:/Users/Owner/.claude/scheduled-tasks/ora-chat-health-check/_runs/RUN_DATE.txt" -BodyFormat text -DedupTaskId ora-chat-health-check -DedupPeriodKey RUN_DATE
+```
 
 Body, in plain words: the chat on oxfordra.net did not answer correctly in 3 tries on RUN_DATE; the attempt lines verbatim; then "Likely causes: the AI model was retired or renamed (an upstream_error with status 404 was the 2026-11-30 outage), the Anthropic key or billing, or a bad deploy. If the attempts say the answer does not name both core markets, the website's market wording may simply have changed and this check needs updating. Next step: open a Claude Code session and say 'the website chat is down', and paste this email. Any production fix needs your go-ahead."
 
 Email rules: Outlook COM through that script is the SOLE send path. TO ggoldberg@oxfordra.net ONLY, no cc, never any other recipient. With the dedup flags the script already retries exit 2 and 4 once itself, so do not retry any exit code. On a non-zero exit, state it loudly in the run summary with the code (exit 6 means the send state is unknown) and finish the run.
 
-STEP 4. End with a one-line summary: RUN_DATE, the verdict, how many attempts, and whether an email was sent (with the send exit code). No Notion page, no event-log entry, no tracker item. If something needs a decision, list it under QUESTIONS FOR GABRIEL; otherwise omit that heading.
+STEP 4. Close the claim, only if Step 1 exited 0. Use the same python path, script and `--task ora-chat-health-check --block main --run-id <run_id>` as the claim:
+- PASS, or an email sent (send exit 0): `block-sentinel.py complete`.
+- PC-OFFLINE, RATE-LIMITED, or a send that exited non-zero: `block-sentinel.py fail` with `--error "<short reason>"`, so a later run the same day can check again.
+
+Then end with a one-line summary: RUN_DATE, the verdict, how many attempts, and whether an email was sent (with the send exit code). No Notion page, no event-log entry, no tracker item. If something needs a decision, list it under QUESTIONS FOR GABRIEL; otherwise omit that heading.
