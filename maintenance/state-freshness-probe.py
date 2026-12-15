@@ -165,8 +165,9 @@ PAUSE_INDEPENDENT = frozenset({
     "fleet-deadman.start.log",      # ORA Fleet Dead-Man START breadcrumbs (merge-gate R5)
     "push-fleet-heartbeat.start.log",  # ORA Fleet Heartbeat Push START breadcrumbs
     # NOT fleet-heartbeat.json (merge-gate R9): the watched ~/.claude copy is written by the
-    # weekly CC ora-task-integrity-guard STEP 1.5; the Windows Heartbeat Push emits into the
-    # main-checkout worktree's copy instead. It takes the 192h default and is pause-explainable.
+    # weekly CC ora-task-integrity-guard STEP 1.5. (Until push-fleet-heartbeat.ps1 v3.4, 2026-12-14,
+    # the Windows Heartbeat Push also wrote the main-checkout worktree's copy; it now writes none.)
+    # It takes the 192h default and is pause-explainable.
     # Merge-gate R6: the full set, enumerated from the live ORA* Windows tasks and their
     # scripts -- the earlier hand-kept list missed these three producers.
     "phantom-dispatch.log",         # phantom-dispatch-probe.py via ORA Fleet Dead-Man (daily)

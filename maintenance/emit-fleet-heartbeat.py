@@ -30,7 +30,8 @@ credentials. test-emit-fleet-heartbeat.py enforces this.
 Fail-open: a heartbeat problem is reported on stdout/exit code but never raises
 past main(); invoked as its own process it can never break a probe's primary job.
 Run it right after registry-membership-probe.py wherever that probe runs
-(daily-setup-audit-prompt.md STEP 1 block), and from push-fleet-heartbeat.ps1.
+(daily-setup-audit-prompt.md STEP 1 block). push-fleet-heartbeat.ps1 ran it too until v3.4
+(2026-12-14); it no longer does, and publish-fleet-heartbeat.py builds its payload in memory.
 
 Exit 0 = heartbeat written. Exit 1 = emission failed (heartbeat may be stale --
 the GitHub Action will alarm if this persists >24h; that is the design working).
