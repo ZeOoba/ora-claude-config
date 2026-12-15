@@ -11,6 +11,7 @@ work to lose:
     `GIT_ICASE_PATHSPECS=1 git ...`, glob/noglob/literal); a variable named literally
     elsewhere in the command makes the mode unknown and the whole repo is probed instead
     (see pathspec_mode, incl. its residual for obfuscated names).
+    A Bash comment is not part of the command (see _drop_comments).
     Paths are probed as typed AND as the shell hands them to git: `/c/x` (Git Bash makes it
     `C:/x`), `~`, `$HOME`, `$PWD` and variables this hook can see (see _shell_args, incl.
     its residual).
@@ -58,6 +59,7 @@ OVERRIDE: allow-destructive-git, 60 min, multi-use.
 
 Stdlib only. ASCII-only. Windows (`python`).
 """
+import bisect
 import json
 import os
 import re
@@ -1382,6 +1384,65 @@ def _strip_redirects(seg, dialect):
     return out
 
 
+# What matters to a Bash comment, per quote state: an escaped character (with any `#` glued to
+# it, which is then inside a word), a quote, and a `#` that begins a word.
+_COMMENT_SCAN = {None: re.compile(r"""\\.\#*|\$'|['"]|(?<![^ \t;&|(])\#"""),
+                 "'": re.compile(r"'"),
+                 '"': re.compile(r"""\\.|\""""),
+                 "$'": re.compile(r"\\.|'")}
+
+
+def _drop_comments(cmd):
+    """`cmd` without its Bash comments (an unquoted `#` that begins a word, to the end of that
+    line). Read from the text, because the tokenizer's words no longer show quoting. The
+    blank before the `#` stays, and heredoc bodies are copied as they are: only the first
+    heredoc of a line is known, as in git_commit_parse.tokenize_cmd_segments.
+    OVER-READING: a `#` after a blank inside `${x/ #/}`, or in quotes nested in a quoted
+    `"$(...)"`, is cut as well, and so is a comment-like line in the body of a second heredoc
+    on one line (`cat <<A <<B`); this is only ever probed in addition to the command as typed
+    (_findings_one), so it can block more, never less.
+    RESIDUAL (still missed): a comment inside a quoted `"$(...)"`, or on a line that a wrongly
+    read quote (a second heredoc's body, an unclosed quote) seems to run into."""
+    lines = cmd.splitlines()
+    out = []
+    state = None
+    index = None
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        opened, pos = state, 0
+        while True:
+            m = _COMMENT_SCAN[state].search(line, pos)
+            if not m:
+                break
+            pos = m.end()
+            if m.group() == "#":
+                line = line[:m.start()]
+                break
+            if not m.group().startswith("\\"):
+                state = None if state else m.group()
+        out.append(line)
+        m = _parse._HEREDOC_MARKER_RE.search(line)
+        if not m:
+            continue
+        before = line[:m.start()]
+        if (_parse._scan_quote_state(before, None if opened == "$'" else opened) is not None
+                and not _parse._in_open_subshell_or_backtick(before)):
+            continue  # `<<WORD` inside quotes is text
+        if index is None:  # line -> where it occurs; finding a terminator stays linear
+            index = ({}, {})
+            for k, text in enumerate(lines):
+                index[0].setdefault(text, []).append(k)
+                index[1].setdefault(text.lstrip("\t"), []).append(k)
+        where = index[1 if m.group(1) else 0].get(m.group(3), [])
+        k = bisect.bisect_left(where, i)
+        if k < len(where):
+            out.extend(lines[i:where[k] + 1])
+            i = where[k] + 1
+    return "\n".join(out)
+
+
 def _names_pwd(word, dialect):
     """`word` uses the shell's current folder, `$PWD`."""
     return (_PS_PWD_RE if dialect == "powershell" else _BASH_PWD_RE).search(word) is not None
@@ -1563,8 +1624,8 @@ def findings(cmd, cwd, dialects=("bash",)):
     the old guard's hits at about the old guard's cost, and a hit there returns at once.
     Every block the old guard made is therefore made in about the old time (an unknown or
     git-rejected pathspec mode costs up to four more probes per segment; arguments the shell
-    rewrites and redirections add readings, _shell_args and _findings_one, after the typed one). Only when pass 0
-    finds nothing do the wider readings run (bash with pushd/popd, then PowerShell).
+    rewrites, redirections and comments add readings, _shell_args and _findings_one, after the
+    typed one). Only when pass 0 finds nothing do the wider readings run (bash with pushd/popd, then PowerShell).
     A timed-out probe of a destructive form is a hit too (TIMED_OUT), and ends the scan.
     RESIDUAL: when pass 0 blocks, hits only a wider reading would add are not listed in
     the block message (the decision is the same; the message is not exhaustive)."""
@@ -1602,22 +1663,36 @@ TIMED_OUT = ("the check timed out",)  # a hit's `lost`: unknown, not evidence
 
 def _findings_one(cmd, cwd, dialect, mixed=False, legacy=False):
     """The command as typed; if that finds nothing and it holds redirections, once more
-    without them. 2026-12-13: read as arguments, `> /dev/null` made the probe fail (a path
-    outside the repository) or narrowed a `git clean`, and the command was allowed. A whole
+    without them; then (bash) both again without its comments.
+    2026-12-13: read as arguments, `> /dev/null` made the probe fail (a path outside the repository) or narrowed a `git clean`, and the command was allowed. A whole
     second pass, so it only ever adds evidence.
+    2026-12-14: `git clean -fd # tidy up` was allowed in the same way, and the words of a
+    comment could also act as options (`git restore a.txt # not --staged`). COST: a comment
+    behind a git command or `cd` doubles the probes when nothing is lost, and so does one that
+    names a git command or `cd` after `&&`, `||`, `;` or `|` standing as a word of its own
+    (`# then cd x && git log`): the parse lib reads that as a command, and the typed reading
+    then follows the comment's `cd` too. Other comments add none. A comment that names a
+    dirty path still blocks, as before.
     COST: one `<` or `>` in the command doubles the probes of a command that loses
     nothing (PROBE_BUDGET still bounds them). A line of a multi-line quoted message that
     reads as a destructive command blocks with a redirection in it as it does without."""
-    try:
-        hits = _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy)
-    except Exception:
-        hits = []  # fail open for THIS reading only; the other reading still counts
-    if hits or not re.search(r"[<>]", cmd):
-        return hits
-    try:
-        return _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy, bare=True)
-    except Exception:
-        return []
+    readings = [(cmd, None)]
+    if dialect == "bash" and "#" in cmd:
+        try:
+            readings.append((_drop_comments(cmd), cmd))
+        except Exception:
+            pass  # the command as typed still counts
+    for text, typed in readings:
+        for bare in (False, True):
+            if bare and not re.search(r"[<>]", text):
+                continue
+            try:
+                hits = _findings_one_unguarded(text, cwd, dialect, mixed, legacy, bare, typed)
+            except Exception:
+                hits = []  # fail open for THIS reading only; the other readings still count
+            if hits:
+                return hits
+    return []
 
 
 def _reading_hits(where, sub, args, fetches, seg, pmode, cmd=""):
@@ -1649,7 +1724,7 @@ def _reading_hits(where, sub, args, fetches, seg, pmode, cmd=""):
     return hits
 
 
-def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False, bare=False):
+def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False, bare=False, commented=None):
     """Location tracking keeps a LIST of candidate directories; a git command is probed in
     every one of them.
 
@@ -1673,12 +1748,21 @@ def _findings_one_unguarded(cmd, cwd, dialect, mixed, legacy=False, bare=False):
     Bash tool runs only pass 0.
 
     bare=True: redirections are dropped first (_strip_redirects); nothing is probed when
-    that changes no segment."""
+    that changes no segment.
+
+    commented: the command `cmd` was before its comments were dropped (_drop_comments);
+    nothing is probed when that changed no git command and no location change."""
     out = []
     if dialect == "powershell":
         segs = _parse.tokenize_cmd_segments(cmd, dialect="powershell")
     else:
         segs = _parse.tokenize_cmd_segments(cmd, dialect=dialect)
+    if commented is not None:
+        def acted_on(ss):  # what the loop below reads: location changes and git commands
+            return [s for s in ss if s and (_cd_target(s, dialect, mixed)[0]
+                                            or _parse._segment_git_subcommand_and_args(s))]
+        if acted_on(segs) == acted_on(_parse.tokenize_cmd_segments(commented, dialect=dialect)):
+            return out
     if bare:
         typed = segs
         segs = [_strip_redirects(seg, dialect) for seg in typed]

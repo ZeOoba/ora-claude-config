@@ -2,8 +2,9 @@
 
 The guard finds what a clean would delete from a dry run. `-q` silences that dry run, so
 `git clean -fdq` was never blocked; and with clean.requireForce=false git deletes without
-`-f`, which the guard took for a refusal (Gabriel 2026-12-14). Uses the helpers of
-test-destructive-git-guard.py.
+`-f`, which the guard took for a refusal (Gabriel 2026-12-14). Also a trailing Bash
+comment, whose words were read as paths and options (`git clean -fd # tidy up`), for clean,
+checkout, restore, reset and switch alike. Uses the helpers of test-destructive-git-guard.py.
 """
 import importlib.util, os, random, re, shutil, sys, tempfile
 
@@ -13,6 +14,8 @@ _base = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_base)
 FAILS, GUARD = _base.FAILS, _base.GUARD
 git, check, slow_check, _is = _base.git, _base.check, _base.slow_check, _base._is
+dirty = _base.dirty
+import time
 
 NOFORCE = "git -c clean.requireForce=false "
 
@@ -150,6 +153,149 @@ def clean_checks():
         shutil.rmtree(home, ignore_errors=True)
 
 
+def comment_checks():
+    """Bash drops a comment, so its words are not paths or options of git. Read as paths they
+    matched nothing: `git clean -fd # tidy up` was allowed (2026-12-14)."""
+    home = tempfile.mkdtemp(prefix="dgg-clean-c-").replace("\\", "/")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_CONFIG")}
+    env.update(HOME=home, USERPROFILE=home)
+    try:
+        d = repo(home + "/repo")
+        empty = repo(home + "/empty")
+        os.rmdir(empty + "/sub")
+        write(d, "new.txt")
+        write(d, "sub", "n.txt")
+        message = "git commit -m \"$(cat <<'EOF'\nfix: don't \"lose\" it\n\n# Why\nEOF\n)\""
+        for c in ("git clean -fd # tidy up", "git clean -fd #tidy", "git clean -fd\t# tidy",
+                  "git clean -fd #", "git clean -fdq # tidy up", "git clean -fd sub # tidy up",
+                  "git clean -fd 'sub' # don't keep", "git clean -fd # not -n, really delete",
+                  "git clean -fd # > log", "git clean -fd > /dev/null # tidy",
+                  "git clean -fd # tidy > /dev/null", "git clean -fd # -e new.txt -e sub",
+                  "git clean -fd # a; b && c", "git status # look\ngit clean -fd # tidy",
+                  "# it's only a note\ngit clean -fd # tidy", "git clean -fd -e \\\\ # tidy",
+                  "git clean -fd -e 'a # b' # tidy", "git clean -fd -e \"it's #1\" # tidy",
+                  "echo $'it\\'s #1'; git clean -fd # tidy", "git clean -fd -e a#b # tidy",
+                  "git clean -fd -e \\#b # tidy", "git clean -fd -e a\\ #b # tidy",
+                  "echo 'two\nlines'\ngit clean -fd # tidy", NOFORCE + "clean -d # tidy",
+                  "cat <<'EOF'\nit's\nEOF\ngit clean -fd # tidy",
+                  message + " ; git clean -fd # tidy up", message + "\ngit clean -fd # tidy up",
+                  "git status # see <<EOF\ngit clean -fd # tidy\nEOF"):
+            check("comment: " + c, c, d, True, env=env)
+            check("comment, nothing to lose: " + c, c, empty, False, env=env)
+        check("comment: both paths", "git clean -fd # tidy up", d, True, ("script", "dispatcher"),
+              env=env)
+        slow_check("comment, PowerShell", "git clean -fd # tidy up", d, "block",
+                   slow=lambda a: False, tool="PowerShell", env={"HOME": home})
+        slow_check("comment, timeout", "git clean -fd # tidy up", d, "timeout", slow=_is("clean"),
+                   env={"HOME": home})
+        # Not comments: the words still narrow the clean.
+        for c in ("git clean -fd a#b", "git clean -fd '#x' keep", "git clean -fd \"#x\"",
+                  "git clean -fd \\#x", "git clean -fd nothing\\ #x", "git clean -fd 'a #x'",
+                  "git clean -fd \"a #x\"", "git clean -fd $'a\\' #x'", "git clean -fd ''#x",
+                  "git clean -nd # tidy", "git clean -fd -n # tidy", "git status # git clean -fd",
+                  "# git clean -fd", "#; git clean -fd", "git status # x; git clean -fd",
+                  "git clean -fd nothing-here # tidy", "git clean -d # -f",
+                  "git commit -m 'two\n\ngit clean -fd # tidy up\n'",
+                  "cat <<'EOF'\ngit clean -fd # tidy up\nEOF",
+                  "cat <<'EOF'\nEOF # not the end\ngit clean -fd\nEOF"):
+            check("not a loss: " + c, c, d, False, env=env)
+        # Files really named like a comment, or holding a `#`, are still probed.
+        for name, words in (("#x", ("'#x'", "\"#x\"", "\\#x")), ("a#b", ("a#b", "'a#b'")),
+                            ("a #b", ("'a #b'", "a\\ #b"))):
+            for w in words:
+                check("no such file: " + w, "git clean -f " + w, d, False, env=env)
+            write(d, name)
+            for w in words:
+                check("a real file: " + w, "git clean -f " + w, d, True, env=env)
+                check("a real file, then a comment: " + w, "git clean -f " + w + " # tidy", d,
+                      True, env=env)
+            os.remove(d + "/" + name)
+        # The line after a comment is a command of its own.
+        for c in ("git status # note\ngit clean -fd", "git status # don't\ngit clean -fd",
+                  "git status # note \\\ngit clean -fd", "# note\r\ngit clean -fd"):
+            check("next line: " + c, c, d, True, env=env)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def tracked_comment_checks():
+    """A trailing Bash comment is not part of the command (2026-12-14): its words must not
+    hide a checkout, restore, reset or switch, whether read as paths or as options."""
+    home = tempfile.mkdtemp(prefix="dgg-comment-").replace("\\", "/")
+    d = home + "/repo"
+    os.makedirs(d)
+    git(d, "init", "-q", "-b", "main")
+    git(d, "config", "user.email", "t@example.com")
+    git(d, "config", "user.name", "t")
+    git(d, "config", "core.autocrlf", "false")
+    for n in ("a.txt", "b.txt", "#x"):
+        with open(os.path.join(d, n), "w") as f:
+            f.write("v1\n")
+    git(d, "add", "-A")
+    git(d, "commit", "-qm", "init")
+    env = dict(os.environ, HOME=home, USERPROFILE=home, DGG_REPO=d)
+    try:
+        dirty(d)
+        for note in ("# note", "# don't", "# not -b, --staged or -p", "# > log", "# ../out"):
+            for c in ("git checkout -- a.txt ", "git checkout a.txt ", "git checkout . ",
+                      "git checkout HEAD -- 'a.txt' ", "git checkout -f ", "git restore a.txt ",
+                      "git restore 'a.txt' ", "git reset --hard ", "git switch -f main ",
+                      "git checkout -- $DGG_REPO/a.txt "):
+                slow_check("comment: " + c + note, c + note, d, "block", slow=lambda a: False,
+                           env={"HOME": home, "USERPROFILE": home, "DGG_REPO": d})
+        for c in ("git checkout -- b.txt # note", "git restore --staged a.txt # note",
+                  "git checkout main # note", "git reset a.txt # note", "git checkout -b x # note"):
+            check("comment, harmless: " + c, c, d, False, env=env)
+        check("command after a comment line", "git status # note\ngit checkout -- a.txt", d, True,
+              env=env)
+        git(d, "checkout", "-q", "--", "a.txt")
+        dirty(d, "#x")
+        for w in ("'#x'", "\"#x\"", "\\#x"):
+            check("a file named #x: " + w, "git checkout -- " + w, d, True, env=env)
+            check("a file named #x, then a comment: " + w, "git restore " + w + " # note", d, True,
+                  env=env)
+        check("#x as a comment", "git checkout -- a.txt #x", d, True, env=env)  # as before
+        comment_cost(d)
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+
+def comment_cost(d):
+    """Comments that change no git command add no git calls; dropping them is linear."""
+    import importlib.util as iu
+    spec = iu.spec_from_file_location("dgg_comment", GUARD)
+    m = iu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    calls = []
+    real = m._run
+    m._run = lambda *a, **k: calls.append(1) or real(*a, **k)
+
+    def count(cmd):
+        del calls[:]
+        m.findings(cmd, d)
+        return len(calls)
+
+    one = count("git checkout -- b.txt")
+    for cmd in ("# it's a note; see below\ngit checkout -- b.txt\n# done",
+                "# don't; x && y | z\ngit checkout -- b.txt", "echo hi # x\ngit checkout -- b.txt",
+                "git checkout -- b.txt\necho done # x"):
+        if count(cmd) != one:
+            FAILS.append("comments away from git add git calls: %r" % cmd)
+    if count("git checkout -- b.txt # x") > 2 * one:
+        FAILS.append("a comment behind a git command more than doubles the git calls")
+    drop = getattr(m, "_drop_comments", None)
+    if drop is None:
+        FAILS.append("_drop_comments is missing")
+        return
+    for label, text in (("hashes", "a " + "# " * 50000), ("glued", "a" + "#" * 100000),
+                        ("quotes", "' #\" " * 30000), ("lines", "a # b\n" * 30000),
+                        ("backslashes", "\\ # " * 30000), ("markers", "cat <<A # x\n" * 1500)):
+        start = time.time()
+        drop(text)
+        if time.time() - start > 5:
+            FAILS.append("_drop_comments is slow on %s: %.1f s" % (label, time.time() - start))
+
+
 def probe_checks():
     """The guard's own `git clean` must never be able to delete (see _clean_args). The
     command it WOULD run is recorded, not run: fixed options only, `-n` first and last."""
@@ -188,6 +334,8 @@ def probe_checks():
 def main():
     probe_checks()
     clean_checks()
+    comment_checks()
+    tracked_comment_checks()
     if FAILS:
         print("FAIL (%d):" % len(FAILS))
         for f in FAILS:
