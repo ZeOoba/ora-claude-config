@@ -1,4 +1,4 @@
-# ORA Fleet Heartbeat + Pending-Work Push -- local pulse leg of the EXTERNAL cross-fleet dead-man (v3.2 2026-09-23)
+# ORA Fleet Heartbeat + Pending-Work Push -- local pulse leg of the EXTERNAL cross-fleet dead-man (v3.4 2026-12-14)
 # ----------------------------------------------------------------------------------
 # WHY v1.0 (2026-07-09): Task 6 (DEADMAN_APPROACH=GITHUB-ACTION, Gabriel-ratified). The
 # GitHub Action .github/workflows/fleet-deadman.yml checks a copy of the heartbeat on GitHub
@@ -63,6 +63,16 @@
 # step-1 reconcile (now Invoke-MainReconcile) runs once more -- merge, never rebase -- and the
 # push is retried ONCE. Any other failure, a second loss, or an unclean reconcile fails loud
 # as before. A failed fetch is now its own outcome instead of a silent stale ff-only.
+#
+# WHY v3.4 (2026-12-14): the backup push failed on all three logged runs after its last success
+# (2026-12-08 00:56Z): 12-08, 12-13 and 12-14. Each run regenerated fleet-heartbeat.json, committed
+# it to main, and then had to carry that one file through the full pre-push suite (~204 tests)
+# during the morning catch-up burst: 12 failures on 12-08 and on 12-13 (mostly the same timeouts,
+# plus two tests that failed twice), 1 timeout on 12-14. Nothing reads main's copy: the Action
+# reads the deadman-heartbeat branch, published first (v3.0), and the publisher builds its own
+# payload. So this script no longer emits or commits a heartbeat, and it skips the push when the
+# only difference from origin/main is that file (Test-WorthPushing). Real work still goes through
+# the unchanged gate, and a git error there means push, never a silent skip.
 #
 # Backup step is Fail-OPEN: any internal error, or any real merge conflict, -> log and carry
 # on (a stuck merge is exactly what a human session must resolve); only the heartbeat publish
@@ -146,9 +156,9 @@ function Write-BackupPushOk {
 # Scheduler catch-ups at wake exit 0xC000013A within ~45s) leaves that ONE file staged or
 # modified; from then on every step-1 merge is refused ("local changes ... would be
 # overwritten", seen 2026-10-07), so no later run ever reaches the emit, commit or push and the
-# backup goes stale for good. Step 2 regenerates this file every run, so a STALE uncommitted
-# copy is worthless. Restore ONLY that path from HEAD, and only once it has sat dirty longer
-# than $minAgeMinutes: a younger change may belong to a sibling run that is mid-flight (the daily
+# backup goes stale for good. Until v3.4 step 2 regenerated this file every run; now nothing writes
+# it here, so a STALE uncommitted copy is worthless either way. Restore ONLY that path from HEAD, and
+# only once it has sat dirty longer than $minAgeMinutes: a younger change may belong to a sibling run that is mid-flight (the daily
 # task and the integrity guard's script 3 can overlap). Pathspec-scoped: other staged work,
 # untracked files and every other path are never touched; an untracked or unmerged heartbeat
 # path is not ours to discard. Returns 'clean', 'fresh', 'cleared' or 'restore-failed'; never
@@ -236,6 +246,15 @@ function Test-PushRaceRejection($lines) {
                   $text -match '\[rejected\].*\((fetch first|non-fast-forward)\)')
 }
 
+# True if the tree differs from origin/main in anything other than the heartbeat copy (v3.4). Call
+# after a clean reconcile, so the two-dot tree diff is exactly the pending content. Fail-safe: if
+# git cannot answer, return $true and let the push and its gate decide.
+function Test-WorthPushing($repo, $hbPath) {
+    $files = @(git -C $repo diff --name-only --no-renames origin/main HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0) { return $true }
+    return (@($files | Where-Object { $_ -and $_ -cne $hbPath }).Count -gt 0)
+}
+
 # v3.0 (OI-323): publish the heartbeat FIRST, on its own path. It goes to the dedicated
 # deadman-heartbeat branch through the GitHub API, so it no longer waits on the reconcile,
 # the ~12-min pre-push gate or a race with main below. This is the ONLY result that sets the
@@ -286,14 +305,8 @@ try {
     }
     Log ("using main worktree: " + $repo)
 
-    # 1) Reconcile FIRST, on a clean tree -- BEFORE the heartbeat emit in step 2
-    #    below dirties the working copy, so a real merge here never has to
-    #    contend with an uncommitted change to the exact file this script is
-    #    about to write (v2.0: this ordering swap is deliberate -- doing the
-    #    reconcile after the emit, as v1.0 effectively did by only ever
-    #    attempting --ff-only post-emit, risks "would be overwritten by merge"
-    #    on heartbeat.json specifically, since that file is the one both this
-    #    script's local run AND a prior day's already-pushed commit both touch).
+    # 1) Reconcile FIRST. (Until v3.4 this had to run before step 2 dirtied the tree with a fresh
+    #    heartbeat; nothing below writes to the tree any more.)
     #    ff-only first (the common case per the 2026-08-04 fix: 6 of 8 historical
     #    failures were pure races, not real conflicts) -- only on ff-only failure
     #    (true two-sided divergence) do we attempt one real merge, and ANY
@@ -323,35 +336,10 @@ try {
         exit $pubExit
     }
 
-    # 2) Refresh the heartbeat (full interpreter path first -- scheduled sessions
-    #    may not have python on PATH; bare python as fallback), now that the tree
-    #    is reconciled. Runs the emitter FROM the resolved main worktree so it
-    #    writes that worktree's copy of the heartbeat file (emit-fleet-heartbeat.py
-    #    resolves its output path relative to its own script location, not cwd) --
-    #    step 3 below commits that copy.
-    $emitter = Join-Path $repo 'maintenance\emit-fleet-heartbeat.py'
-    $py = 'C:\Users\Owner\AppData\Local\Programs\Python\Python313\python.exe'
-    if (-not (Test-Path $py)) { $py = 'python' }
-    & $py $emitter 2>&1 | ForEach-Object { Log ("emit: " + $_) }
-    if ($LASTEXITCODE -ne 0) { Log 'emit FAILED - continuing with the previous heartbeat unchanged' }
+    # 2) and 3) retired in v3.4: no heartbeat emit or commit here any more (see WHY v3.4 above).
+    #    Numbering kept because step 4 is referenced by name elsewhere in this file.
 
-    # 3) Commit ONLY the heartbeat path, if it changed. --only scopes the commit
-    #    to the pathspec even if other work is staged (shared single-writer
-    #    checkout: other sessions' hunks must never ride along in THIS script's
-    #    own commit -- separate from step 4's decision to push whatever else is
-    #    already committed).
-    $changed = git -C $repo status --porcelain -- $hbRel
-    if ($changed) {
-        git -C $repo add -- $hbRel 2>&1 | ForEach-Object { Log ("add: " + $_) }
-        $msg = 'chore(deadman): fleet-heartbeat refresh ' + [DateTime]::UtcNow.ToString('yyyy-MM-dd')
-        git -C $repo commit --only -m $msg -- $hbRel 2>&1 | ForEach-Object { Log ("commit: " + $_) }
-        if ($LASTEXITCODE -ne 0) { Log 'heartbeat commit FAILED - continuing to check for other pending work to push' }
-    } else {
-        Log 'no heartbeat change - nothing new to commit, still checking for pending work to push'
-    }
-
-    # 4) Push whatever is now ahead of origin/main -- the heartbeat commit (if
-    #    any, from step 3) AND any other work this worktree was already carrying
+    # 4) Push whatever real work this worktree is carrying ahead of origin/main
     #    (v2.0: pushing pre-existing committed work is now the intended behavior,
     #    not a side effect -- Gabriel ratified 2026-08-23, relying on the existing
     #    pre-push hook suite as the safety net, same gate every manual push
@@ -365,6 +353,12 @@ try {
     #    loud as before and waits for the next run or a human.
     $ahead = git -C $repo log 'origin/main..HEAD' --oneline
     if (-not $ahead) { Log 'nothing ahead of origin/main - nothing to push'; Write-BackupPushOk; exit $pubExit }
+    if (-not (Test-WorthPushing $repo $hbRel)) {
+        Log ('only the heartbeat copy differs from origin/main (already published to its own branch) - not pushing; ' +
+             ($ahead | Measure-Object).Count + ' local commit(s) stay unpushed: ' + (@($ahead) -join ' | '))
+        Write-BackupPushOk
+        exit $pubExit
+    }
     $aheadCount = ($ahead | Measure-Object).Count
     Log ("pushing " + $aheadCount + " commit(s) ahead of origin/main")
     $pushExit = Invoke-BackupPush $repo
