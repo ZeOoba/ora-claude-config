@@ -127,8 +127,9 @@ def test_every_windows_produced_file_is_pause_independent():
 
 def test_watched_fleet_heartbeat_copy_is_a_weekly_cc_output():
     """Merge-gate R9: the WATCHED ~/.claude copy of fleet-heartbeat.json is written by the
-    weekly CC ora-task-integrity-guard (STEP 1.5). The daily Windows Heartbeat Push runs the
-    emitter from the main-checkout worktree, so it writes THAT worktree's copy. Pinning the
+    weekly CC ora-task-integrity-guard (STEP 1.5). Until push-fleet-heartbeat.ps1 v3.4
+    (2026-12-14) the daily Windows Heartbeat Push also ran the emitter, into the main-checkout
+    worktree's copy; it now runs none. Pinning the
     watched copy at 48h / pause-independent false-alarmed on every manual probe run."""
     assert "fleet-heartbeat.json" not in sfp.MAX_AGE_OVERRIDES
     assert "fleet-heartbeat.json" not in sfp.PAUSE_INDEPENDENT
