@@ -32,12 +32,19 @@ Two dispositions for any finding, both explicit -- never a silent third:
      dated reason (deliberate runtime state, e.g. ora-open-sessions-board's
      answered.json). Only Gabriel adds entries there.
 
+Not a finding (2026-12-14): `X.bak`, `X.bak-<tag>` or `X.bak_<tag>` (a tag may hold version dots like v2.10, but no file extension) when X
+exists beside it and is git-tracked. Spec edits leave these rollback copies behind by design, and 197
+of them had buried the one real gap. The trade-off, accepted: the current X is in git, but some
+copies hold superseded drafts that were never committed, and those live only on this machine. A .bak
+of an untracked or missing X still flags. The count is printed, never hidden.
+
 Exit 0 = clean (tracked, or on the reviewed-exempt list).
 Exit 1 = [ACTION] UNBACKED finding(s) -- neither tracked nor exempt.
 Run daily alongside task-folder-registration-probe.py (ora-task-integrity-guard).
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import datetime
@@ -62,6 +69,7 @@ LOG = os.path.join(STATE_DIR, "task-folder-backup-completeness.log")
 
 SKIP_ID_PREFIXES = ("_archive_",)
 SKIP_IDS = ("_shared",)
+BAK_RE = re.compile(r"^(.+?)\.bak(?:[-_](?:[\w-]|\.(?=\d))*)?$")
 
 
 def load_exempt_paths(path):
@@ -125,12 +133,38 @@ def is_git_ignored(repo_root, abs_path):
     return None
 
 
-def find_unbacked(candidates, exempt_paths, repo_root):
+def tracked_paths(repo_root):
+    """Repo-relative tracked paths under scheduled-tasks/, or None if git cannot say
+    (caller then excuses nothing)."""
+    try:
+        r = subprocess.run(
+            ["git", "ls-files", "-z", "--", "scheduled-tasks"],
+            cwd=repo_root, capture_output=True, timeout=60,
+        )
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    return {p for p in r.stdout.decode("utf-8", "replace").split("\0") if p}
+
+
+def is_bak_of_tracked(rel_path, tracked, repo_root):
+    """True if rel_path is a .bak copy of a file that is tracked AND present in the same folder."""
+    if not tracked:
+        return False
+    folder, _, name = rel_path.rpartition("/")
+    m = BAK_RE.match(name)
+    orig = f"{folder}/{m.group(1)}" if m else None
+    return orig in tracked and os.path.isfile(os.path.join(repo_root, *orig.split("/")))
+
+
+def find_unbacked(candidates, exempt_paths, repo_root, tracked=None):
     """[(task_id, rel_path)] sorted -- ignored by git AND not on the exempt
-    list. candidates: [(task_id, abs_path, rel_path)]."""
+    list AND not a .bak copy of a tracked file.
+    candidates: [(task_id, abs_path, rel_path)]."""
     out = []
     for task_id, abs_path, rel_path in candidates:
-        if rel_path in exempt_paths:
+        if rel_path in exempt_paths or is_bak_of_tracked(rel_path, tracked, repo_root):
             continue
         ignored = is_git_ignored(repo_root, abs_path)
         if ignored is None:
@@ -162,14 +196,20 @@ def main():
           f"(excluding _archive_*/_shared); {len(exempt_paths)} path(s) on the "
           f"reviewed-exempt list.")
 
-    unbacked = find_unbacked(candidates, exempt_paths, REPO_ROOT)
+    tracked = tracked_paths(REPO_ROOT)
+    if tracked is None:
+        print("  WARN git ls-files failed -- .bak copies are not excused this run.")
+    bak = sum(is_bak_of_tracked(rel, tracked, REPO_ROOT) for _, _, rel in candidates)
+    print(f"  {bak} .bak copy(ies) of git-tracked files -- not a gap.")
+
+    unbacked = find_unbacked(candidates, exempt_paths, REPO_ROOT, tracked)
 
     ts = datetime.datetime.now().isoformat(timespec="seconds")
     os.makedirs(STATE_DIR, exist_ok=True)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(f"{ts} cc: checked={len(candidates)} exempt={len(exempt_paths)} "
-                    f"unbacked={[r for _, r in unbacked] or '-'}\n")
+                    f"bak_of_tracked={bak} unbacked={[r for _, r in unbacked] or '-'}\n")
     except Exception:
         pass
 

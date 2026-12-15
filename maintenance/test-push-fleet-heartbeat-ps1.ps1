@@ -220,6 +220,27 @@ if (Has 'Clear-StaleHeartbeatState') {
     Expect 'bad repo path does not throw' (-not $threw)
 }
 
+# --- Test-WorthPushing (v3.4, 2026-12-14): a pending diff that is only the heartbeat copy must not
+# trigger a push, because the heartbeat is already published to its own branch. Anything else must.
+Expect 'Test-WorthPushing exists' (Has 'Test-WorthPushing')
+if (Has 'Test-WorthPushing') {
+    $w = NewRace; $a = $w.a
+    Expect 'worth: nothing pending -> no push' (-not (Test-WorthPushing $a 'hb.json'))
+    Set-Content (Join-Path $a 'hb.json') '2'; G $a commit -q -am hb1
+    Expect 'worth: heartbeat-only commit -> no push' (-not (Test-WorthPushing $a 'hb.json'))
+    Set-Content (Join-Path $w.b 'other.txt') 'remote'; G $w.b commit -q -am r; G $w.b push -q origin main
+    G $a fetch -q origin; G $a merge -q origin/main -m m
+    Expect 'worth: heartbeat-only plus a reconcile merge -> no push' (-not (Test-WorthPushing $a 'hb.json'))
+    New-Item -ItemType Directory -Path (Join-Path $a 'sub') | Out-Null
+    Set-Content (Join-Path $a 'sub\hb.json') 'x'; G $a add -A; G $a commit -q -m same-name
+    Expect 'worth: same file name in another folder -> push' (Test-WorthPushing $a 'hb.json')
+    $w2 = NewRace; Set-Content (Join-Path $w2.a 'other.txt') 'real'; G $w2.a commit -q -am real
+    Expect 'worth: real work -> push' (Test-WorthPushing $w2.a 'hb.json')
+    $w3 = NewRace; G $w3.a rm -q other.txt; G $w3.a commit -q -m del
+    Expect 'worth: a deletion is real work -> push' (Test-WorthPushing $w3.a 'hb.json')
+    Expect 'worth: git cannot answer -> push (never a silent skip)' (Test-WorthPushing (Join-Path $env:TEMP 'no-such-repo') 'hb.json')
+}
+
 # --- main-body wiring: step 1 uses the function, step 4 retries exactly once through it
 $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
     $n.GetCommandName() -eq 'Invoke-MainReconcile' }, $true))
@@ -233,6 +254,18 @@ Expect 'main body gates the retry on Test-PushRaceRejection' ($raceCalls.Count -
 $src = Get-Content -Raw $target
 Expect 'no rebase anywhere in the script body (merge-only doctrine)' ($src -notmatch '(?m)^[^#\r\n]*\bgit\b[^#\r\n]*\brebase\b')
 Expect 'never --no-verify' ($src -notmatch '--no-verify')
+
+# --- v3.4: this script no longer creates commits of its own, and the push sits behind the check
+$writes = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'git' -and
+    $n.Extent.Text -match '^git\s+(-C\s+\S+\s+)?(commit|add)\b' }, $true))
+Expect ('the script never runs git commit or git add (' + $writes.Count + ')') ($writes.Count -eq 0)
+$worth = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Test-WorthPushing' }, $true))
+$bpush = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-BackupPush' }, $true))
+$ifs = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and
+    $n.Clauses[0].Item1.Extent.Text -match 'Test-WorthPushing' }, $true))
+Expect 'the not-worth-pushing branch stamps backup-push-ok and exits' (($ifs.Count -eq 1) -and
+    ($ifs[0].Clauses[0].Item2.Extent.Text -match 'Write-BackupPushOk') -and ($ifs[0].Clauses[0].Item2.Extent.Text -match '\bexit\b'))
+Expect 'Test-WorthPushing is called once, before the only Invoke-BackupPush' (($worth.Count -eq 1) -and ($bpush.Count -eq 1) -and ($worth[0].Extent.StartOffset -lt $bpush[0].Extent.StartOffset))
 
 # --- self-heal wiring: called once, in the MAIN body (not inside a function), before the step-1 reconcile
 function InFn($n) { for ($p = $n.Parent; $p; $p = $p.Parent) { if ($p -is [System.Management.Automation.Language.FunctionDefinitionAst]) { return $true } }; return $false }

@@ -165,6 +165,8 @@ obsidian-fleet-mirror/session-state.d/
 !/scheduled-tasks/_shared/test-dq-warn-gate.py
 # (2026-12-11) Run-line wrapper for both snapshot tasks (v2.2): -File invocation keeps the exit code.
 !/scheduled-tasks/_shared/run-snapshot-script.ps1
+# (2026-12-14) Engine script of ora-portfolio-desk-refresh; had no backup. Code only, no figures.
+!/scheduled-tasks/ora-portfolio-desk-refresh/build_datasets.py
 # (2026-12-11) General logged-engine wrapper; ora-weekly-hygiene Block B runs cleanup.ps1 through it.
 !/scheduled-tasks/_shared/run-ps1-logged.ps1
 # (2026-12-01) PSA contract-clock arithmetic for ora-deal-aging-sla STEP 3f. Per-file, no glob.

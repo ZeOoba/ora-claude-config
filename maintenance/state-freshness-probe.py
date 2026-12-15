@@ -26,6 +26,11 @@ The rule this probe applies:
 That distinction is the whole value -- it is what makes the probe safe to leave armed
 through a pause instead of muting it (muting is how R22-2 happened in the first place).
 
+The same rule applies per task (2026-12-14): a file whose producing task(s) in PRODUCER_TASKS are
+all registered and disabled prints [OFF], not [STALE], but only if that task's last run wrote it
+(no more than OFF_GRACE_H older than lastRunAt). A task left off too long is the job of
+pause-resume-guard.py's stranded-task digest, which emails weekly.
+
 CONTRACT
 --------
 Report-only. exit 0 = clean, exit 1 = at least one [STALE] finding, exit 2 = the probe
@@ -35,7 +40,9 @@ Never writes to any watched file. Reads the registries read-only via _shared/fle
 """
 from __future__ import annotations
 
+import calendar
 import glob
+import json
 import os
 import sys
 import time
@@ -85,6 +92,34 @@ NOT_PERIODIC = {
         "written by pause_windows.capture() only when a hold starts or ends, so it is "
         "untouched for as long as the fleet is live; any age limit false-alarms after "
         "every pause (merge-gate R5, 2026-09-22)",
+    "notion-publish-degraded.json":
+        "hand-set state flag (active / since / review_by), not detector output; its age is "
+        "reviewed by ora-automation-health-monitor's flag-age line, which reads review_by",
+    "hubspot-closeout-seen.json":
+        "ledger written by ora-hubspot-renewal-closeout-tasks only when a deal newly closes, so a "
+        "quiet month leaves it old; its per-run record is hubspot-closeout-log.jsonl, not watched here",
+    "xref-extra-roots.json":
+        "hand-written input: the extra search roots session-context-xref-probe.py reads",
+}
+
+# How much older than its task's lastRunAt a file may be and still count as written by that run.
+# Deliberately far below a weekly cycle: at the 192h age limit, a final run that wrote nothing was
+# excused for as long as the task stayed off (review, 2026-12-14).
+OFF_GRACE_H = 24.0
+
+# Files written ONLY by the named CC/MCP task(s), verified against each task's SKILL.md
+# 2026-12-14. See producer_off(). List every scheduled producer: the excuse needs all of them off.
+PRODUCER_TASKS = {
+    "reference-backup-coverage.log": ("ora-doctrine-integrity-guard",),
+    "sofr-supersede-status.log": ("ora-sofr-direct-prefetch",),
+    "deal-stage-snapshot.json": ("ora-open-sessions-board",),
+    "health-guard-beacon.json": ("ora-health-guard",),
+    "log-liveness.json": ("ora-health-guard",),
+    "wake-cause.json": ("ora-health-guard",),
+    "prepush-gate-sweep.json": ("ora-prepush-gate-sweep",),
+    "override-token-sweep.log": ("ora-weekly-hygiene",),
+    "session-env-retention.log": ("ora-weekly-hygiene",),
+    "checkout-merge-forward-last-run.json": ("ora-checkout-merge-forward",),
 }
 
 # Per-file overrides where a slower cadence is genuinely by design. Basename -> hours.
@@ -159,6 +194,35 @@ def _dated_oneoff(name):
     return len(name) > 10 and name[:4].isdigit() and name[4] == "-" and name[7] == "-"
 
 
+def _cc_tasks():
+    """{task id: registry entry} for the CC fleet, or None if it cannot be read (excuses nothing)."""
+    try:
+        with open(fleet_pause.discover_registry(fleet_pause.STORES["cc"]), encoding="utf-8") as fh:
+            tasks = json.load(fh).get("scheduledTasks") or []
+        return {(t.get("id") or t.get("taskId")): t for t in tasks}
+    except Exception:
+        return None
+
+
+def producer_off(name, mtime, tasks):
+    """True if every producer of `name` is registered, explicitly disabled, and the file is no more
+    than OFF_GRACE_H older than that producer's last run. Anything unknown returns False (alarms)."""
+    producers = PRODUCER_TASKS.get(name)
+    if not producers or not tasks:
+        return False
+    for tid in producers:
+        t = tasks.get(tid)
+        if t is None or t.get("enabled") is not False:
+            return False
+        try:
+            last = calendar.timegm(time.strptime(str(t["lastRunAt"])[:19], "%Y-%m-%dT%H:%M:%S"))
+        except (KeyError, ValueError):
+            return False
+        if mtime < last - OFF_GRACE_H * 3600.0:
+            return False
+    return True
+
+
 def main():
     now = time.time()
 
@@ -180,7 +244,10 @@ def main():
         hdr.append(bit)
     print("state-freshness-probe: fleets %s" % ", ".join(hdr))
 
-    seen, stale, paused_ct, skipped, ok = set(), [], 0, 0, 0
+    cc_tasks = _cc_tasks()
+    if cc_tasks is None:
+        print("  [WARN]  CC registry unreadable -- no file is excused as [OFF] this run")
+    seen, stale, paused_ct, skipped, ok, off_ct = set(), [], 0, 0, 0, 0
 
     for pat in WATCH_GLOBS:
         for path in sorted(glob.glob(os.path.join(HERE, pat))):
@@ -227,6 +294,12 @@ def main():
                 paused_ct += 1
                 continue
 
+            if producer_off(name, mtime, cc_tasks):
+                print("  [OFF]   %-52s %.1fh old; its producer is switched off (%s)" % (
+                    rel, age_h, ", ".join(PRODUCER_TASKS[name])))
+                off_ct += 1
+                continue
+
             why = "limit %.0fh" % limit
             if pause_start is not None:
                 if name in PAUSE_INDEPENDENT:
@@ -239,8 +312,8 @@ def main():
             print("  [STALE] %-52s %.1fh since last write (%s)" % (rel, age_h, why))
             stale.append(rel)
 
-    print("state-freshness-probe: %d ok, %d stale, %d pause-explained, %d skipped"
-          % (ok, len(stale), paused_ct, skipped))
+    print("state-freshness-probe: %d ok, %d stale, %d pause-explained, %d skipped, %d producer-off"
+          % (ok, len(stale), paused_ct, skipped, off_ct))
     if stale:
         print("[ACTION] %d detector output(s) stopped producing and a fleet pause does NOT "
               "explain it: %s" % (len(stale), ", ".join(stale)))
