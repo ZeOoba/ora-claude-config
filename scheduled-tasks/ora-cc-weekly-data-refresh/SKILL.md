@@ -34,10 +34,10 @@ You are refreshing the data the Oxford Command Center serves. Unattended: no hum
 `npx tsx scripts/import-lease-events.ts` - record the exit code and its summary lines.
 
 ## Step 2: AR aging
-1. Copy every `*.xlsx` from `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\` into `REPO\data\ar\inbox\` (create it if absent; COPY only, overwrite same-named files; never move or modify the source). Record how many files and the newest file's modified date.
-2. `npx tsx scripts/ar-import-headless.ts` - exit 0 = success (per-file quarantines are logged, not fatal; quote each quarantine reason verbatim); exit 1 = the overlay write failed: that is a FAILED headline, never a quiet line.
+1. Copy every top-level `*.xlsx` and `*.xls` (never anything in a subfolder such as `archive\`) from `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\` into `REPO\data\ar\inbox\` (create it if absent; COPY only, overwrite same-named files; never move or modify the source). Record how many files of each type and the newest file's modified date. Name every other top-level file as NOT COPIED (ignore `desktop.ini` and `~$*`).
+2. `npx tsx scripts/ar-import-headless.ts` - exit 0 = success (per-file quarantines are logged, not fatal; quote verbatim each quarantine reason and every line containing `NOT READ`, `HELD`, `matched no lease`, `NOT updated`, `SKIPPED` or `LEFT IN THE INBOX`); exit 1 = the overlay write failed: that is a FAILED headline, never a quiet line.
 3. Release the claim: `python C:/Users/Owner/.claude/hooks/lib/claim_work.py release sched-oxford-command-center-data` (only if Step 0.3 acquired it).
-Note: a delinquency export lists only currently delinquent tenants, so paid-off tenants keep an old as-of date and can hold the app's ar-stale gate on. If Step 7 shows the `ar` feed stale while Step 2.1's newest file is recent, say that stragglers are the likely cause and point Gabriel to the straggler check in `C:\Users\Owner\.claude\scheduled-tasks\ora-ar-feed-sweep\SKILL.md` Step 2.5. Do not edit or clear any tenantArrears record.
+Note: the importer sets a paid-off tenant to $0 when a newer report of the same series proves it. A HELD lease keeps its old balance and date because no report proves it paid. If Step 7 shows the `ar` feed stale while Step 2.1's newest file is recent, name the HELD leases as the likely cause. Do not edit or clear any tenantArrears record.
 
 ## Step 3: acquisition pipeline sync
 `npx tsx scripts/acq-sync.ts` (no flags). Quote its per-source lines (`acq-sync <HubSpot|Notion>: ...` or a line naming a skipped/failed source) and the exit code. Known meanings to pass on when they apply, nothing beyond: "migration(s) behind this code" = the live warehouse needs migrating (Gabriel's call); "TOKEN not configured" = REPO .env lacks that token.
@@ -61,11 +61,11 @@ The live server loads overlay.json into memory only at startup, so new AR/lease 
 `curl -s -m 60 http://127.0.0.1:8911/api/health` and read `feeds[]`. For every feed whose status is `stale` or `missing`, record: label, ageDays / maxAgeDays, and its `fix` text verbatim. No feed is exempt: report `dailyBrief` like any other (Gabriel 2026-12-14).
 
 ## Step 8: report
-- Send NOTHING when every step is OK or an expected SKIPPED (no new CoStar file) AND Step 7 found no stale/missing feed.
+- Send NOTHING when every step is OK or an expected SKIPPED (no new CoStar file) AND Step 7 found no stale/missing feed AND Step 2 had no NOT COPIED file, quarantine, or `NOT READ`, `matched no lease`, `NOT updated`, `SKIPPED` or `LEFT IN THE INBOX` line. A `HELD` line alone does not trigger an email; include it when one is sent.
 - Otherwise send ONE email: write the subject and body to .txt files in a temp folder, then
   `<SEND> -To "ggoldberg@oxfordra.net" -SubjectFile "<subject.txt>" -BodyFile "<body.txt>" -BodyFormat text -DedupTaskId ora-cc-weekly-data-refresh -DedupPeriodKey <YYYY-MM-DD>`
   Subject: `ORA CC data refresh <YYYY-MM-DD> - <F> step(s) failed, <S> feed(s) stale` (plain ASCII).
-  Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 with OK / SKIPPED (reason) / FAILED; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
+  Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 with OK / SKIPPED (reason) / FAILED, and under Step 2 the quoted AR lines and any NOT COPIED file; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
 - The send script dedups and retries exit 2/4 once itself; never retry the send, whatever the exit code. If SEND exits non-zero, state SEND FAILED with the exit code loudly in the run summary; for exit 6 (the email may have gone out) quote the send-log line so Gabriel can check Sent Items. Do not halt.
 - End the run with the same step-by-step summary in the session output.
 
