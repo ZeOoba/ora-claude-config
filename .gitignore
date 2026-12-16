@@ -478,3 +478,12 @@ deal-figures.local.md
 /_scheduled_tasks_backup/ora-insurance-renewal-monitor/SKILL.md
 /_scheduled_tasks_backup/ora-stale-pipeline-nudge/SKILL.md
 /_scheduled_tasks_backup/ora-tenant-contact-gap-sweep/SKILL.md
+
+# (2026-12-16, Gabriel ruling) Installed skill mirrors. ora-skills' post-commit hook
+# (tools/sync_local_skills_mirror.py) rewrites ~/.claude/skills/<name>/ on every commit
+# there, so a tracked mirror goes dirty each time and an untracked one shows on every
+# dirty-tree scan. ora-skills is the source of record; nothing here is the only copy.
+# Archive folders stay tracked. A skill folder with NO ora-skills source would be hidden
+# by this rule: dirty-tree-triage's inspect_dirty.py lists those from disk (LOCAL-ONLY).
+/skills/*/
+!/skills/_archive_*/
