@@ -76,10 +76,11 @@ per-tool-call updates are a load-bearing liveness heartbeat -- see the audit
 report), so it still fires on Bash|Task|TaskCreate|TaskUpdate|Edit|Write|
 MultiEdit, and it is registered async. Folding its Bash slice in would turn an
 async hook synchronous on every Bash call. eos-plan-marker,
-commit-provenance-recorder, memory-nag-correction and
-scheduled-task-update-postguard stay separate too: none of them fires on Bash,
-so folding them would widen this entry's matcher for no process saved on the
-Bash path.
+commit-provenance-recorder and memory-nag-correction are folded into the SIBLING
+hooks/posttooluse-write-dispatcher.py (Edit/Write side, R38-8), which reuses this
+file's machinery. scheduled-task-update-postguard stays separate: none of these
+fires on Bash, so folding them here would widen this entry's matcher for no
+process saved on the Bash path.
 
 Telemetry: one record per hook run, chain "post", via hooks/lib/guard_telemetry.py
 (same confidentiality contract as the pre dispatcher; path_taken "skipped" when
@@ -258,7 +259,9 @@ def _run_module_hook(name, raw):
         result = _run_inprocess(name, raw)
         if result is not None:
             return result + ("inprocess",)
-    except Exception as e:  # noqa: BLE001 -- degrade to the hook's own process
+    except (Exception, SystemExit) as e:  # noqa: BLE001 -- degrade to the hook's own process
+        # SystemExit too: a hook that calls sys.exit() at IMPORT time (outside main())
+        # must cost only its own run, not abort the whole chain.
         sys.stderr.write("posttooluse-dispatcher: %s in-process failed (%s); "
                          "using subprocess\n" % (name, type(e).__name__))
     try:

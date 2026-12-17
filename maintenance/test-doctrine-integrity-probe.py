@@ -1033,6 +1033,100 @@ def test_guard_liveness_fixture_orphan_and_override_excluded():
           "(2 guards; wired OK, orphan WARN, override excluded, exit 0)")
 
 
+def test_guard_liveness_sees_write_dispatcher_post_hooks():
+    """R38-8: eos-plan-marker / commit-provenance-recorder / memory-nag-correction run
+    via posttooluse-write-dispatcher.py and have no settings entry of their own. They
+    resolve [OK] ONLY when the dispatcher is wired in settings and names them in a
+    PostHook(...) call; a dispatcher that is not wired gives no free OK."""
+    import shutil
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = os.path.join(here, "hooks", "posttooluse-write-dispatcher.py")
+    if not os.path.isfile(src):
+        print("  SKIP test_guard_liveness_sees_write_dispatcher_post_hooks (no dispatcher)")
+        return
+    guards = "Guards: `commit-provenance-recorder.py` \u00b7 `memory-nag-correction.py`; fail open."
+    real = open(src, encoding="utf-8").read()
+    nag = 'PostHook("memory-nag-correction", _WRITES, "module"),'
+    assert nag in real
+    # Each mutation DROPS memory-nag-correction from the live chain by some route; it
+    # must NOT resolve OK (False). The control (None) keeps all three OK.
+    muts = {
+        "control": None,
+        "commented": real.replace(nag, "# " + nag),
+        "emptied_later": real + "\nPOST_HOOKS = ()\n",
+        "annotated_later": real + "\nPOST_HOOKS: tuple = ()\n",
+        "computed_later": real + "\nPOST_HOOKS = tuple(h for h in POST_HOOKS if h.name != 'x')[:0]\n",
+        "string_copy": real.replace(nag, "") + '\n_D = """\nPOST_HOOKS = (\n    PostHook("memory-nag-correction", 1, 2),\n)\n"""\n',
+        "in_if": real + "\nif True:\n    POST_HOOKS = ()\n",
+        "in_try": real + "\ntry:\n    POST_HOOKS = ()\nexcept Exception:\n    pass\n",
+        "augassign": real + "\nPOST_HOOKS *= 0\n",
+        "unpack": real + "\n_A, POST_HOOKS = 1, ()\n",
+        "starred": real + "\n*POST_HOOKS, = ()\n",
+        "globals_str": real + "\nglobals()['POST_HOOKS'] = ()\n",
+        "walrus": real + "\n(POST_HOOKS := ())\n",
+        "for_target": real + "\nfor POST_HOOKS in [()]:\n    pass\n",
+        "del": real + "\ndel POST_HOOKS\n",
+        "import_alias": real + "\nfrom os import sep as POST_HOOKS\n",
+        "globals_update": real + "\nglobals().update(POST_HOOKS=())\n",
+        "def_rebind": real + "\ndef POST_HOOKS():\n    pass\n",
+        "class_rebind": real + "\nclass POST_HOOKS(tuple):\n    pass\n",
+        "async_def_rebind": real + "\nasync def POST_HOOKS():\n    pass\n",
+        "except_as": real + "\ntry:\n    pass\nexcept Exception as POST_HOOKS:\n    pass\n",
+        "match_as": real + "\nmatch 1:\n    case POST_HOOKS:\n        pass\n",
+        "match_star": real + "\nmatch [1]:\n    case [*POST_HOOKS]:\n        pass\n",
+        "match_rest": real + "\nmatch {}:\n    case {**POST_HOOKS}:\n        pass\n",
+        "sysmodules_attr": real.replace('if __name__ == "__main__":', 'import sys\nsys.modules[__name__].POST_HOOKS = ()\nif __name__ == "__main__":', 1),
+        "main_attr": real.replace('if __name__ == "__main__":', 'import __main__\n__main__.POST_HOOKS = ()\nif __name__ == "__main__":', 1),
+        "param_shadow": real.replace("def main():", "def main(POST_HOOKS=()):", 1),
+        "list_literal": real.replace("POST_HOOKS = (", "POST_HOOKS = [", 1).replace("\n)\n\n# Union", "\n]\n\n# Union", 1) + "\nPOST_HOOKS[:] = []\n",
+        "handoff_emptied": real.replace("_base.POST_HOOKS = POST_HOOKS", "_base.POST_HOOKS = ()", 1),
+        "concat_name": real.replace('"memory-nag-correction"', '"memory-nag-correction" + "-off"', 1),
+    }
+    for label, text in muts.items():
+        root = tempfile.mkdtemp(prefix="probe_wdm_root_")
+        tech = _write_tech_md("## 3f. Engineering OS guards\n- no list here\n")
+        try:
+            os.makedirs(os.path.join(root, "hooks"))
+            with open(os.path.join(root, "CLAUDE.md"), "w", encoding="utf-8") as f:
+                f.write("# t\n\n## Engineering OS (Code-only)\n- " + guards + "\n")
+            with open(os.path.join(root, "hooks", "posttooluse-write-dispatcher.py"), "w",
+                      encoding="utf-8") as f:
+                f.write(real if text is None else text)
+            with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"hooks": {"PostToolUse": [{"hooks": [{"type": "command",
+                           "command": "python C:/x/hooks/posttooluse-write-dispatcher.py"}]}]}}, f)
+            r = run_probe(["--tech-md=" + tech, "--live-root=" + root])
+            ok = any(l.lstrip().startswith("[OK]") and " memory-nag-correction.py " in l
+                     for l in r.stdout.splitlines())
+            assert ok == (text is None), "mutation %s: memory-nag resolved=%s\n%s" % (
+                label, ok, r.stdout)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            os.remove(tech)
+    for wired in (True, False):
+        root = tempfile.mkdtemp(prefix="probe_wd_root_")
+        tech = _write_tech_md("## 3f. Engineering OS guards\n- no list here\n")
+        try:
+            os.makedirs(os.path.join(root, "hooks"))
+            with open(os.path.join(root, "CLAUDE.md"), "w", encoding="utf-8") as f:
+                f.write("# t\n\n## Engineering OS (Code-only)\n- " + guards + "\n")
+            shutil.copy(src, os.path.join(root, "hooks", "posttooluse-write-dispatcher.py"))
+            cmds = ([{"hooks": [{"type": "command", "command":
+                                 "python C:/x/hooks/posttooluse-write-dispatcher.py"}]}]
+                    if wired else [])
+            with open(os.path.join(root, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"hooks": {"PostToolUse": cmds}}, f)
+            r = run_probe(["--tech-md=" + tech, "--live-root=" + root])
+            for g in ("commit-provenance-recorder.py", "memory-nag-correction.py"):
+                ok = any(l.lstrip().startswith("[OK]") and (" " + g + " ") in l
+                         for l in r.stdout.splitlines())
+                assert ok == wired, ("wired=%s: %s resolved=%s\n%s" % (wired, g, ok, r.stdout))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+            os.remove(tech)
+    print("  PASS test_guard_liveness_sees_write_dispatcher_post_hooks (wired OK, unwired WARN)")
+
+
 def _write_tech_md(content):
     fd, path = tempfile.mkstemp(suffix="_tech.md", text=True)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -2105,6 +2199,7 @@ def main():
     test_leak_formatting_and_excerpt_withholding()
     test_guard_liveness_real_no_orphans()
     test_guard_liveness_fixture_orphan_and_override_excluded()
+    test_guard_liveness_sees_write_dispatcher_post_hooks()
     test_guard_liveness_falls_back_to_tech_md()
     test_guard_liveness_pointer_line_does_not_replace_list()
     test_guard_liveness_partial_claude_line_unions_tech_md()

@@ -479,6 +479,7 @@ PREPUSH_SHIM = LIVE_CLAUDE_DIR / ".git" / "hooks" / "pre-push"
 # that are merely mentioned. A false OK is strictly worse than a false WARN here --
 # it is exactly the orphan this check exists to catch.
 PRETOOLUSE_DISPATCHER = CLAUDE_DIR / "hooks" / "pretooluse-dispatcher.py"
+POST_WRITE_DISPATCHER = CLAUDE_DIR / "hooks" / "posttooluse-write-dispatcher.py"
 GUARD_CHAIN_RE = re.compile(r"^GUARD_CHAIN\s*=\s*\[(.*?)\]", re.S | re.M)
 # A backtick-quoted token on the Guards: line. Guard names are bare filenames/
 # identifiers; GUARD_NAME_RE drops anything else the parse catches (e.g. the
@@ -1585,7 +1586,7 @@ def apply_content_root_override(root):
     -- redirecting them would just make them resolve against unrelated content."""
     global CLAUDE_DIR, COMMANDS_DIR, MEMORY_DIR, RULES_MD, MEMORY_INDEX_MD
     global AGENTS_DIR, WORKFLOWS_DIR, SETTINGS_JSON, SCHEDULED_TASKS_DIR
-    global PRETOOLUSE_DISPATCHER, SKILL_SCAN_ROOTS, AM_BRIEF_SKILL, TECH_MD
+    global PRETOOLUSE_DISPATCHER, POST_WRITE_DISPATCHER, SKILL_SCAN_ROOTS, AM_BRIEF_SKILL, TECH_MD
     CLAUDE_DIR = root
     COMMANDS_DIR = root / "commands"
     MEMORY_DIR = (root / "projects"
@@ -1598,6 +1599,7 @@ def apply_content_root_override(root):
     SETTINGS_JSON = root / "settings.json"
     SCHEDULED_TASKS_DIR = root / "scheduled-tasks"
     PRETOOLUSE_DISPATCHER = root / "hooks" / "pretooluse-dispatcher.py"
+    POST_WRITE_DISPATCHER = root / "hooks" / "posttooluse-write-dispatcher.py"
     AM_BRIEF_SKILL = root / "scheduled-tasks" / "ora-am-brief" / "SKILL.md"
     SKILL_SCAN_ROOTS = (root / "skills", LIVE_CLAUDE_DIR / "plugins", WORKSPACE,
                         ORA_SKILLS_ROOT)
@@ -2180,6 +2182,111 @@ def main():
                     degraded = True
                     warn("guard-liveness: GUARD_CHAIN parsed empty -- in-process "
                          "invocation points not checked this run")
+
+        # (e) the PostToolUse write dispatcher's POST_HOOKS (R38-8 fold): its three
+        # hooks (eos-plan-marker, commit-provenance-recorder, memory-nag-correction)
+        # have no settings.json entry of their own once folded. Counted ONLY when the
+        # dispatcher itself is wired in settings, and parsed from the PostHook(...)
+        # constructor calls, not the file text, for the same false-OK reason as (d).
+        if any(re.search(r"posttooluse-write-dispatcher\.py\"?\s*$", c) for c in hook_cmds):
+            wd_text, wd_err = read_optional(POST_WRITE_DISPATCHER)
+            if wd_text is None:
+                degraded = True
+                warn("guard-liveness: write dispatcher unreadable (%s) -- POST_HOOKS "
+                     "invocation points not checked this run" % ascii_safe(wd_err))
+            else:
+                # AST, not regex: the LAST module-level assignment to POST_HOOKS wins (as in
+                # Python) and must be a tuple/list of PostHook("<name>", ...) calls with a
+                # string-literal first argument. Anything else is a parse failure ->
+                # degraded + WARN, never a free OK (a regex let commented rows, annotated or
+                # computed redefinitions and string-embedded copies through).
+                try:
+                    import ast as _ast
+                    tree = _ast.parse(wd_text)
+                    last = None
+                    for node in tree.body:
+                        if isinstance(node, _ast.Assign):
+                            if any(isinstance(t, _ast.Name) and t.id == "POST_HOOKS"
+                                   for t in node.targets):
+                                last = node.value
+                        elif isinstance(node, _ast.AnnAssign):
+                            if (isinstance(node.target, _ast.Name)
+                                    and node.target.id == "POST_HOOKS"):
+                                last = node.value
+                    # Exactly ONE binding of POST_HOOKS may exist anywhere in the module: the
+                    # top-level single-target Assign/AnnAssign found above. Any other binding
+                    # form (augmented, unpacking, walrus, for-target, del, import alias,
+                    # global, nested/conditional assignment, or the name as a string for
+                    # globals()/setattr) means the live chain is not statically knowable.
+                    bindings = 0
+                    # The dispatcher's own `_base.POST_HOOKS = POST_HOOKS` hand-off is the one
+                    # legitimate attribute store: allow exactly that shape (value is the bare
+                    # name), nothing else (`_base.POST_HOOKS = ()` etc. still counts).
+                    handoff = set()
+                    for node in _ast.walk(tree):
+                        if (isinstance(node, _ast.Assign) and len(node.targets) == 1
+                                and isinstance(node.targets[0], _ast.Attribute)
+                                and node.targets[0].attr == "POST_HOOKS"
+                                and isinstance(node.value, _ast.Name)
+                                and node.value.id == "POST_HOOKS"):
+                            handoff.add(id(node.targets[0]))
+                    for node in _ast.walk(tree):
+                        if isinstance(node, _ast.Name) and node.id == "POST_HOOKS" \
+                                and not isinstance(node.ctx, _ast.Load):
+                            bindings += 1
+                        elif isinstance(node, _ast.Global) and "POST_HOOKS" in node.names:
+                            bindings += 10
+                        elif isinstance(node, (_ast.Import, _ast.ImportFrom)) and any(
+                                (al.asname or al.name.split(".")[0]) == "POST_HOOKS"
+                                for al in node.names):
+                            bindings += 10
+                        elif isinstance(node, _ast.Constant) and node.value == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef,
+                                               _ast.ClassDef, _ast.ExceptHandler,
+                                               _ast.MatchAs, _ast.MatchStar)) \
+                                and getattr(node, "name", None) == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, _ast.MatchAs) and node.name == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, _ast.MatchStar) and node.name == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, _ast.MatchMapping) and node.rest == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, _ast.keyword) and node.arg == "POST_HOOKS":
+                            bindings += 10
+                        elif isinstance(node, _ast.Attribute) and node.attr == "POST_HOOKS" \
+                                and not isinstance(node.ctx, _ast.Load) \
+                                and id(node) not in handoff:
+                            bindings += 10  # module.POST_HOOKS = ... / del module.POST_HOOKS
+                        elif isinstance(node, _ast.arg) and node.arg == "POST_HOOKS":
+                            bindings += 10  # a parameter shadowing the global
+                    if bindings != 1:
+                        raise ValueError("POST_HOOKS is bound %d time(s) / by a non-literal "
+                                         "form; expected exactly one top-level literal "
+                                         "assignment" % bindings)
+                    names = set()
+                    if isinstance(last, _ast.Tuple):  # tuple only: a list can be mutated in place
+                        for el in last.elts:
+                            if (isinstance(el, _ast.Call) and isinstance(el.func, _ast.Name)
+                                    and el.func.id == "PostHook" and el.args
+                                    and isinstance(el.args[0], _ast.Constant)
+                                    and isinstance(el.args[0].value, str)):
+                                names.add(el.args[0].value)
+                            else:
+                                names = None
+                                break
+                    else:
+                        names = None
+                    if names is None:
+                        raise ValueError("POST_HOOKS is not a literal tuple/list of "
+                                         "PostHook('<name>', ...) calls")
+                    chain_names |= names
+                except Exception as exc:  # noqa: BLE001 -- parse failure never grants OK
+                    degraded = True
+                    warn("guard-liveness: write dispatcher POST_HOOKS unparseable (%s) -- "
+                         "its invocation points not checked this run"
+                         % ascii_safe(str(exc)))
 
         print("Guard liveness: %d guard(s) checked (source: %s)"
               % (len(guards), "+".join(src_names)))
