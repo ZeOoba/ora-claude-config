@@ -53,25 +53,11 @@ script = 'fleet-session-hook.py'
 async = true
 
 [[row]]
-id = 'post.eos-plan-marker'
+id = 'post.write-dispatcher'
 event = 'PostToolUse'
-matcher = 'Write|Edit|Skill'
+matcher = 'Write|Edit|Skill|MultiEdit|@{dc_write}'
 kind = "py"
-script = 'eos-plan-marker.py'
-
-[[row]]
-id = 'post.commit-provenance-recorder'
-event = 'PostToolUse'
-matcher = 'Edit|Write|MultiEdit|@{dc_write}'
-kind = "py"
-script = 'commit-provenance-recorder.py'
-
-[[row]]
-id = 'post.memory-nag-correction'
-event = 'PostToolUse'
-matcher = 'Edit|Write|MultiEdit|@{dc_write}'
-kind = "py"
-script = 'memory-nag-correction.py'
+script = 'posttooluse-write-dispatcher.py'
 
 [[row]]
 id = 'post.scheduled-task-update-postguard'

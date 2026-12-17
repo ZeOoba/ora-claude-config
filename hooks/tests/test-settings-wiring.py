@@ -191,7 +191,7 @@ try:
               "kind = \"py\"\nscript = 'engineering-router.py'\nbogus = 1", "D1 unknown row key rejected")
     bad_table("id = 'post.dispatcher'", "id = 'ups.engineering-router'", "D2 duplicate id rejected")
     bad_table("kind = \"py\"\nscript = 'engineering-router.py'", "kind = \"perl\"", "D3 bad kind rejected")
-    bad_table("matcher = 'Write|Edit|Skill'", "matcher = 'Write|(Edit'", "D4 uncompilable matcher rejected")
+    bad_table("matcher = 'Write|Edit|Skill|MultiEdit|@{dc_write}'", "matcher = 'Write|(Edit'", "D4 uncompilable matcher rejected")
     bad_table("@{dc_write}", "@{nope}", "D5 unknown @{ref} rejected")
     bad_table("timeout = 360", "timeout = 0", "D6 non-positive timeout rejected")
     bad_table('event_order = ["UserPromptSubmit", ', 'event_order = [', "D7 event_order missing an event rejected")
