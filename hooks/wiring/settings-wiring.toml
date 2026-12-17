@@ -187,6 +187,14 @@ kind = "py"
 script = 'memory-index-guard.py'
 
 [[row]]
+id = 'pre.agent-model-tier-warn'
+event = 'PreToolUse'
+matcher = 'Agent|Task'
+kind = "py"
+script = 'agent-model-tier-warn.py'
+note = 'R38-8 addendum: WARN-ONLY (never blocks) when a hard-tier subagent_type is dispatched with model missing or below Opus 5.5'
+
+[[row]]
 id = 'pre.scheduled-task-update-preguard'
 event = 'PreToolUse'
 matcher = 'mcp__scheduled-tasks__update_scheduled_task'
