@@ -34,10 +34,10 @@ def load():
 
 HARD = ["adversarial-reviewer", "security-auditor", "underwriting-checker",
         "psa-redline-checker", "site-qc-reviewer"]
-OK_MODELS = ["opus", "fable", "claude-opus-5-5", "claude-opus-5.5", "claude-opus-5",
+OK_MODELS = ["opus", "claude-opus-5-5", "claude-opus-5.5", "claude-opus-5",
              "claude-opus-5-5[1m]", "claude-opus-6", "claude-opus-5-6",
-             "claude-fable-5-2", "Opus", " claude-opus-5-5 ", "claude-opus-5-5-20261001"]
-LOW_MODELS = ["sonnet", "haiku", "claude-sonnet-5-5", "claude-haiku-5-5",
+             "Opus", " claude-opus-5-5 ", "claude-opus-5-5-20261001"]
+LOW_MODELS = ["fable", "Fable", "claude-fable-5-2", "claude-fable", "sonnet", "haiku", "claude-sonnet-5-5", "claude-haiku-5-5",
               "claude-opus-4-5", "claude-opus-4-1", "claude-opus-4-20250514",
               "claude-opus-5-0", "claude-opus-5.4", "garbage", "claude-opus-"]
 

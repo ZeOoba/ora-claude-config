@@ -8,12 +8,14 @@ below Opus 5.5. It never blocks: exit 0, no permissionDecision, ever. The
 warning is hookSpecificOutput.additionalContext (model-visible; systemMessage
 is not).
 
-model_ok(): True for the aliases `opus` and `fable` (the Agent tool's schema
-only accepts aliases, which resolve to the newest model of that family), any
-claude-fable-*, claude-opus-N with N >= 6, claude-opus-5 (bare major, the pin
-eos-review-gate also accepts), and claude-opus-5-M / 5.M with M >= 5. A
-trailing [1m] and an -YYYYMMDD date suffix are ignored. Everything else
-(sonnet, haiku, older opus, unparseable, non-string, missing) is NOT ok.
+model_ok(): True for the alias `opus` (the Agent tool's schema only accepts
+aliases, which resolve to the newest Opus), claude-opus-N with N >= 6,
+claude-opus-5 (bare major, the pin eos-review-gate also accepts), and
+claude-opus-5-M / 5.M with M >= 5. A trailing [1m] and an -YYYYMMDD date suffix
+are ignored. Everything else (fable and claude-fable-* included, sonnet, haiku,
+older opus, unparseable, non-string, missing) is NOT ok. Fable was retired from
+dispatch 2026-10-05 (Engineering OS spec, Model tier section), so a hard-tier
+dispatch on it warns like any other non-Opus value.
 
 TELEMETRY: each warning logs one record via hooks/lib/guard_telemetry.py
 (chain "pre", exit_code 0). Its confidentiality contract allows no free text,
@@ -42,7 +44,7 @@ def model_ok(model):
     if not isinstance(model, str):
         return False
     m = re.sub(r"\[[^\]]*\]$", "", model.strip().lower())
-    if m in ("opus", "fable") or m.startswith("claude-fable-"):
+    if m == "opus":
         return True
     g = _OPUS.match(m)
     if not g:
