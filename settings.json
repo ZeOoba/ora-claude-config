@@ -139,7 +139,7 @@
     ],
     "defaultMode": "bypassPermissions"
   },
-  "model": "claude-sonnet-5",
+  "model": "opusplan",
   "skillOverrides": {
     "simplify": "user-invocable-only",
     "init": "user-invocable-only",
