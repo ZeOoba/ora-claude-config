@@ -204,6 +204,13 @@ UNGUARDED_BACKLOG = {
     "ora-annual-budget-kickoff",                 # emails the FY budget draft; Notion Ops Hub page
     "ora-year-end-review",                       # emails the year-in-review; Notion Ops Hub page
     "ora-cc-acq-sync-weekly",                    # emails ggoldberg only on a failed sync
+    # Added 2026-12-17. One-time ATTENDED resume of the 2026-12-14 pause (42 CC tasks and one
+    # cloud task), same class as ora-routine-pause-resume-09-21 above. No run guard on purpose:
+    # a second fire skips every task already enabled (step 1) and re-setting enabled: true is a
+    # no-op, while a wrong claim could stop the fleet, backups included, from coming back on.
+    # It sends no email and runs no task. Inert once it fires and its folder is archived:
+    # remove this entry then.
+    "ora-routine-pause-resume-12-20",
 }
 
 # The ONLY way to declare a task harmless. Each entry means a human read the spec
