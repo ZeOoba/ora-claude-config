@@ -167,7 +167,10 @@ try:
     os.makedirs(empty_hooks)
     f = sw.check_references(TABLE_OBJ, empty_hooks)
     check("C4 missing script files -> one REFERENCE per py row",
-          len(f) == len([r for r in TABLE_OBJ["rows"] if r["kind"] == "py"]))
+          len([x for x in f if x["id"] != "timing"]) ==
+          len([r for r in TABLE_OBJ["rows"] if r["kind"] == "py"]))
+    check("C4b ... plus one REFERENCE for the missing timing shim (I6 covers it in depth)",
+          len([x for x in f if x["id"] == "timing"]) == 1)
     t2 = sw.validate_table(__import__("tomllib").loads(
         TABLE_TEXT.replace("args = '--chain bash'", "args = '--chain nope'")))
     check("C5 a row naming an undeclared chain -> REFERENCE",
@@ -259,6 +262,7 @@ try:
     for r in t06["rows"]:
         if r["kind"] == "py":
             open(os.path.join(fake, r["script"]), "w").close()
+    open(os.path.join(fake, "hook-timer.py"), "w").close()  # the R41 timing shim every py row runs through
     f, _ = sw.run_check(t06, PRE_TEXT, fake, dispatcher_chains=r06_chains)
     check("G1 table gains the 2 R-06 rows, settings not yet edited -> exactly 2 UNWIRED",
           kinds(f) == ["UNWIRED", "UNWIRED"] and
@@ -330,6 +334,102 @@ try:
         check("H3 a double BOM is not stripped twice (TableError, exit 2)", False, "no error")
     except sw.TableError:
         check("H3 a double BOM is not stripped twice (TableError, exit 2)", True)
+
+    # ---- I. timing shim (R41 hook item, Phase 1) ------------------------------------------
+    import tomllib as _tl
+    PYX = TABLE_OBJ["paths"]["python"]
+    HD = TABLE_OBJ["paths"]["hooks_dir"]
+    SHIM_NAME = (TABLE_OBJ.get("timing") or {}).get("shim")
+    check("I0 the tracked table declares [timing] shim = hook-timer.py", SHIM_NAME == "hook-timer.py",
+          repr(TABLE_OBJ.get("timing")))
+
+    def legacy_cmd(r):
+        c = '%s "%s/%s"' % (PYX, HD, r["script"])
+        return c + (" " + r["args"] if r.get("args") else "")
+
+    def shim_cmd(r):
+        c = '%s "%s/%s" "%s/%s"' % (PYX, HD, SHIM_NAME, HD, r["script"])
+        return c + (" " + r["args"] if r.get("args") else "")
+
+    py_rows = [r for r in TABLE_OBJ["rows"] if r["kind"] == "py"]
+    sh_rows = [r for r in TABLE_OBJ["rows"] if r["kind"] == "shell"]
+    check("I1 EVERY py row renders wrapped by the shim (script and args preserved)",
+          py_rows and all(sw.row_command(TABLE_OBJ, r) == shim_cmd(r) for r in py_rows),
+          repr([sw.row_command(TABLE_OBJ, r) for r in py_rows][:2]))
+    check("I2 shell rows are NOT wrapped (a python spawn would add the cost we remove)",
+          len(sh_rows) == 2 and all(sw.row_command(TABLE_OBJ, r) == r["command"] for r in sh_rows)
+          and not any("hook-timer" in r["command"] for r in sh_rows))
+    TIMING_BLOCK = "[timing]\nshim = 'hook-timer.py'\n"
+    check("I3 the table text carries the [timing] block verbatim (so I4 really removes it)",
+          TIMING_BLOCK in TABLE_TEXT)
+    t_off = sw.validate_table(_tl.loads(TABLE_TEXT.replace(TIMING_BLOCK, "")))
+    check("I4 removing [timing] restores the old rendering EXACTLY (every row == legacy form)",
+          t_off.get("timing") in (None, {}) and
+          all(sw.row_command(t_off, r) == legacy_cmd(r) for r in t_off["rows"] if r["kind"] == "py")
+          and all(sw.row_command(t_off, r) == r["command"] for r in t_off["rows"] if r["kind"] == "shell"))
+    def all_cmds(t):
+        return [h["command"] for ev in sw.render_hooks(t).values() for e in ev for h in e["hooks"]]
+    check("I4b the only difference between on and off is the shim token insertion",
+          [c.replace('"%s/%s" ' % (HD, SHIM_NAME), "") for c in all_cmds(TABLE_OBJ)] == all_cmds(t_off))
+    check("I5 a settings file rendered WITHOUT the shim is DRIFT against the table (CHANGED, not clean)",
+          kinds(run(sw.dump_settings(sw.render_settings(t_off, OBJ)))) != [])
+    check("I6 check_references flags a missing shim file",
+          any(f["kind"] == "REFERENCE" and "hook-timer" in f["detail"]
+              for f in sw.check_references(TABLE_OBJ, empty_hooks)))
+    shimdir = os.path.join(tmp, "hooks-noshim")
+    os.makedirs(shimdir)
+    for r in py_rows:
+        open(os.path.join(shimdir, r["script"]), "w").close()
+    f = sw.check_references(TABLE_OBJ, shimdir)
+    check("I6b every script present but the shim absent -> exactly one REFERENCE (the shim)",
+          len(f) == 1 and "hook-timer" in f[0]["detail"], repr(f))
+    open(os.path.join(shimdir, "hook-timer.py"), "w").close()
+    check("I6c shim present too -> no REFERENCE", not sw.check_references(TABLE_OBJ, shimdir))
+    # S6: on disk is not enough -- the shim must be tracked by git in the repo holding hooks_dir
+    import subprocess as _sp
+    saved_git_env = {k: os.environ.pop(k) for k in list(os.environ)
+                     if k in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX")}
+    try:
+        repo = os.path.join(tmp, "gitrepo")
+        gh = os.path.join(repo, "hooks")
+        os.makedirs(gh)
+        _sp.run(["git", "init", "-q", repo], check=True, capture_output=True)
+        for r in py_rows:
+            open(os.path.join(gh, r["script"]), "w").close()
+        open(os.path.join(gh, "hook-timer.py"), "w").close()
+        _sp.run(["git", "-C", repo, "add", "hooks"], check=True, capture_output=True)
+        _sp.run(["git", "-C", repo, "rm", "-q", "--cached", "hooks/hook-timer.py"], check=True,
+                capture_output=True)
+        f = sw.check_references(TABLE_OBJ, gh)
+        check("I6e shim on disk but UNTRACKED in a git work tree -> exactly one REFERENCE (not tracked)",
+              len(f) == 1 and "NOT tracked" in f[0]["detail"], repr(f))
+        _sp.run(["git", "-C", repo, "add", "hooks/hook-timer.py"], check=True, capture_output=True)
+        check("I6f shim tracked -> no REFERENCE", not sw.check_references(TABLE_OBJ, gh))
+        check("I6g outside any git work tree, presence on disk is enough (I6c dir)",
+              not sw.check_references(TABLE_OBJ, shimdir))
+    finally:
+        os.environ.update(saved_git_env)
+    check("I6d no [timing] -> the shim file is not required",
+          not [x for x in sw.check_references(t_off, shimdir + "-none") if "hook-timer" in x["detail"]])
+
+    def bad_timing(block, label):
+        try:
+            sw.validate_table(_tl.loads(TABLE_TEXT.replace(TIMING_BLOCK, block)))
+        except sw.TableError:
+            check(label, True)
+            return
+        check(label, False, "no TableError")
+
+    bad_timing("[timing]\nshim = ''\n", "I7 empty shim name rejected")
+    bad_timing("[timing]\nshim = 'a/b.py'\n", "I7b shim with a path separator rejected")
+    bad_timing("[timing]\nshim = 'hook-timer.py'\nbogus = 1\n", "I7c unknown [timing] key rejected")
+    bad_timing("[timing]\nshim = 3\n", "I7d non-string shim rejected")
+    rc, out, err = cli("--check")
+    check("I8 CLI --check is CLEAN with the shim wired (settings.json carries the shim)",
+          rc == 0 and "CLEAN" in out, out + err)
+    live_cmds = [h["command"] for ev in OBJ["hooks"].values() for e in ev for h in e["hooks"]]
+    check("I9 settings.json: every python hook command goes through hook-timer.py",
+          all(("hook-timer.py" in c) for c in live_cmds if c.startswith(PYX + " ")), repr(live_cmds[:3]))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
