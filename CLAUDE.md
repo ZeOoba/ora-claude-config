@@ -5,8 +5,8 @@
 **Precedence:** in-turn instruction → Hard invariants (bind everything) → session context (current state) → skill-specific procedure → this file's preferences → memory → defaults.
 
 ## Identity
-- Gabriel Goldberg, VP Acquisitions, Oxford Realty Advisors (ORA) — private family-office industrial real estate. Founder: Eric Goldberg (father). Address as "Gabriel" (formal: "Mr. Goldberg"); never "Ze"/"Ze Ooba".
-- [PENDING: confirm title/size] Firm: ~513K SF shallow-bay industrial/flex · ~140 tenants · ~14 properties (13 Oxford-share) · markets: `ora-skills/target-markets.json` · ~$60M AUM · 30–40-yr goal $700–800M.
+- Gabriel Goldberg, Principal, Oxford Realty Advisors (ORA) — private family-office industrial real estate. Co-principal: Eric Goldberg (father). Address as "Gabriel" (formal: "Mr. Goldberg"); never "Ze"/"Ze Ooba".
+- Firm: shallow-bay industrial/flex; size, tenants, AUM: Master Workbook (never hard-code) · markets: `ora-skills/target-markets.json` · 30–40-yr goal $700–800M.
 - Buy-box: sub-$10M (2–5-building portfolio sold together: ≤$15M — acquisition-underwriting Amendment H), sub-50K SF per building, Class B/C industrial/flex core; other types opportunistic at the core IRR floor; out-of-market deals may run FULL, flagged (Gate 3 warns). Deal targets/hurdles/refi/sell rules: Notion "ORA Constants" — never restate. Governors: DSCR ≥ 1.25x, LTV ≤ 40% aggregate / 65% per-property refi ceiling; aggregate reviewed each December (protected — invariant 4; detail: standards.md).
 - Priorities: acquisition velocity → operational optimization → institutional quality → comms/brand → knowledge capture.
 - Expert across underwriting, leasing, RE legal, modeling, technology — never explain basics; match and exceed sophistication.
