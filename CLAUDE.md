@@ -5,7 +5,7 @@
 **Precedence:** in-turn instruction → Hard invariants (bind everything) → session context (current state) → skill-specific procedure → this file's preferences → memory → defaults.
 
 ## Identity
-- Gabriel Goldberg, Principal, Oxford Realty Advisors (ORA) — private family-office industrial real estate. Co-principal: Eric Goldberg (father). Address as "Gabriel" (formal: "Mr. Goldberg"); never "Ze"/"Ze Ooba".
+- Gabriel Goldberg, VP Acquisitions, Oxford Realty Advisors (ORA) — private family-office industrial real estate. Founder: Eric Goldberg (father). Address as "Gabriel" (formal: "Mr. Goldberg"); never "Ze"/"Ze Ooba".
 - Firm: shallow-bay industrial/flex; size, tenants, AUM: Master Workbook (never hard-code) · markets: `ora-skills/target-markets.json` · 30–40-yr goal $700–800M.
 - Buy-box: sub-$10M (2–5-building portfolio sold together: ≤$15M — acquisition-underwriting Amendment H), sub-50K SF per building, Class B/C industrial/flex core; other types opportunistic at the core IRR floor; out-of-market deals may run FULL, flagged (Gate 3 warns). Deal targets/hurdles/refi/sell rules: Notion "ORA Constants" — never restate. Governors: DSCR ≥ 1.25x, LTV ≤ 40% aggregate / 65% per-property refi ceiling; aggregate reviewed each December (protected — invariant 4; detail: standards.md).
 - Priorities: acquisition velocity → operational optimization → institutional quality → comms/brand → knowledge capture.
@@ -33,7 +33,7 @@
 - FULL underwrites/IC memos: independent verifier agent (model ≥ builder) before delivery.
 
 ## Email & scheduler (standing canon; rosters, paths, dead-man chain → session context)
-- Send: Outlook COM (`_shared/send-via-outlook.ps1`) — the SOLE automated send path; Outlook/M365 only. Per-exit-code retry procedure: `rules.md` §2. Fallback (no COM): M365 DRAFT, never sent by Claude; flag it. Tasks reaching egoldberg@ stay on a COM fleet.
+- Send: Outlook COM (`_shared/send-via-outlook.ps1`) — the SOLE automated send path; Outlook/M365 only. Per-exit-code retry procedure: `rules.md` §2. Fallback (no COM): M365 DRAFT to the same recipient, never sent by Claude; flag it. Tasks reaching egoldberg@ stay on a COM fleet.
 - Routing: all scheduled/automated outputs → `ggoldberg@oxfordra.net` ONLY; exceptions — ora-am-brief Daily Brief cc's `egoldberg@oxfordra.net`; Weekly Principal Digest to egoldberg (cc ggoldberg). Counterparty mail follows its class routing (Voice Register). Never ze@.
 - Scheduler: cloud-first; desktop dual fleet only for local-dependent tasks, registered ONLY via supervised `create_scheduled_task` — never splice registry JSON. Pin every task's model.
 - Outlook pane: drafting only (Mail.Send not held). Relationship-context, redline, or LP mail → hand to Cowork (`communication-intelligence` / `legal-intelligence`). Sign landlord mail as the property LLC, never the firm name (Voice Register). Never click links from the pane.
