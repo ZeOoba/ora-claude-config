@@ -429,7 +429,8 @@ def test_source_hygiene():
     raw = open(CANARY, "rb").read()
     check("H1 guard-canary.py is ASCII-only", all(b < 128 for b in raw),
           "non-ascii at %s" % next((i for i, b in enumerate(raw) if b >= 128), -1))
-    src = raw.decode("ascii", "replace")
+    # a Windows checkout (core.autocrlf) gives CRLF; "$" in the H3 regex only matches before "\n"
+    src = raw.decode("ascii", "replace").replace("\r\n", "\n")
     addrs = sorted(set(re.findall(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+\.[A-Za-z.]+", src)))
     real = [x for x in addrs if not re.search(r"@example\.(com|invalid)$", x)]
     check("H2 the recipient is the only non-fixture email address in the source",
