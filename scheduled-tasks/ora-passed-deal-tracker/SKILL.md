@@ -155,7 +155,7 @@ Write it on ONE line — `^` is a cmd.exe continuation and hard-fails in both sh
    **3a — query County Sales Comps before searching (added 2026-08-16).** The
    `county-sales-monitor` skill already accumulates recorded industrial sales into
    a Notion comps database on its own monthly cycle (304 transactions at launch).
-   Read the data source id from `~/.claude/skills/county-sales-monitor/SKILL.md`
+   Read the data source id from `C:\Users\Owner\ora-skills\county-sales-monitor\SKILL.md`
    rather than hardcoding it here. Querying it is cheaper and cleaner than
    re-searching the web for a deed this fleet already recorded, and it yields a
    `RECORDED-DEED` confidence rather than a press-release inference.
