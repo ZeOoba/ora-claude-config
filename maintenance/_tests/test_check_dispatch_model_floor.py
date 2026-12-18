@@ -276,6 +276,58 @@ def test_main_exit_codes():
                       os.path.join(tempfile.gettempdir(), "nope-oi052-xyz")]) == 2)
 
 
+def _run_main_capture(argv):
+    """main() return code and everything it printed."""
+    import contextlib
+    import io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = cdmf.main(argv)
+    return rc, buf.getvalue()
+
+
+def test_fable_run_passes_but_prints_retired_note():
+    # R38-8 follow-up (Gabriel 2026-12-18): the floor is a CAPABILITY check, so a
+    # Fable run still PASSES (exit 0, no false alarm on old transcripts), but the
+    # report must say Fable was retired from dispatch 2026-10-05.
+    with tempfile.TemporaryDirectory() as d:
+        write_agent(d, "agent-a.jsonl", [_msg(FABLE), _msg(FABLE)])
+        rc, out = _run_main_capture(["--subagents-dir", d])
+        expect("fable run still exits 0", rc == 0, "got %d" % rc)
+        expect("fable run prints the retired NOTE",
+               "NOTE" in out and "retired from dispatch 2026-10-05" in out, out)
+        expect("fable NOTE names the transcript", "NOTE" in out and "agent-a.jsonl" in out.split("NOTE", 1)[-1], out)
+        expect("fable NOTE says the run still passes the capability floor",
+               "capability" in out.lower(), out)
+    with tempfile.TemporaryDirectory() as d:
+        write_agent(d, "agent-a.jsonl", [_msg("claude-opus-5-5"), _msg("claude-opus-5-5")])
+        rc, out = _run_main_capture(["--subagents-dir", d])
+        expect("opus 5.5 run exits 0", rc == 0, "got %d" % rc)
+        expect("opus 5.5 run prints NO retired NOTE", "retired" not in out, out)
+    with tempfile.TemporaryDirectory() as d:
+        write_agent(d, "agent-a.jsonl", [_msg(FABLE), _msg("claude-opus-4-8")])
+        rc, out = _run_main_capture(["--subagents-dir", d])
+        expect("fable then below-floor still exits 1", rc == 1, "got %d" % rc)
+        expect("fable NOTE does not hide the FAIL result", "RESULT: FAIL" in out, out)
+    with tempfile.TemporaryDirectory() as d:
+        write_agent(d, "agent-a.jsonl", [_msg(FABLE)])
+        write_agent(d, "agent-b.jsonl", [_msg("claude-opus-5-5")])
+        rc, out = _run_main_capture(["--subagents-dir", d])
+        note = out.split("NOTE", 1)[-1] if "NOTE" in out else ""
+        expect("mixed dir: NOTE names only the fable transcript",
+               "agent-a.jsonl" in note and "agent-b.jsonl" not in note, out)
+    for odd in ("claude-fable-5-2[1m]", "fablefoo", "FABLE"):
+        with tempfile.TemporaryDirectory() as d:
+            write_agent(d, "agent-a.jsonl", [_msg(odd)])
+            rc, out = _run_main_capture(["--subagents-dir", d])
+            expect("unranked fable-like id %r FAILs (unknown ranks below floor)" % odd, rc == 1, "got %d" % rc)
+            expect("unranked fable-like id %r gets NO note (it would contradict the FAIL row)" % odd,
+                   "NOTE" not in out, out)
+    expect("floor_rank('fable') shorthand still resolves", cdmf.floor_rank("fable") is not None)
+    expect("claude-fable-5 still ranks at or above the Opus 5.5 floor",
+           cdmf.model_rank("claude-fable-5") >= cdmf.floor_rank("claude-opus-5-5"))
+
+
 def test_full_model_id_floor_arg():
     # A floor given as a full model id resolves and ranks correctly.
     with tempfile.TemporaryDirectory() as d:
