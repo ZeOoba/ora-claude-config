@@ -344,6 +344,30 @@
       "sha256": "e339e514f115536822bf479b995c50a6ab8f66605ba1557a6b9adea73cab41af",
       "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228), CLAUDE.md Invariant 4; line text as of ora-skills origin/main 2026-12-01 (lease-renewal-pipeline v1.4 changelog, ora-skills#320, restating it as an overridable loan-sizing default with NO governor change) added on Gabriel's in-turn 'Yes, fix it' 2026-12-01 -- effective only on Gabriel's approval of the ora-claude-config PR that adds it",
       "excerpt": "- v1.4 (2026-12-01): added `references/renewal_economics.py` (... loan capacity as the lesser of LTV and DSCR sizing) ... The script's 65% LTV, 1.25x DSCR ... defaults restate existing ORA defaults ... NO change to scored or governor constants."
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/version-index.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "bcc6a09614d9f5f72ef74b03ec61204c927a91a0f39d2edb3fa7074741cafdb7",
+      "ratified": "Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); exact-line allowlist chosen 2026-11-09; path re-keyed for acquisition-underwriting v4.81 split",
+      "excerpt": "| v4.45 | 2026-11-08 | Gabriel in-turn ruling 2026-11-08 | Floor DSCR at a 65%-LTV loan uses stabili"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/version-index.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "f828ecd35a7e4775d8afad27e3deeda0ba50648f57f55112204a037304ec61fd",
+      "ratified": "Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); exact-line allowlist chosen 2026-11-09; path re-keyed for acquisition-underwriting v4.81 split",
+      "excerpt": "| v4.44 | 2026-11-08 | Gabriel in-turn ratification 2026-11-08 | DSCR floor tested at a 65%-LTV loan"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/replacement-cost-and-submarkets.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "d151e623ae602f02d22240e76f43409879a7bf426875631674b53738a4826c6c",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); line text as of ora-skills origin/main 2026-11-23 added under audit R34-7 -- effective only on Gabriel's approval of the ora-claude-config PR that adds it; path re-keyed for acquisition-underwriting v4.81 split",
+      "excerpt": "- **Madison DSCR caution:** owner-user pricing USD 148–USD 176/SF makes DSCR ≥1.25x extremely diffic"
     }
   ]
 }
