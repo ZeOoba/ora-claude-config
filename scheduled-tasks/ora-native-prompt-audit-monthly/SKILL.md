@@ -25,12 +25,12 @@ STEPS
 
 1. Compute the run date ONCE and reuse it everywhere: in Bash, `RUN_DATE=$(date '+%A %Y-%m-%d')`. DATE = its date part (YYYY-MM-DD) and MONTH = YYYY-MM.
 
-2. Run the audit headless in ONE PowerShell call. Allow a 15-minute tool timeout and run it in the background if needed. Run it in the PowerShell tool exactly as written, with no powershell -Command wrapper:
+2. Run the audit headless in ONE PowerShell call. Always run it in the background (it took about 9 minutes on 2026-12-18, close to the 10-minute foreground limit) and do not end your turn while it runs: check on it at least every 5 minutes until it finishes. If it passes 20 minutes, stop it, classify it FAILED and go to step 4. Run it in the PowerShell tool exactly as written, with no powershell -Command wrapper:
    $d='C:\Users\Owner\ora-native-audits'; New-Item -ItemType Directory -Force $d | Out-Null; Set-Location $d; $t=[Environment]::GetEnvironmentVariable('CLAUDE_CODE_OAUTH_TOKEN','User'); if (-not $t) { 'NO_TOKEN'; exit 3 }; $env:CLAUDE_CODE_OAUTH_TOKEN=$t; Remove-Item Env:CLAUDE_CODE_CHILD_SESSION,Env:CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH,Env:CLAUDECODE -ErrorAction SilentlyContinue; $out=Join-Path $d ('<DATE>_prompt-audit.md'); & 'C:\Users\Owner\.local\bin\claude.exe' -p '/doctor prompt-audit' --disallowedTools 'Edit,Write,NotebookEdit' 2>&1 | Out-File -Encoding utf8 $out; 'EXIT ' + $LASTEXITCODE; (Get-Item $out).Length
    Replace <DATE> with DATE. Never print the token.
 
 3. Classify the result:
-   - EXIT 0 and the file is over 500 bytes → OK.
+   - EXIT 0 and the output file has a line that is exactly `## Summary` → OK. Do not judge by file size: a harmless stdin warning alone is over 500 bytes.
    - Output contains "NO_TOKEN" or "Failed to authenticate" → AUTH. The long-lived token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run `claude setup-token` and store it again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
    - Anything else → FAILED, quoting the last 20 lines of the output file.
 
