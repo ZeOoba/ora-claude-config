@@ -222,6 +222,12 @@ try:
     import prepush_test_selection as selection  # noqa: E402
 except Exception:  # pragma: no cover - defensive
     selection = None
+# Queues heavy runs machine-wide (hooks/lib/heavy_lock.py). It can only delay this gate, so a
+# missing or broken module means "run now", never "block" and never "skip".
+try:
+    import heavy_lock  # noqa: E402
+except Exception:  # pragma: no cover - defensive
+    heavy_lock = None
 
 HOOK_TEST_FAILURE = Tier("allow-hook-test-failure", "hook-test-failure", 3600, single_use=False)
 APPEND_LOG_SCRIPT = os.path.join(CLAUDE_DIR, "maintenance", "append-event-log.py")
@@ -257,6 +263,32 @@ MAX_PARALLEL_TESTS = 8
 # can never oversubscribe the dev box; an invalid value falls back to the default with a
 # warning (a typo must not silently serialize, or silently parallelize, a run).
 MAX_PARALLEL_ENV = "ORA_GATE_MAX_PARALLEL"
+
+
+# A run of at least this many files waits for the machine-wide heavy-run lock; a smaller
+# LIGHT pick goes straight through. The wait limit is heavy_lock.DEFAULT_WAIT; callers with a
+# time budget of their own set ORA_HEAVY_LOCK_WAIT (push-live-backup.py, the weekly sweep).
+HEAVY_RUN_MIN_FILES = 6
+
+
+def run_suite_queued(tier, total):
+    """run_suite() for this tier, holding the heavy-run lock when the run is a big one."""
+    count = total if tier["mode"] == "full" else len(tier["selected"])
+    lock = None
+    if heavy_lock is not None and count >= HEAVY_RUN_MIN_FILES:
+        sys.stdout.flush()
+        try:
+            lock = heavy_lock.acquire(
+                "pre-push hook tests (%s, %d files)" % (tier["mode"], count))
+        except Exception as e:  # a half-broken module must not block the push
+            sys.stderr.write("hook-tests-gate: heavy-run lock failed (%s); running without it.\n" % e)
+    try:
+        # FULL calls run_suite() exactly as before the tier split (existing test stubs and
+        # the weekly sweep depend on that call shape).
+        return run_suite() if tier["mode"] == "full" else run_suite(only=tier["selected"])
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 def max_parallel_tests(env=None):
@@ -1169,10 +1201,9 @@ def main(argv=None, stdin_text=None):
     if stdin_text is None:
         stdin_text = _read_stdin_if_piped() if has_remote else ""
     tier = choose_tier(argv, stdin_text)
-    sys.stdout.write(format_tier_banner(tier, len(discover_test_files())) + "\n")
-    # FULL calls run_suite() exactly as before the tier split (existing test stubs and
-    # the weekly sweep depend on that call shape).
-    results = run_suite() if tier["mode"] == "full" else run_suite(only=tier["selected"])
+    total = len(discover_test_files())
+    sys.stdout.write(format_tier_banner(tier, total) + "\n")
+    results = run_suite_queued(tier, total)
     # Fail-closed floor (code review finding, 2026-07-25): discovery now sweeps several
     # independently-vanishable roots. glob.glob() on a missing directory
     # returns [] rather than raising, so a miscomputed CLAUDE_DIR or an accidentally
