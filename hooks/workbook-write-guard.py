@@ -169,7 +169,8 @@ fail-CLOSED guard with malformed input bricked Write/Edit/Bash machine-wide.
 TEST SEAMS (env vars -- TEST ONLY, never set in settings.json or a scheduled task;
 setting them in production would point a security gate at an attacker-chosen name,
 same caveat as ORA_CONFIG_GUARD_ROOT / ORA_OVERRIDE_SESSIONS_DIR):
-  ORA_WORKBOOK_GUARD_NAME, and the lib's ORA_OVERRIDE_SESSIONS_DIR.
+  ORA_WORKBOOK_GUARD_NAME (ADDS a guarded name; never replaces the built-in list), and
+  the lib's ORA_OVERRIDE_SESSIONS_DIR.
 
 Stdlib only. ASCII-only. Windows (`python`).
 """
@@ -408,10 +409,11 @@ SHELL_COMMAND_FIELDS = ("command", "cmd", "input", "script")
 
 
 def workbook_names():
-    """Lower-cased basenames to guard. The ORA_WORKBOOK_GUARD_NAME test seam REPLACES
-    the built-in list with its single name (tests pin a stand-in name)."""
+    """Lower-cased basenames to guard. The ORA_WORKBOOK_GUARD_NAME test seam ADDS its
+    single name to the built-in list (tests pin a stand-in name); it can only widen what
+    is guarded, never narrow it, so a persisted seam cannot disable the guard."""
     override = (os.environ.get("ORA_WORKBOOK_GUARD_NAME") or "").strip()
-    names = (override,) if override else DEFAULT_WORKBOOK_NAMES
+    names = DEFAULT_WORKBOOK_NAMES + ((override,) if override else ())
     return tuple(n.strip().lower() for n in names if n.strip())
 
 

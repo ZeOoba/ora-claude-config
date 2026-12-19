@@ -48,8 +48,19 @@ def _norm(p):
     return os.path.normcase(os.path.abspath(p))
 
 
+try:
+    import os as _os, sys as _sys
+    _lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def target_rules_md():
-    return os.environ.get("ORA_RULES_MD") or DEFAULT_RULES_MD
+    return _seam_path("ORA_RULES_MD") or DEFAULT_RULES_MD
 
 
 def is_rules_md(file_path):

@@ -316,8 +316,15 @@ GIT_VALUE_OPTS = frozenset((
 ))
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def target_index():
-    return os.environ.get("ORA_MEMORY_INDEX") or DEFAULT_MEMORY_INDEX
+    return _seam_path("ORA_MEMORY_INDEX") or DEFAULT_MEMORY_INDEX
 
 
 def _git(repo, *args):
