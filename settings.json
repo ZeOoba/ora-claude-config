@@ -156,7 +156,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/engineering-router.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/engineering-router.py\""
           }
         ]
       }
@@ -167,7 +167,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/posttooluse-dispatcher.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/posttooluse-dispatcher.py\"",
             "timeout": 360
           }
         ]
@@ -177,7 +177,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
             "async": true
           }
         ]
@@ -187,7 +187,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/posttooluse-write-dispatcher.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/posttooluse-write-dispatcher.py\""
           }
         ]
       },
@@ -196,7 +196,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/scheduled-task-update-postguard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/scheduled-task-update-postguard.py\""
           }
         ]
       }
@@ -207,7 +207,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\""
           }
         ]
       },
@@ -216,7 +216,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\" --chain bash"
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\" --chain bash"
           }
         ]
       },
@@ -225,7 +225,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\" --chain shell"
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/pretooluse-dispatcher.py\" --chain shell"
           }
         ]
       },
@@ -234,7 +234,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/ora-autonomy-gate.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/ora-autonomy-gate.py\""
           }
         ]
       },
@@ -252,7 +252,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
           }
         ]
       },
@@ -261,7 +261,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/ora-autonomy-gate.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/ora-autonomy-gate.py\""
           }
         ]
       },
@@ -270,7 +270,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/override-mint-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/override-mint-guard.py\""
           }
         ]
       },
@@ -279,7 +279,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
           }
         ]
       },
@@ -288,7 +288,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/confidentiality-guard.py\""
           }
         ]
       },
@@ -297,7 +297,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/registry-write-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/registry-write-guard.py\""
           }
         ]
       },
@@ -306,7 +306,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/ascii-only-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/ascii-only-guard.py\""
           }
         ]
       },
@@ -315,7 +315,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/config-write-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/config-write-guard.py\""
           }
         ]
       },
@@ -324,7 +324,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/lint-config-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/lint-config-guard.py\""
           }
         ]
       },
@@ -333,7 +333,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/workbook-write-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/workbook-write-guard.py\""
           }
         ]
       },
@@ -342,7 +342,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/memory-index-guard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/memory-index-guard.py\""
           }
         ]
       },
@@ -351,7 +351,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/agent-model-tier-warn.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/agent-model-tier-warn.py\""
           }
         ]
       },
@@ -360,7 +360,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/scheduled-task-update-preguard.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/scheduled-task-update-preguard.py\""
           }
         ]
       },
@@ -369,7 +369,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/mcp-delete-guard.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/mcp-delete-guard.py\"",
             "timeout": 30
           }
         ]
@@ -379,7 +379,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/sensitive-file-guard.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/sensitive-file-guard.py\"",
             "timeout": 10
           }
         ]
@@ -398,7 +398,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/repo-freshness.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/repo-freshness.py\"",
             "timeout": 25,
             "statusMessage": "Checking oxford-command-center freshness"
           }
@@ -408,7 +408,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/active-work-broadcast.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/active-work-broadcast.py\"",
             "timeout": 10,
             "statusMessage": "Checking for cross-session claims"
           }
@@ -418,7 +418,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
             "async": true
           }
         ]
@@ -429,7 +429,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
             "async": true
           }
         ]
@@ -440,7 +440,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/fleet-session-hook.py\"",
             "async": true
           }
         ]
@@ -449,7 +449,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/eos-telemetry.py\""
+            "command": "C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe \"C:/Users/Owner/.claude/hooks/hook-timer.py\" \"C:/Users/Owner/.claude/hooks/eos-telemetry.py\""
           }
         ]
       }
