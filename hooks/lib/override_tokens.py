@@ -115,13 +115,24 @@ class Tier(object):
         self.requires_extra_check = requires_extra_check
 
 
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def sessions_root():
     """ORA_OVERRIDE_SESSIONS_DIR is a TEST SEAM ONLY -- it must never be set in
     settings.json's env block or any production scheduled-task context. Setting it there
     would let a process redirect a security gate's override lookup to an attacker-writable
     directory. It exists purely so the gate tests can isolate themselves from whatever is
     live in the real sessions folder."""
-    return os.environ.get("ORA_OVERRIDE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    return _seam_path("ORA_OVERRIDE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
 
 
 def token_path(session_id, name):

@@ -138,9 +138,16 @@ def _sanitize(value, limit=160):
     return "".join(c if c in _SAFE else "_" for c in value)[:limit]
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def _log(decision, fields):
     try:
-        path = os.environ.get("ORA_MCP_DELETE_LOG") or LOG_PATH
+        path = _seam_path("ORA_MCP_DELETE_LOG") or LOG_PATH
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
             if os.path.getsize(path) > LOG_MAX_BYTES:
@@ -207,7 +214,7 @@ def _date(value):
 
 
 def _load_allowlist():
-    path = os.environ.get("ORA_MCP_DELETE_ALLOWLIST") or ALLOWLIST_PATH
+    path = _seam_path("ORA_MCP_DELETE_ALLOWLIST") or ALLOWLIST_PATH
     try:
         with open(path, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)

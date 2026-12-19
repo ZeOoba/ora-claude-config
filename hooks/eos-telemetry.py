@@ -187,6 +187,17 @@ def is_duplicate_of_last(out_file, session_id, record):
         return False
 
 
+try:
+    import os as _os, sys as _sys
+    _lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def main():
     raw = sys.stdin.read()
     # NOT named `payload` -- that is a module-level function here, and
@@ -244,7 +255,7 @@ def main():
     if edits == 0 and not bash_test_ran and not task_dispatched:
         return
 
-    out_dir = os.environ.get("EOS_TELEMETRY_DIR") or DEFAULT_DIR
+    out_dir = _seam_path("EOS_TELEMETRY_DIR") or DEFAULT_DIR
     try:
         os.makedirs(out_dir, exist_ok=True)
     except Exception:
@@ -255,7 +266,7 @@ def main():
     override_reason = None
     override_at = None
     try:
-        sessions_dir = os.environ.get("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+        sessions_dir = _seam_path("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
         override_path = os.path.join(sessions_dir, session_id, "override")
         if os.path.isfile(override_path):
             override_used = True

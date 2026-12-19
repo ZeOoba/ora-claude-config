@@ -96,7 +96,10 @@ spec = __import__("importlib.util").util.spec_from_file_location("disp", DISPATC
 disp = __import__("importlib.util").util.module_from_spec(spec)
 spec.loader.exec_module(disp)
 check("S1 CHAINS['shell'] is exactly the git-discipline guards, in bash-chain order",
-      disp.CHAINS.get("shell") == SHELL_CHAIN, repr(disp.CHAINS.get("shell")))
+      disp.CHAINS.get("shell") == SHELL_CHAIN + ["env-persist-guard"], repr(disp.CHAINS.get("shell")))
+# env-persist-guard (2026-12-18, test-seam hardening) is the one NON-git guard appended to the
+# shell chain (setx / reg / [Environment] writes run from PowerShell too); S3 below scopes
+# to the git-discipline guards, so it is expected last and checked separately here.
 bash_order = [g for g in disp.CHAINS["bash"] if g in SHELL_CHAIN]
 check("S1 the shell chain keeps the bash chain's relative order", bash_order == SHELL_CHAIN, repr(bash_order))
 

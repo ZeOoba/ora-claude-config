@@ -315,9 +315,20 @@ def _root_record_dirs(budget):
     return found
 
 
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path_list as _seam_path_list
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path_list(name, environ=None, sep=None):
+        return None
+
+
 def store_dirs(budget=None):
     """Directories holding local_*.json records. [] when nothing is found."""
-    seam = os.environ.get(ENV_STORE_DIRS)
+    seam = _seam_path_list(ENV_STORE_DIRS)
     if seam is not None:
         return [d for d in seam.split(os.pathsep) if d]
     budget = _Budget(BUDGET_SECONDS) if budget is None else budget

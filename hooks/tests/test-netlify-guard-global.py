@@ -154,7 +154,10 @@ def main():
         # --- 2. ORA_OVERRIDE_SESSIONS_DIR in every casing is ignored by the validator ----
         sess = mint_token_dir(tmp)
         # Control: the minted token IS valid when the seam is honoured (direct validator run).
-        env = {"SystemRoot": os.environ.get("SystemRoot", ""), "ORA_OVERRIDE_SESSIONS_DIR": sess}
+        # TEMP/TMP must be passed: the seam is honoured only inside the child's temp dir
+        # (hooks/lib/seam_gate.py), and a bare env would resolve a different temp root.
+        env = {"SystemRoot": os.environ.get("SystemRoot", ""), "ORA_OVERRIDE_SESSIONS_DIR": sess,
+               "TEMP": tempfile.gettempdir(), "TMP": tempfile.gettempdir()}
         p = subprocess.run([PYTHON_EXE, "-I", "-S", VALIDATOR, "--session", SESSION],
                            env=env, capture_output=True, text=True)
         check("control: minted token valid via seam", p.returncode == 0, "rc=%s %s%s" % (p.returncode, p.stdout, p.stderr))

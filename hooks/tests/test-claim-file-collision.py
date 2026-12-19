@@ -154,7 +154,7 @@ def run_guard(file_path, session_id, sessions_dir, claims_dir, repo, live=()):
                SHARED_CHECKOUT_REPOS=repo,
                # Force the legacy single-file liveness branch regardless of real
                # machine state (same reason test-shared-checkout-guard.py does).
-               ORA_FLEET_SESSIONS_DIR="C:/does/not/exist_cfc_sessions_dir")
+               ORA_FLEET_SESSIONS_DIR=os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir"))
     if live:
         env["ORA_FLEET_STATE"] = write_liveness(live, repo)
     payload = json.dumps({"session_id": session_id,
@@ -327,7 +327,7 @@ env_out = subprocess.run(
     capture_output=True, timeout=60,
     env=dict(os.environ, SHARED_CHECKOUT_SESSIONS_DIR=inj_sessions,
              ORA_ACTIVE_WORK_DIR=claims_only, SHARED_CHECKOUT_REPOS=repo,
-             ORA_FLEET_SESSIONS_DIR="C:/does/not/exist_cfc_sessions_dir",
+             ORA_FLEET_SESSIONS_DIR=os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir"),
              ORA_FLEET_STATE=evil_state))
 try:
     ictx = (json.loads(env_out.stdout.decode("utf-8", "replace"))
@@ -386,7 +386,7 @@ def run_with_status(status, sid):
         capture_output=True, timeout=60,
         env=dict(os.environ, SHARED_CHECKOUT_SESSIONS_DIR=flip_sessions,
                  ORA_ACTIVE_WORK_DIR=empty_sessions, SHARED_CHECKOUT_REPOS=repo,
-                 ORA_FLEET_SESSIONS_DIR="C:/does/not/exist_cfc_sessions_dir",
+                 ORA_FLEET_SESSIONS_DIR=os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir"),
                  ORA_FLEET_STATE=st))
     return "SAME-FILE" in p.stdout.decode("utf-8", "replace").upper()
 

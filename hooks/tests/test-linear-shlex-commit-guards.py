@@ -484,6 +484,12 @@ def test_guards_stay_live_when_the_lib_module_is_missing():
     # stdlib class -- never go inert, never crash.
     stage = tempfile.mkdtemp(prefix="lscg-partial-")
     os.makedirs(os.path.join(stage, "lib"))
+    # Only linear_shlex is "missing" in this partial deploy. seam_gate.py is copied so the
+    # ORA_MEMORY_INDEX test seam is still honoured (a guard with NO seam_gate fails closed
+    # and ignores every seam -- hooks/lib/seam_gate.py -- which would make the fixture's
+    # redirected index unreachable and this test vacuous).
+    shutil.copy(os.path.join(HOOKS_DIR, "lib", "seam_gate.py"),
+                os.path.join(stage, "lib", "seam_gate.py"))
     for name in ("commit-hygiene-guard.py", "memory-orphan-link-guard.py"):
         shutil.copy(os.path.join(HOOKS_DIR, name), os.path.join(stage, name))
     repo, idx = _make_repo(orphan=True)

@@ -79,8 +79,15 @@ DEFAULT_SETTINGS = (
 )
 
 
+try:
+    from seam_gate import seam_path_list as _seam_path_list
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path_list(name, environ=None, sep=None):
+        return None
+
+
 def _settings_files():
-    env = os.environ.get("ORA_PIPEMASK_SETTINGS")
+    env = _seam_path_list("ORA_PIPEMASK_SETTINGS")
     if env:
         return [p for p in env.split(os.pathsep) if p], True
     return list(DEFAULT_SETTINGS), False

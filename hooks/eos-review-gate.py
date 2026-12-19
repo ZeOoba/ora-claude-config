@@ -566,8 +566,15 @@ def review_key(repo, rels, digest_fn=None):
 # the review artifact
 # ---------------------------------------------------------------------------
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def sessions_dir():
-    return os.environ.get("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    return _seam_path("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
 
 
 def accepted_models():
