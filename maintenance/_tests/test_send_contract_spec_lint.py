@@ -117,8 +117,8 @@ _NUMSEP = r"(?:\s*[,/]\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+|\s+)"
 EXPLICIT_56 = re.compile(
     r"(?:\bexit(?:s|ed)?(?:[\s-]*(?:codes?|status))?(?:\s+with\s+codes?)?|\b(?:return|error)\s*codes?"
     r"|\bstatus|\bcodes?|\bLASTEXITCODE|\berrorlevel|\breturn(?:s|ed)?)"
-    r"[\s-]*(?:of\s+|is\s+|=+\s*|:\s*|-eq\s+|-in\s+|\(\s*)?(?:\d+" + _NUMSEP + r")*(?:[56]|five|six)\b"
-    r"|\bexit(?:\s+codes?)?\s*[1-5]\s*(?:-|to|through)\s*6\b", re.I)
+    r"[\s-]*(?:of\s+|is\s+|=+\s*|:\s*|-eq\s+|-in\s+|\(\s*)?(?:\d+" + _NUMSEP + r")*(?:[567]|five|six|seven)\b"
+    r"|\bexit(?:\s+codes?)?\s*[1-6]\s*(?:-|to|through)\s*[67]\b", re.I)
 GENERIC = re.compile(r"\bnon[\s-]?zero|\bany\s+(?:send\s+)?(?:failure|error)|\bon\s+(?:any\s+)?error\b|"
                      r"\bon\s+(?:a\s+)?(?:COM\s+)?(?:send\s+)?failure|\bif\s+(?:the\s+)?send\s+fails|"
                      r"\bunsuccessful(?:ly)?\b|\b(?:does|did|do)\s+not\s+succeed|\b(?:doesn't|didn't|don't)\s+succeed|"
@@ -489,6 +489,8 @@ FIXTURES = [
     ("If send-via-outlook.ps1 exits non-zero, flag this loudly \u2014 a failed run needs a human look, "
      "not a quiet retry next month.", None),
     ("send-via-outlook.ps1 exit 6: retry once.", "explicit"),
+    ("send-via-outlook.ps1 exit 7: retry once.", "explicit"),
+    ("send-via-outlook.ps1 exit 7: do NOT retry, create one draft.", None),
     ("send-via-outlook.ps1 exit 5 or exit 6: do NOT retry, flag immediately.", None),
     ("send-via-outlook.ps1: exit 2 or 4 -> retry once.", None),
     ("Exit 2 (USAGE ERROR) or exit 5 (EVENT COMMIT FAILURE): retry the exact same command once. "

@@ -63,7 +63,9 @@ SEND_SCRIPT = os.path.join(CLAUDE, "scheduled-tasks", "_shared", "send-via-outlo
 PAGE_TO = "ggoldberg@oxfordra.net"
 DESKTOP_ALERT = os.path.join(HOME, "Desktop", "ORA-CHECK-FAILED.txt")
 # send-via-outlook.ps1 exit codes worth a second attempt (CLAUDE.md): 2 = COM
-# failure, 4 = timeout. 1 (usage error) and 3 (stuck wizard) are terminal.
+# failure, 4 = timeout. 1 (usage error) and 3 (stuck wizard) are terminal, and so is 7:
+# the script already retried, and this runner has no connector to make the draft it asks
+# for, so it goes straight to the desktop file.
 RETRYABLE_SEND_CODES = (2, 4)
 
 
@@ -177,6 +179,11 @@ def render_body(result):
     return "\n".join(lines)
 
 
+# The script retries once by itself. An Outlook call that cannot be interrupted holds one attempt for about
+# 137 s (Stop-Job waits), so two attempts plus the delay take about 280 s, after a cold start of up to 133 s.
+SEND_TIMEOUT_SECONDS = 450
+
+
 def page(result, findings_paths=None, send_script=None, desktop_alert=None):
     """Page Gabriel. Outlook COM first (canonical), desktop file as the fallback.
 
@@ -201,7 +208,7 @@ def page(result, findings_paths=None, send_script=None, desktop_alert=None):
                     ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
                      "-File", send_script, "-To", PAGE_TO,
                      "-Subject", subject, "-Body", body, "-BodyFormat", "text"],
-                    capture_output=True, text=True, timeout=180,
+                    capture_output=True, text=True, timeout=SEND_TIMEOUT_SECONDS,
                 )
                 if proc.returncode == 0:
                     return "email"
@@ -217,6 +224,12 @@ def page(result, findings_paths=None, send_script=None, desktop_alert=None):
                 if attempt == 2:
                     body += "\n\n[Outlook COM send failed rc=%d after 2 attempts: %s]" % (
                         proc.returncode, _ascii(proc.stderr)[:500])
+            except subprocess.TimeoutExpired:
+                # The script may have been killed at any point, Send() included, so a relaunch could
+                # send twice. Never retry: record the doubt and write the desktop file.
+                body += "\n\n[Outlook COM send killed after %ds; it may or may not have gone out]" % (
+                    SEND_TIMEOUT_SECONDS)
+                break
             except Exception as exc:  # noqa: BLE001 -- the fallback must survive anything
                 if attempt == 2:
                     body += "\n\n[Outlook COM send raised: %s]" % _ascii(exc)[:500]

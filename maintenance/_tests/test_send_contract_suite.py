@@ -11,7 +11,7 @@ Static checks:
   S1  every ORA_SEND_ environment read in send-via-outlook.ps1 (case-insensitive; `$env:` or
       GetEnvironmentVariable) sits on a line guarded by `$WhatIf -and` or `if ($WhatIf)` -- a test
       seam must never be able to alter a real send;
-  S2  the script's .NOTES exit table documents codes 0..6;
+  S2  the script's .NOTES exit table documents codes 0..7;
   S3  ground-truth-run-index.py's send-log parser still reads the new OK-line shape and does
       NOT count SEND-INTENT / DEDUP-SKIP / SEND-STATE-UNKNOWN lines as sends.
 
@@ -114,7 +114,7 @@ check("S1 self-test: unguarded, inverted, else-branch, comment-guarded, Env: dri
 # --- S2 -------------------------------------------------------------------------------------
 m = re.search(r"\.NOTES(.*?)#>", src, re.S)
 notes = m.group(1) if m else ""
-for code in range(7):
+for code in range(8):
     check("S2 .NOTES documents exit %d" % code, re.search(r"\b%d = " % code, notes) is not None)
 
 # --- S3 -------------------------------------------------------------------------------------
