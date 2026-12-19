@@ -69,7 +69,7 @@ def run_guard(cmd, index_path, cwd=None):
 
 # ---------------------------------------------------------------- index-guard
 print("== memory-index-guard: which files count as an index ==")
-MEM = "C:/x/projects/proj/memory"
+MEM = __import__("tempfile").mkdtemp(prefix="msg-").replace("\\", "/") + "/projects/proj/memory"
 os.environ["ORA_MEMORY_INDEX"] = MEM + "/MEMORY.md"
 check("root MEMORY.md is an index", mig.is_memory_index(MEM + "/MEMORY.md"), True)
 check("sibling INDEX_reference.md is an index",

@@ -41,6 +41,17 @@ def is_code_path(file_path):
     return True
 
 
+try:
+    import os as _os, sys as _sys
+    _lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def main():
     raw = sys.stdin.read()
     payload = json.loads(raw)
@@ -58,7 +69,7 @@ def main():
     if not is_code_path(file_path):
         return  # not a code path -> allow silently
 
-    sessions_dir = os.environ.get("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    sessions_dir = _seam_path("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
     sess_dir = os.path.join(sessions_dir, session_id)
 
     # Existing markers -> allow.

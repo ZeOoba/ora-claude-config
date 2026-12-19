@@ -121,6 +121,13 @@ def _written_plan_evidence(prompt_raw):
     return None
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def _approve_plan_from_prompt(data, prompt_raw):
     """Write the same permanent plan-approved marker eos-plan-marker.py writes
     for a real /plan run, when THIS turn's prompt already reads as one (see
@@ -134,7 +141,7 @@ def _approve_plan_from_prompt(data, prompt_raw):
         evidence = _written_plan_evidence(prompt_raw)
         if not evidence:
             return
-        base = os.environ.get("EOS_SESSIONS_DIR") or \
+        base = _seam_path("EOS_SESSIONS_DIR") or \
             "C:/Users/Owner/.claude/hooks/sessions"
         sess = os.path.join(base, sid)
         os.makedirs(sess, exist_ok=True)
@@ -155,7 +162,7 @@ def _reset_plan_gate_budget(data, prompt_raw, prompt_lower):
         evidence = _scoped_directive_evidence(prompt_raw, prompt_lower)
         if not evidence:
             return
-        base = os.environ.get("EOS_SESSIONS_DIR") or \
+        base = _seam_path("EOS_SESSIONS_DIR") or \
             "C:/Users/Owner/.claude/hooks/sessions"
         sess = os.path.join(base, sid)
         count_file = os.path.join(sess, "code-edits.count")

@@ -112,6 +112,9 @@ def matches(matcher, tool, anchored=True):
 
 def guard_id(command, chains):
     """[guard ids] a settings.json hook command runs."""
+    # R41: every python hook is wrapped `python ".../hook-timer.py" ".../<script>.py"`; the
+    # shim is not a guard, so identify the guard by the script it runs.
+    command = re.sub(r'"[^"]*/hook-timer\.py"\s+', "", command, count=1)
     if "pretooluse-dispatcher.py" in command:
         m = re.search(r"--chain\s+(\S+)", command)
         return list(chains[m.group(1)] if m else chains["editwrite"])

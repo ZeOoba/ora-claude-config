@@ -76,6 +76,15 @@ def validate_table(raw):
         if not isinstance(paths.get(need), str) or not paths[need]:
             raise TableError("[paths] needs a non-empty %r" % need)
     paths["hooks_dir"] = paths["claude_dir"] + "/hooks"
+    timing = None
+    if "timing" in raw:
+        t = raw["timing"]
+        if not isinstance(t, dict) or set(t) - {"shim"}:
+            raise TableError("[timing] accepts only `shim`")
+        shim = t.get("shim")
+        if (not isinstance(shim, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*\.py$", shim)):
+            raise TableError("[timing] shim must be a bare script name (hooks/<name>.py)")
+        timing = {"shim": shim}
     matchers = dict(raw.get("matchers") or {})
     names = dict(paths)
     for k, v in matchers.items():
@@ -135,14 +144,20 @@ def validate_table(raw):
             raise TableError("chain %s lists a guard twice" % name)
         cseen.add(name)
         chains[name] = list(guards)
-    return {"paths": paths, "event_order": order, "rows": rows, "chains": chains}
+    return {"paths": paths, "event_order": order, "rows": rows, "chains": chains,
+            "timing": timing}
 
 
 def row_command(table, row):
     if row["kind"] == "shell":
         return row["command"]
     p = table["paths"]
-    cmd = '%s "%s/%s"' % (p["python"], p["hooks_dir"], row["script"])
+    shim = (table.get("timing") or {}).get("shim")
+    if shim:  # R41: every python hook runs through the timing shim (shell rows never do)
+        cmd = '%s "%s/%s" "%s/%s"' % (p["python"], p["hooks_dir"], shim, p["hooks_dir"],
+                                      row["script"])
+    else:
+        cmd = '%s "%s/%s"' % (p["python"], p["hooks_dir"], row["script"])
     return cmd + (" " + row["args"] if row.get("args") else "")
 
 
@@ -272,11 +287,46 @@ def diff_chains(table, dispatcher_chains):
     return out
 
 
+def _git_tracked(hooks_dir, name):
+    """True if `name` is tracked in the git work tree containing hooks_dir; True also when
+    hooks_dir is not inside any work tree (presence on disk is then all that can be
+    checked); False when untracked; None when git itself could not be run."""
+    import subprocess
+    try:
+        inside = subprocess.run(["git", "-C", hooks_dir, "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True, timeout=30)
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return True
+        tracked = subprocess.run(["git", "-C", hooks_dir, "ls-files", "--error-unmatch", name],
+                                 capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return tracked.returncode == 0
+
+
 def check_references(table, hooks_dir):
     """REFERENCE findings: a py row whose script is missing makes CPython exit 2 and
     blocks every call that row routes -- the failure R-06 calls out. Also a row naming
     an undeclared dispatcher chain."""
     out = []
+    shim = (table.get("timing") or {}).get("shim")
+    if shim and not os.path.isfile(os.path.join(hooks_dir, shim)):
+        out.append({"kind": "REFERENCE", "id": "timing",
+                    "detail": "timing shim hooks/%s does not exist (every py row runs "
+                              "through it)" % shim})
+    elif shim:
+        # On disk is not enough: a rendered settings.json that lands while the shim is
+        # untracked deploys a wrapper every other checkout lacks (missing shim = exit 2 =
+        # every prompt and gated tool blocked).
+        state = _git_tracked(hooks_dir, shim)
+        if state is False:
+            out.append({"kind": "REFERENCE", "id": "timing",
+                        "detail": "timing shim hooks/%s exists but is NOT tracked by git "
+                                  "(git add it before the wired settings.json lands)" % shim})
+        elif state is None:
+            out.append({"kind": "REFERENCE", "id": "timing",
+                        "detail": "cannot verify hooks/%s is tracked by git (git failed to "
+                                  "run)" % shim})
     for r in table["rows"]:
         if r["kind"] != "py":
             continue

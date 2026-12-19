@@ -29,13 +29,26 @@ DEFAULT_TTL_H = 6.0  # matches fleet-session-hook.py's SESSION_PRUNE_H = 6
 TOUCHED_BASENAME = "touched-files.txt"
 
 
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path as _seam_path, seam_value as _seam_value
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+    def _seam_value(name, companion, environ=None):
+        return None
+
+
 def sessions_dir():
-    return os.environ.get("COMMIT_PROVENANCE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    return _seam_path("COMMIT_PROVENANCE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
 
 
 def ttl_h():
     try:
-        return float(os.environ.get("COMMIT_PROVENANCE_TTL_H") or DEFAULT_TTL_H)
+        return float(_seam_value("COMMIT_PROVENANCE_TTL_H", "COMMIT_PROVENANCE_SESSIONS_DIR") or DEFAULT_TTL_H)
     except Exception:
         return DEFAULT_TTL_H
 

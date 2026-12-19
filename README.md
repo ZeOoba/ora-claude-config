@@ -76,7 +76,7 @@ scheduled task (`maintenance/checkout-merge-forward.py`, which never leaves a co
 ### Guard pipeline
 
 `settings.json` wires hooks on six events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
-`SessionStart`, `Stop`, `SessionEnd`), 31 hook entries in all. The entries are rendered from a
+`SessionStart`, `Stop`, `SessionEnd`), 32 hook entries in all. The entries are rendered from a
 single table, [`hooks/wiring/settings-wiring.toml`](hooks/wiring/settings-wiring.toml), and
 `python maintenance/render-settings-wiring.py --check` fails on any difference.
 
@@ -91,7 +91,7 @@ write tools, MCP delete-shaped tools, the scheduled-tasks MCP) are covered by di
 flowchart LR
     CALL["Tool call"] --> M{"settings.json<br/>PreToolUse matcher"}
     M -->|"Edit / Write / MultiEdit"| DEW["pretooluse-dispatcher.py<br/>editwrite chain, 13 guards"]
-    M -->|"Bash"| DB["pretooluse-dispatcher.py<br/>--chain bash, 16 guards"]
+    M -->|"Bash"| DB["pretooluse-dispatcher.py<br/>--chain bash, 17 guards"]
     M -->|"Edit / Write"| INLINE["Inline sensitive-file blocker<br/>credentials / .env paths"]
     M -->|"NotebookEdit, PowerShell,<br/>MCP write and delete tools"| DIRECT["Direct entries<br/>autonomy, confidentiality, config, lint,<br/>workbook, registry, memory-index, ascii,<br/>override-mint, sensitive-file, mcp-delete,<br/>scheduled-task preguard"]
 
@@ -102,13 +102,13 @@ flowchart LR
 
     subgraph BC["bash chain, in order"]
         direction TB
-        B1["ora-autonomy-gate"] --> B2["confidentiality-guard"] --> B3["config-write-guard"] --> B4["lint-config-guard"] --> B5["workbook-write-guard"] --> B6["eos-evidence-gate"] --> B7["eos-review-gate"] --> B8["commit-provenance-guard"] --> B9["worktree-isolation-guard"] --> B10["destructive-git-guard"] --> B11["memory-orphan-link-guard"] --> B12["commit-hygiene-guard"] --> B13["override-mint-guard"] --> B14["winpath-guard"] --> B15["rewrite-advisory-guard"] --> B16["pipe-mask-guard"]
+        B1["ora-autonomy-gate"] --> B2["confidentiality-guard"] --> B3["config-write-guard"] --> B4["lint-config-guard"] --> B5["workbook-write-guard"] --> B6["eos-evidence-gate"] --> B7["eos-review-gate"] --> B8["commit-provenance-guard"] --> B9["worktree-isolation-guard"] --> B10["destructive-git-guard"] --> B11["memory-orphan-link-guard"] --> B12["commit-hygiene-guard"] --> B13["override-mint-guard"] --> B14["env-persist-guard"] --> B15["winpath-guard"] --> B16["rewrite-advisory-guard"] --> B17["pipe-mask-guard"]
     end
 
     DEW --> E1
     DB --> B1
     E13 --> RES{"Any guard<br/>exit 2 or deny?"}
-    B16 --> RES
+    B17 --> RES
     DIRECT --> RES
     INLINE --> RES
     RES -->|"yes: first block wins,<br/>chain short-circuits"| BLOCK["Tool call refused"]
@@ -179,13 +179,13 @@ Six standalone Mermaid diagrams, each citing its sources in a `%%` header, live 
 
 ## Repository layout
 
-Tracked-file counts from `git ls-files` on **2026-11-10** (1,654 tracked files in total).
+Tracked-file counts from `git ls-files` on **2026-11-10** (1,654 tracked files in total); the `hooks/` row was refreshed 2026-12-18.
 
 | Path | Purpose | Tracked files |
 |---|---|---:|
 | `CLAUDE.md` | Global operating prompt loaded into every session (identity, invariants, routing, Engineering OS) | 1 |
 | `settings.json` | Hook wiring, permissions (`allow` / `deny`, `defaultMode`), env, model, status line, plugins, skill overrides | 1 |
-| [`hooks/`](hooks/) | 42 hook scripts + `mcp-delete-allowlist.json`; `lib/` (24 shared modules), `tests/` (75 test files + 7 test-lib files), `wiring/settings-wiring.toml`, `bin/netlify-guard-global.js` (machine-wide Netlify CLI shim), `archive/` | ~155 |
+| [`hooks/`](hooks/) | 45 hook scripts + `mcp-delete-allowlist.json`; `lib/` (26 shared modules), `tests/` (89 test files + 8 test-lib files), `wiring/settings-wiring.toml`, `bin/netlify-guard-global.js` (machine-wide Netlify CLI shim), `archive/` | ~155 |
 | [`maintenance/`](maintenance/) | 105 top-level probes, engines and launchers (82 `.py`, 16 `.ps1`, 3 onboarding `.cmd`, misc) + 56 top-level tests; `_shared/`, `_state/`, `_tests/`, `headless/`, `ora-live/`, `windows-task-xml/` (8 task exports), `_applied/`, `_archive/` (243) | ~545 |
 | [`scheduled-tasks/`](scheduled-tasks/) | CC/MCP fleet specs: 71 active task folders (`SKILL.md` + a short per-file allow-list of engines), 28 `_archive_*` folders, 1 `_draft-*`, `_shared/` (Outlook COM send path, double-fire sentinel, send-contract tests) | ~186 |
 | `_scheduled_tasks_backup/` | Derived mirror of task specs (139 task folders + 1 archive) written by `ora-task-integrity-guard`; used only to restore a canonical spec that has gone absent | ~147 |
@@ -236,18 +236,19 @@ otherwise lives in `ZeOoba/ora-skills`.
 
 ## Hooks and guards reference
 
-42 Python hook scripts live at the top of `hooks/`. Guard posture is stated in each file's
+45 Python hook scripts live at the top of `hooks/`. Guard posture is stated in each file's
 header; most guards **fail open** on internal error (a bug must never brick tool use), while
 the egress and governance gates noted below **fail closed**.
 
 | Group | Hooks | Wiring | Posture |
 |---|---|---|---|
-| Dispatchers | `pretooluse-dispatcher`, `posttooluse-dispatcher` | PreToolUse (Edit/Write, Bash); PostToolUse (Bash) | Missing guard file fails closed |
+| Dispatchers | `pretooluse-dispatcher`, `posttooluse-dispatcher`, `posttooluse-write-dispatcher` | PreToolUse (Edit/Write, Bash); PostToolUse (Bash; Edit/Write/MultiEdit/Skill and Desktop Commander writes) | Pre dispatcher: missing guard file fails closed. Post dispatchers: always exit 0, a missing hook is skipped |
 | Egress and safety | `ora-autonomy-gate`, `confidentiality-guard`, `sensitive-file-guard`, `override-mint-guard`, `mcp-delete-guard` | Both chains and direct entries | Autonomy and confidentiality gates fail closed |
 | Governance write gates | `config-write-guard`, `registry-write-guard`, `lint-config-guard`, `workbook-write-guard`, `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard`, `scheduled-task-update-preguard`, `scheduled-task-update-postguard` | Chains and direct entries | Mixed; see headers |
 | Commit-time and Engineering OS | `eos-plan-gate`, `eos-evidence-gate`, `eos-review-gate`, `commit-provenance-guard`, `worktree-isolation-guard`, `destructive-git-guard`, `memory-orphan-link-guard`, `commit-hygiene-guard`, `shared-checkout-guard` | Mostly the bash chain | Review gate fails closed; evidence, hygiene and shared-checkout are warn-only |
 | Shell hygiene | `winpath-guard`, `rewrite-advisory-guard`, `pipe-mask-guard`, `ascii-only-guard` | Bash chain; ASCII rail on Edit/Write and Desktop Commander | Advisory guard never blocks; pipe-mask rewrites |
 | Lifecycle and markers | `commit-provenance-recorder`, `memory-nag-correction`, `eos-plan-marker`, `eos-gate-sentinel`, `fleet-session-hook`, `engineering-router`, `repo-freshness`, `active-work-broadcast`, `eos-telemetry` | PostToolUse, UserPromptSubmit, SessionStart, Stop, SessionEnd | Non-blocking |
+| Dispatch doctrine | `agent-model-tier-warn` | PreToolUse (Agent, Task) | Warn-only; never blocks, fails open |
 | Pre-push gates | `git-prepush-doctrine-gate`, `git-prepush-hook-tests-gate`, `git-prepush-confidential-scan` | Native git `pre-push` shim, not `settings.json` | Fail closed |
 | Utility | `guard-telemetry-summary` | Run by hand | Read-only |
 
@@ -263,6 +264,7 @@ the egress and governance gates noted below **fail closed**.
 | `mcp-delete-guard` | Stands in for the missing permission prompt on delete-shaped MCP tools (allow-list in `mcp-delete-allowlist.json`) |
 | `config-write-guard` | Write gate on the governance layer (hooks, settings, `CLAUDE.md`, ...) plus claim-lock |
 | `registry-write-guard` | Blocks hand edits of scheduled-task registry JSON |
+| `env-persist-guard` | Commands that would permanently save a hook-read environment variable (`ORA_*`, `CONFIDENTIAL_*`, test seams, `TEMP`) |
 | `lint-config-guard` | Guards edits to existing lint / format / typecheck configs in a sibling repo |
 | `workbook-write-guard` | Write gate on the master workbook |
 | `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard` | Doctrine-file guards: `CLAUDE.md`, `rules.md` dated headers, `MEMORY.md` index |
@@ -280,6 +282,8 @@ the egress and governance gates noted below **fail closed**.
 | `rewrite-advisory-guard` | Nudges `sed -i` / `perl -i` / `python -c` file writes toward the Edit tool; never blocks |
 | `pipe-mask-guard` | Prepends `set -o pipefail` when an evidence command (push, commit, test, gate) sits in a non-last pipeline stage; must stay last |
 | `ascii-only-guard` | Keeps `.py` files that declare ASCII-only free of non-ASCII |
+| `posttooluse-write-dispatcher` | Runs `commit-provenance-recorder`, `memory-nag-correction` and `eos-plan-marker` in one process per Edit/Write (one spawn instead of three); falls back to one subprocess per hook if the base dispatcher cannot be loaded. `fleet-session-hook` stays a separate async entry |
+| `agent-model-tier-warn` | Warns (never blocks) when a hard-tier subagent type (`adversarial-reviewer`, `security-auditor`, `underwriting-checker`, `psa-redline-checker`, `site-qc-reviewer`) is dispatched with `model` missing or below Opus 5.5; logs each hit to guard telemetry |
 | `commit-provenance-recorder` | Records which session wrote which file |
 | `memory-nag-correction` | Memory-index nag correction after writes |
 | `eos-plan-marker`, `eos-gate-sentinel` | Plan-approved marker; `gate-green` marker when a test runs |

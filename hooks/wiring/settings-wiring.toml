@@ -16,6 +16,12 @@ conf_send = 'NotebookEdit|mcp__.*OUTLOOK_(SEND|CREATE_DRAFT|SEND_DRAFT|FORWARD|R
 conf_extra = 'PowerShell|Artifact|ArtifactData|ArtifactComments|mcp__.*__(start_process|interact_with_process|run_in_terminal|write_file|edit_block|write_pdf|move_file)$|mcp__[0-9a-f-]{36}__(batch|update|create)$|mcp__.*(claude-in-chrome|Claude_Browser)__(form_input|computer|javascript_tool|navigate|browser_batch|upload_image|file_upload)|mcp__excel__.*|WebFetch|WebSearch|mcp__.*__(create_file|create_firefly_board|asset_add_file|asset_initialize_file_upload|asset_finalize_file_upload|fill_text|document_merge_data_[a-z_]+|(?:COMPOSIO|RUBE)_[A-Za-z0-9_]*(?:EXECUTE|REMOTE_BASH|REMOTE_WORKBENCH|SCHEDULE)[A-Za-z0-9_-]*|RUBE_CREATE_UPDATE_RECIPE|gmail_create_draft(-[0-9a-f]+)?|qbo_sales_create_invoice|qbo_sales_update_invoice|quickbooks-profile-info-update|quickbooks-transaction-import|call-actor|apify-slash-rag-web-browser|edit_file|memory_write|memory_feedback|submit_feedback|give_feedback_to_desktop_commander|microsoft_docs_search|microsoft_docs_fetch|microsoft_code_sample_search|query-docs)$|mcp__.*Windows-MCP__(Type|MultiEdit|Clipboard|Process|Scrape|PowerShell|FileSystem)|mcp__.*computer-use__(type|computer_batch|write_clipboard|teach_batch)|mcp__.*claude-in-chrome__shortcuts_execute|mcp__.*Claude_Browser__preview_start'
 dc_write = 'mcp__Desktop_Commander__write_file|mcp__Desktop_Commander__edit_block|mcp__plugin_desktop-commander_desktop-commander__write_file|mcp__plugin_desktop-commander_desktop-commander__edit_block'
 
+# R41 per-process hook timing: when present, every kind="py" row is rendered as
+#   <python> "<hooks_dir>/<shim>" "<hooks_dir>/<script>" [args]
+# (shell rows are never wrapped). ROLLBACK = delete this block and re-render.
+[timing]
+shim = 'hook-timer.py'
+
 # Mirror of hooks/pretooluse-dispatcher.py CHAINS. The dispatcher stays the runtime
 # authority; check mode fails on any difference in membership or order.
 [[chain]]
@@ -24,11 +30,11 @@ guards = ["ora-autonomy-gate", "confidentiality-guard", "eos-plan-gate", "shared
 
 [[chain]]
 name = "bash"
-guards = ["ora-autonomy-gate", "confidentiality-guard", "config-write-guard", "lint-config-guard", "workbook-write-guard", "eos-evidence-gate", "eos-review-gate", "commit-provenance-guard", "worktree-isolation-guard", "destructive-git-guard", "memory-orphan-link-guard", "commit-hygiene-guard", "override-mint-guard", "winpath-guard", "rewrite-advisory-guard", "pipe-mask-guard"]
+guards = ["ora-autonomy-gate", "confidentiality-guard", "config-write-guard", "lint-config-guard", "workbook-write-guard", "eos-evidence-gate", "eos-review-gate", "commit-provenance-guard", "worktree-isolation-guard", "destructive-git-guard", "memory-orphan-link-guard", "commit-hygiene-guard", "override-mint-guard", "env-persist-guard", "winpath-guard", "rewrite-advisory-guard", "pipe-mask-guard"]
 
 [[chain]]
 name = "shell"
-guards = ["eos-evidence-gate", "eos-review-gate", "commit-provenance-guard", "worktree-isolation-guard", "destructive-git-guard", "memory-orphan-link-guard", "commit-hygiene-guard"]
+guards = ["eos-evidence-gate", "eos-review-gate", "commit-provenance-guard", "worktree-isolation-guard", "destructive-git-guard", "memory-orphan-link-guard", "commit-hygiene-guard", "env-persist-guard"]
 
 [[row]]
 id = 'ups.engineering-router'
