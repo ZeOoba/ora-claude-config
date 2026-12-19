@@ -135,7 +135,18 @@ import sys
 # every session start -- neither of which ever touches the CLI. That was ~46 ms of pure
 # waste per edit for a dependency only the `python claim_work.py ...` entry point uses.
 
-CLAIMS_DIR = os.environ.get("ORA_ACTIVE_WORK_DIR") or \
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
+CLAIMS_DIR = _seam_path("ORA_ACTIVE_WORK_DIR") or \
     r"C:\Users\Owner\.claude\hooks\active-work"
 MAX_CLAIM_FILES = 512    # see read_active_claims(): hot-path scan bound
 MAX_CLAIM_BYTES = 64 * 1024

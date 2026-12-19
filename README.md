@@ -91,7 +91,7 @@ write tools, MCP delete-shaped tools, the scheduled-tasks MCP) are covered by di
 flowchart LR
     CALL["Tool call"] --> M{"settings.json<br/>PreToolUse matcher"}
     M -->|"Edit / Write / MultiEdit"| DEW["pretooluse-dispatcher.py<br/>editwrite chain, 13 guards"]
-    M -->|"Bash"| DB["pretooluse-dispatcher.py<br/>--chain bash, 16 guards"]
+    M -->|"Bash"| DB["pretooluse-dispatcher.py<br/>--chain bash, 17 guards"]
     M -->|"Edit / Write"| INLINE["Inline sensitive-file blocker<br/>credentials / .env paths"]
     M -->|"NotebookEdit, PowerShell,<br/>MCP write and delete tools"| DIRECT["Direct entries<br/>autonomy, confidentiality, config, lint,<br/>workbook, registry, memory-index, ascii,<br/>override-mint, sensitive-file, mcp-delete,<br/>scheduled-task preguard"]
 
@@ -102,13 +102,13 @@ flowchart LR
 
     subgraph BC["bash chain, in order"]
         direction TB
-        B1["ora-autonomy-gate"] --> B2["confidentiality-guard"] --> B3["config-write-guard"] --> B4["lint-config-guard"] --> B5["workbook-write-guard"] --> B6["eos-evidence-gate"] --> B7["eos-review-gate"] --> B8["commit-provenance-guard"] --> B9["worktree-isolation-guard"] --> B10["destructive-git-guard"] --> B11["memory-orphan-link-guard"] --> B12["commit-hygiene-guard"] --> B13["override-mint-guard"] --> B14["winpath-guard"] --> B15["rewrite-advisory-guard"] --> B16["pipe-mask-guard"]
+        B1["ora-autonomy-gate"] --> B2["confidentiality-guard"] --> B3["config-write-guard"] --> B4["lint-config-guard"] --> B5["workbook-write-guard"] --> B6["eos-evidence-gate"] --> B7["eos-review-gate"] --> B8["commit-provenance-guard"] --> B9["worktree-isolation-guard"] --> B10["destructive-git-guard"] --> B11["memory-orphan-link-guard"] --> B12["commit-hygiene-guard"] --> B13["override-mint-guard"] --> B14["env-persist-guard"] --> B15["winpath-guard"] --> B16["rewrite-advisory-guard"] --> B17["pipe-mask-guard"]
     end
 
     DEW --> E1
     DB --> B1
     E13 --> RES{"Any guard<br/>exit 2 or deny?"}
-    B16 --> RES
+    B17 --> RES
     DIRECT --> RES
     INLINE --> RES
     RES -->|"yes: first block wins,<br/>chain short-circuits"| BLOCK["Tool call refused"]
@@ -264,6 +264,7 @@ the egress and governance gates noted below **fail closed**.
 | `mcp-delete-guard` | Stands in for the missing permission prompt on delete-shaped MCP tools (allow-list in `mcp-delete-allowlist.json`) |
 | `config-write-guard` | Write gate on the governance layer (hooks, settings, `CLAUDE.md`, ...) plus claim-lock |
 | `registry-write-guard` | Blocks hand edits of scheduled-task registry JSON |
+| `env-persist-guard` | Commands that would permanently save a hook-read environment variable (`ORA_*`, `CONFIDENTIAL_*`, test seams, `TEMP`) |
 | `lint-config-guard` | Guards edits to existing lint / format / typecheck configs in a sibling repo |
 | `workbook-write-guard` | Write gate on the master workbook |
 | `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard` | Doctrine-file guards: `CLAUDE.md`, `rules.md` dated headers, `MEMORY.md` index |

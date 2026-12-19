@@ -211,6 +211,8 @@ BASH_GUARD_CHAIN = [
     "memory-orphan-link-guard",
     "commit-hygiene-guard",
     "override-mint-guard",  # R-06, re-wired 2026-11-09 (cc-audit-army HIGH 4, #406 merged)
+    "env-persist-guard",  # 2026-12-18 audit HIGH -- blocks setx / HKCU\\Environment writes of
+    # ORA_* / CONFIDENTIAL_* / test-seam names (a persisted seam disables a guard for every session)
     "winpath-guard",  # 2026-10-23 -- blocks unquoted X:\ paths and "\$" in
     # double-quoted Windows paths (bash silently corrupts both)
     "rewrite-advisory-guard",  # 2026-10-28 -- ADVISORY ONLY (additionalContext, never
@@ -251,6 +253,7 @@ SHELL_GUARD_CHAIN = [
     "destructive-git-guard",
     "memory-orphan-link-guard",
     "commit-hygiene-guard",
+    "env-persist-guard",  # 2026-12-18 -- setx / reg / [Environment] writes run from PowerShell too
 ]
 
 # --chain <name> selects which chain to run. Default stays the Edit/Write chain

@@ -200,10 +200,11 @@ def test_malformed_stdin_fails_open():
 
 
 def test_missing_target_fails_open():
+    missing = os.path.join(tempfile.mkdtemp(prefix="nope-"), "CLAUDE.md")
     rc, out, err = run_hook(
-        {"tool_name": "Write", "tool_input": {"file_path": "C:/does/not/exist_xyz/CLAUDE.md",
+        {"tool_name": "Write", "tool_input": {"file_path": missing,
                                                "content": "word " * 1900}},
-        "C:/does/not/exist_xyz/CLAUDE.md",
+        missing,
     )
     assert rc == 0 and "deny" not in out, "missing target must fail open, got %r" % out
     print("PASS test_missing_target_fails_open")

@@ -75,7 +75,7 @@ def run_guard(file_path, session_id, claims_dir, repo, renew_after=None,
                SHARED_CHECKOUT_SESSIONS_DIR=sessions_dir or tempfile.mkdtemp(prefix="srn-sess-"),
                ORA_ACTIVE_WORK_DIR=claims_dir,
                SHARED_CHECKOUT_REPOS=repo,
-               ORA_FLEET_SESSIONS_DIR="C:/does/not/exist_srn_sessions_dir")
+               ORA_FLEET_SESSIONS_DIR=os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir"))
     if renew_after is not None:
         env["CLAIM_RENEW_AFTER_MINUTES"] = str(renew_after)
     payload = json.dumps({"session_id": session_id,
@@ -233,8 +233,10 @@ claims = tempfile.mkdtemp(prefix="srn-claims-f-")
 old = datetime.datetime.now() - datetime.timedelta(minutes=5)
 cw.write_claim("repo-housekeeping", "outside-me-06", "task 1", base_dir=claims, now=old)
 before = raw_claimed_at(claims, "repo-housekeeping")
-# repo="" -> SHARED_CHECKOUT_REPOS empty -> find_repo() can never match anything
-code, out, err = run_guard(outside_file, "outside-me-06", claims, repo="", renew_after=1)
+# repo = an empty temp dir that is not a git repo -> find_repo() can never match the
+# outside file (an empty SHARED_CHECKOUT_REPOS now means "use the production default")
+code, out, err = run_guard(outside_file, "outside-me-06", claims,
+                           repo=tempfile.mkdtemp(prefix="srn-norepo-"), renew_after=1)
 after = raw_claimed_at(claims, "repo-housekeeping")
 check("editing a file outside every configured repo leaves the claim untouched",
       after, before)

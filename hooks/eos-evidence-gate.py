@@ -42,6 +42,13 @@ except Exception:  # noqa: BLE001
         return tool_input.get("command") if isinstance(tool_input, dict) else None
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def main():
     raw = sys.stdin.read()
     payload = json.loads(raw)
@@ -59,7 +66,7 @@ def main():
     if "git commit" not in command:
         return
 
-    sessions_dir = os.environ.get("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    sessions_dir = _seam_path("EOS_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
     marker = os.path.join(sessions_dir, session_id, "gate-green")
     if os.path.exists(marker):
         return  # gate recorded -> silent

@@ -278,12 +278,19 @@ CC_SEGMENT = "claude-code-sessions"
 LAMS_SEGMENT = "local-agent-mode-sessions"
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def guard_root():
-    return os.environ.get("ORA_CONFIG_GUARD_ROOT") or DEFAULT_ROOT
+    return _seam_path("ORA_CONFIG_GUARD_ROOT") or DEFAULT_ROOT
 
 
 def claims_log_path():
-    return os.environ.get("ORA_CHIP_CLAIMS_LOG") or \
+    return _seam_path("ORA_CHIP_CLAIMS_LOG") or \
         os.path.join(guard_root(), "chip-claims.log")
 
 

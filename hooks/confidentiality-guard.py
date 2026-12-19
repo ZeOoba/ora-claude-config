@@ -51,9 +51,11 @@ allow path (exit 0 + stderr) -- it never flips an allow into a block or vice-ver
 Linked worktrees: hooks/confidential-terms.json is gitignored, so `git worktree add` never
 checks it out into a fresh linked worktree. load_terms() falls back to the MAIN worktree's
 copy (resolved via `git rev-parse --git-common-dir`, shared by every worktree of the same
-repo) when this checkout's own copy is missing or unreadable and no explicit
-CONFIDENTIAL_TERMS_FILE_OVERRIDE is set. Still fail-closed if the file is unreadable in BOTH
-places (2026-07-12, mirrors the same fix in git-prepush-confidential-scan.py).
+repo) when this checkout's own copy is missing or unreadable. Still fail-closed if the file is
+unreadable in BOTH places (2026-07-12, mirrors the same fix in git-prepush-confidential-scan.py).
+
+Test override (CONFIDENTIAL_TERMS_FILE_OVERRIDE, TEST ONLY): honoured only inside the temp dir,
+and only ever ADDS to the live roster's active deals (2026-12-18 audit HIGH; see load_terms).
 """
 import sys, os, json, re, datetime, subprocess, base64, html, io, zipfile, unicodedata, functools, time, glob, socket, threading
 import hashlib
@@ -71,12 +73,50 @@ except Exception:
     # functioning at its last-known-good marker set instead of crashing past the
     # module-level import (which would exit 1 = non-blocking = a leak).
     SITE_MARKERS = ("oxford-site", "oxfordra.net", "oxfordra_net", "website-canonical")
-# Test-only override (2026-07-09), same pattern as shared-checkout-guard.py's
-# SHARED_CHECKOUT_REPOS env var: unset in every real session, so production behavior is
-# byte-identical. Lets test-confidentiality-guard.py point this subprocess at a synthetic
-# terms file when the live roster has zero active deals, without touching the real one.
-TERMS_FILE_OVERRIDE = os.environ.get("CONFIDENTIAL_TERMS_FILE_OVERRIDE")
-TERMS_FILE = TERMS_FILE_OVERRIDE or os.path.join(HOOK_DIR, "confidential-terms.json")
+# Test-only override (2026-07-09). Lets the tests point this subprocess at a synthetic terms
+# file when the live roster has zero active deals, without touching the real one.
+# HARDENED 2026-12-18 (security audit HIGH): before, `setx CONFIDENTIAL_TERMS_FILE_OVERRIDE
+# <empty roster>` made every later session fail OPEN. Now (1) the value is honoured only when it
+# resolves inside the temp dir (lib/seam_gate.py; anything else is ignored with a stderr warning
+# and the live roster is used), and (2) an honoured override can only ADD terms -- load_terms()
+# unions in every ACTIVE deal of the live roster. If seam_gate cannot load, the SAME temp-dir
+# check runs inline (this guard must keep working with a broken lib/, see SITE_MARKERS above);
+# the raw env value is never honoured.
+LIVE_TERMS_FILE = os.path.join(HOOK_DIR, "confidential-terms.json")
+try:
+    from seam_gate import seam_path as _seam_path  # noqa: E402
+except Exception:  # noqa: BLE001
+    def _seam_path(name, environ=None):
+        val = os.environ.get(name)
+        if val is None:
+            return None
+        try:
+            if os.name == "nt":  # a seam saved in the registry is never honoured (seam_gate rule 1;
+                # this fallback does not look in Volatile Environment's per-session subkeys)
+                import winreg as _wr
+                for _hive, _sub in ((_wr.HKEY_CURRENT_USER, "Environment"),
+                                    (_wr.HKEY_CURRENT_USER, "Volatile Environment"),
+                                    (_wr.HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control"
+                                     "\\Session Manager\\Environment")):
+                    try:
+                        with _wr.OpenKey(_hive, _sub) as _k:
+                            _wr.QueryValueEx(_k, name)
+                    except FileNotFoundError:
+                        continue
+                    raise ValueError("persisted")
+            import tempfile as _tf
+            root = os.path.normcase(os.path.realpath(_tf.gettempdir()))
+            p = os.path.normcase(os.path.realpath(val))
+            if "\x00" not in val and os.path.isabs(val) and p != root \
+                    and os.path.commonpath([root, p]) == root:
+                return val
+        except Exception:  # noqa: BLE001
+            pass
+        sys.stderr.write("WARNING (confidentiality-guard): ignoring %s -- persisted, or "
+                         "not inside the temp dir; using the live roster.\n" % name)
+        return None
+TERMS_FILE_OVERRIDE = _seam_path("CONFIDENTIAL_TERMS_FILE_OVERRIDE")
+TERMS_FILE = TERMS_FILE_OVERRIDE or LIVE_TERMS_FILE
 
 ARTIFACT_EXT = (".pptx", ".docx", ".pdf", ".html", ".htm", ".csv")
 BUILD_MARKERS = ("/dist/", "\\dist\\", "/outputs/", "\\outputs\\", "mirror")
@@ -1722,6 +1762,8 @@ def _git_common_dir(start_dir):
         p = subprocess.run(
             ["git", "-C", start_dir, "rev-parse", "--git-common-dir"],
             capture_output=True, text=True, timeout=5,
+            env={k: v for k, v in os.environ.items() if k.upper() not in (
+                "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES")},
         )
     except Exception:
         return None
@@ -1746,31 +1788,88 @@ def _main_worktree_terms_file():
     if common_dir is None:
         return None
     candidate = os.path.join(os.path.dirname(common_dir), "hooks", "confidential-terms.json")
-    if os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(os.path.abspath(TERMS_FILE)):
+    if os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(os.path.abspath(LIVE_TERMS_FILE)):
         return None  # already the file we just tried
     return candidate
 
 
-def load_terms():
-    """Parsed terms dict. Tries this checkout's copy first; when no explicit
-    CONFIDENTIAL_TERMS_FILE_OVERRIDE is set and that copy is missing/unreadable,
-    falls back to the MAIN worktree's copy (git-common-dir is shared across every
-    worktree of the repo) before giving up. The override is a test-only escape
-    hatch and is used EXACTLY as given, with no fallback, so a test pointed at a
-    synthetic fixture never silently falls through to the real roster. Still
-    raises (the caller's except in main() fails closed) if unreadable everywhere.
-    """
+def _load_live_terms():
+    """The live roster: this checkout's copy, else the MAIN worktree's copy (git-common-dir is
+    shared across every worktree of the repo). Raises if unreadable everywhere."""
     try:
-        with open(TERMS_FILE, encoding="utf-8") as f:
+        with open(LIVE_TERMS_FILE, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        if TERMS_FILE_OVERRIDE:
-            raise
         fallback = _main_worktree_terms_file()
         if fallback is None:
             raise
         with open(fallback, encoding="utf-8") as f:
             return json.load(f)
+
+
+def _live_roster_absent():
+    """True only when it is PROVEN that no live roster exists: this checkout has no such file,
+    and either it is not in a git checkout at all or git resolved the main checkout and that one
+    has no such file either. A corrupt local copy, or a git lookup that failed inside a checkout
+    (git not on PATH, dubious ownership ...), is NOT absence -> the caller fails closed."""
+    if os.path.lexists(LIVE_TERMS_FILE):
+        return False
+    common_dir = _git_common_dir(HOOK_DIR)
+    if common_dir is None:
+        d = HOOK_DIR
+        while True:
+            if os.path.lexists(os.path.join(d, ".git")):
+                return False
+            parent = os.path.dirname(d)
+            if parent == d:
+                return True
+            d = parent
+    return not os.path.lexists(
+        os.path.join(os.path.dirname(common_dir), "hooks", "confidential-terms.json"))
+
+
+def _union_live_active(terms):
+    """`terms` (an honoured test override) plus every ACTIVE deal of the live roster, so an
+    override can only ADD terms (2026-12-18). Live roster ABSENT everywhere (CI, a machine with
+    no gitignored roster): the override alone, with a warning -- only when absence is proven
+    (_live_roster_absent). Present but unreadable/corrupt, or not resolvable: raise -> main()
+    fails closed. Live deals are added under a 'live__' key (never '_'-prefixed,
+    which every scanner skips) and never replace an override key."""
+    try:
+        live = _load_live_terms()
+    except Exception:
+        if not _live_roster_absent():
+            raise
+        sys.stderr.write("WARNING (confidentiality-guard): test override in use and no live roster "
+                         "found -- enforcing the override roster only.\n")
+        return terms
+    if not isinstance(live, dict):
+        raise ValueError("live roster is not a JSON object")
+    if not isinstance(terms, dict):
+        return terms  # main() rejects a non-object roster on its own
+    out = dict(terms)
+    for key, deal in live.items():
+        if key.startswith("_") or not isinstance(deal, dict) or not deal.get("active", True):
+            continue
+        k = "live__" + key
+        while k in out:
+            k += "_"
+        out[k] = deal
+    return out
+
+
+def load_terms():
+    """Parsed terms dict. No override: the live roster (this checkout, then the MAIN worktree's
+    copy). Honoured test override (under the temp dir only, see TERMS_FILE_OVERRIDE): that file
+    EXACTLY as given -- a missing/unreadable override raises, never falls through -- UNIONED with
+    the live roster's active deals (_union_live_active). Raises (main() fails closed) when
+    unreadable.
+    """
+    if not TERMS_FILE_OVERRIDE:
+        return _load_live_terms()
+    with open(TERMS_FILE_OVERRIDE, encoding="utf-8") as f:
+        terms = json.load(f)
+    return _union_live_active(terms)
 
 
 def roster_staleness(terms):

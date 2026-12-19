@@ -20,7 +20,7 @@ allowed, and that the guard fails CLOSED on an unparseable payload.
 
 Run: python test-confidentiality-guard.py   (exit 0 = all pass; exit 1 = any fail)
 """
-import os, sys, json, subprocess, tempfile, datetime, atexit, io, importlib.util, uuid
+import os, sys, json, subprocess, tempfile, datetime, atexit, io, importlib.util, uuid, shutil
 
 # This test spins up its own throwaway git repos in temp dirs. When invoked as part of
 # the real pre-push hook chain, git sets GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (etc.) in
@@ -503,10 +503,18 @@ expect("BLOCK Bash with non-string command", 2,
 _GH_EMPTY = os.path.join(_GH_DIR, "empty-roster.json")
 with open(_GH_EMPTY, "w", encoding="utf-8") as _f:
     json.dump({"_meta": {"roster_last_verified": datetime.date.today().isoformat()}}, _f)
-_p = subprocess.run([sys.executable, GUARD], input=json.dumps(bash_payload(
-    'gh pr create -t t --body-file "%s"' % _gh_missing)).encode("utf-8"),
+# An override can only ADD to the live roster (2026-12-18), so "no active deal" is tested on a copy
+# of the guard whose OWN roster is the empty one, whatever the real roster holds today.
+_gh_copy = os.path.join(_GH_DIR, "guard-empty-roster")
+shutil.copytree(os.path.join(HOOK_DIR, "lib"), os.path.join(_gh_copy, "lib"),
+                ignore=shutil.ignore_patterns("__pycache__"))
+shutil.copy2(GUARD, _gh_copy)
+shutil.copy2(_GH_EMPTY, os.path.join(_gh_copy, "confidential-terms.json"))
+_p = subprocess.run([sys.executable, os.path.join(_gh_copy, os.path.basename(GUARD))],
+    input=json.dumps(bash_payload(
+        'gh pr create -t t --body-file "%s"' % _gh_missing)).encode("utf-8"),
     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    env=dict(os.environ, CONFIDENTIAL_TERMS_FILE_OVERRIDE=_GH_EMPTY))
+    env={k: v for k, v in os.environ.items() if k != "CONFIDENTIAL_TERMS_FILE_OVERRIDE"})
 expect("ALLOW gh unreadable --body-file when no deal is active", 0, _p.returncode,
        _p.stderr.decode("utf-8", "replace"))
 expect("ALLOW gh api with plain -F field (not a file ref)", 0,

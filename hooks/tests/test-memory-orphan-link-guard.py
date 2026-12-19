@@ -163,7 +163,7 @@ check("garbage stdin exits 0", p.returncode, 0)
 check("garbage stdin no output", p.stdout.decode().strip(), "")
 p = subprocess.run([PY, GUARD], input=b"", capture_output=True)
 check("empty stdin exits 0", p.returncode, 0)
-env = dict(os.environ, ORA_MEMORY_INDEX="C:/nonexistent/nope/MEMORY.md")
+env = dict(os.environ, ORA_MEMORY_INDEX=os.path.join(__import__("tempfile").mkdtemp(prefix="nope-"), "MEMORY.md"))
 p = subprocess.run([PY, GUARD], input=json.dumps(
     {"tool_name":"Bash","tool_input":{"command":"git commit -m x"}}).encode(),
     capture_output=True, env=env)

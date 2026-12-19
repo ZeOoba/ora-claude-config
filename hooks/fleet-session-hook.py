@@ -89,10 +89,21 @@ neither guard nor their existing tests needed any changes.
 """
 import sys, os, json, datetime, time
 
-SESSIONS_STATE_DIR = os.environ.get("ORA_FLEET_SESSIONS_DIR") or \
+try:
+    import os as _os, sys as _sys
+    _lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
+SESSIONS_STATE_DIR = _seam_path("ORA_FLEET_SESSIONS_DIR") or \
     r"C:\Users\Owner\.claude\obsidian-fleet-mirror\session-state.d"
-OUT          = os.environ.get("ORA_OBSIDIAN_OUT") or r"C:\Users\Owner\Obsidian\BrainVault\_Claude\Claude Session Tasks.md"
-SESSIONS_DIR = os.environ.get("ORA_OBSIDIAN_SESSIONS") or r"C:\Users\Owner\Obsidian\BrainVault\_Claude\Sessions"
+OUT          = _seam_path("ORA_OBSIDIAN_OUT") or r"C:\Users\Owner\Obsidian\BrainVault\_Claude\Claude Session Tasks.md"
+SESSIONS_DIR = _seam_path("ORA_OBSIDIAN_SESSIONS") or r"C:\Users\Owner\Obsidian\BrainVault\_Claude\Sessions"
 
 FEED_CAP        = 20
 SESSION_PRUNE_H = 6

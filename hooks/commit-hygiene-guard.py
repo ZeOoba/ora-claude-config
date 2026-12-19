@@ -665,6 +665,13 @@ except Exception:  # noqa: BLE001
         return tool_input.get("command") if isinstance(tool_input, dict) else None
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def main():
     payload = json.loads(sys.stdin.read())
     if not isinstance(payload, dict):
@@ -691,7 +698,7 @@ def main():
     session_id = payload.get("session_id")
     if not isinstance(session_id, str) or not session_id:
         session_id = "nosession"
-    sessions_dir = os.environ.get("COMMIT_HYGIENE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    sessions_dir = _seam_path("COMMIT_HYGIENE_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
 
     branch = current_branch(repo)
     marker = _branch_marker(sessions_dir, session_id, repo)
