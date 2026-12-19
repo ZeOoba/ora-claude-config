@@ -34,8 +34,19 @@ def _norm(p):
     return os.path.normcase(os.path.abspath(p))
 
 
+try:
+    import os as _os, sys as _sys
+    _lib = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "lib")
+    if _lib not in _sys.path:
+        _sys.path.insert(0, _lib)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def is_claude_md(file_path):
-    target = os.environ.get("EOS_CLAUDE_MD") or DEFAULT_CLAUDE_MD
+    target = _seam_path("EOS_CLAUDE_MD") or DEFAULT_CLAUDE_MD
     return _norm(file_path) == _norm(target)
 
 
@@ -118,7 +129,7 @@ def main():
     if not is_claude_md(file_path):
         return
 
-    target = os.environ.get("EOS_CLAUDE_MD") or DEFAULT_CLAUDE_MD
+    target = _seam_path("EOS_CLAUDE_MD") or DEFAULT_CLAUDE_MD
     try:
         with open(target, "r", encoding="utf-8") as fh:
             current_text = fh.read()

@@ -68,7 +68,7 @@ def run_hook(stdin_text, repos, sessions_dir, extra_env=None):
     # guaranteed-nonexistent path so these fixtures keep exercising the legacy
     # branch regardless of real machine state; extra_env below can still override
     # this for a test that wants the new-format path instead.
-    env["ORA_FLEET_SESSIONS_DIR"] = "C:/does/not/exist_scg_sessions_dir"
+    env["ORA_FLEET_SESSIONS_DIR"] = os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir")
     if extra_env:
         env.update(extra_env)
     proc = subprocess.run(
@@ -379,7 +379,7 @@ def test_no_other_session_generic_message():
     sess = sessions_tmp()
     fp = os.path.join(repo, "server", "x.ts")
     rc, out, err = run_hook(payload("s9", fp), [repo], sess,
-                            extra_env={"ORA_FLEET_STATE": "C:/does/not/exist_xyz.json"})
+                            extra_env={"ORA_FLEET_STATE": os.path.join(tempfile.mkdtemp(prefix="nope-"), "x.json")})
     assert "systemMessage" in out, "must still warn, got %r" % out
     assert "is open right now" not in out, (
         "no other session known -> must not fabricate a collision note, got %r" % out)

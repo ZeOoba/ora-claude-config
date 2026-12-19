@@ -99,8 +99,15 @@ except Exception:
     _override_tokens = None
 
 
+try:
+    from seam_gate import seam_path_list as _seam_path_list
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path_list(name, environ=None, sep=None):
+        return None
+
+
 def _shared_roots():
-    raw = os.environ.get("WORKTREE_ISOLATION_SHARED_ROOTS")
+    raw = _seam_path_list("WORKTREE_ISOLATION_SHARED_ROOTS")
     roots = raw.split(os.pathsep) if raw else list(DEFAULT_SHARED_ROOTS)
     out = []
     for r in roots:

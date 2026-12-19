@@ -125,8 +125,19 @@ def _norm(p):
     return os.path.normcase(os.path.abspath(p))
 
 
+try:
+    from seam_gate import seam_path as _seam_path, seam_path_list as _seam_path_list, seam_value as _seam_value
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+    def _seam_path_list(name, environ=None, sep=None):
+        return None
+    def _seam_value(name, companion, environ=None):
+        return None
+
+
 def shared_repos():
-    raw = os.environ.get("SHARED_CHECKOUT_REPOS")
+    raw = _seam_path_list("SHARED_CHECKOUT_REPOS")
     if raw:
         return [r for r in raw.split(os.pathsep) if r.strip()]
     return DEFAULT_REPOS
@@ -279,7 +290,7 @@ def _recent_window_s():
     bound, so the bound has to become explicit. Same lesson commit-provenance-guard.py
     already recorded when it false-positived on already-committed content."""
     try:
-        return float(os.environ.get("SHARED_CHECKOUT_RECENT_WINDOW_S") or 5400.0)
+        return float(_seam_value("SHARED_CHECKOUT_RECENT_WINDOW_S", "SHARED_CHECKOUT_SESSIONS_DIR") or 5400.0)
     except Exception:
         return 5400.0
 
@@ -338,7 +349,7 @@ def _claim_renew_after_minutes():
     every call. Env-overridable for tests, same convention as
     SHARED_CHECKOUT_RECENT_WINDOW_S above."""
     try:
-        return float(os.environ.get("CLAIM_RENEW_AFTER_MINUTES") or 20.0)
+        return float(_seam_value("CLAIM_RENEW_AFTER_MINUTES", "SHARED_CHECKOUT_SESSIONS_DIR") or 20.0)
     except Exception:
         return 20.0
 
@@ -604,7 +615,7 @@ def main():
     if not is_main_checkout(repo):
         return  # not a git checkout we recognize -- fail-open
 
-    sessions_dir = os.environ.get("SHARED_CHECKOUT_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    sessions_dir = _seam_path("SHARED_CHECKOUT_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
     sess_dir = os.path.join(sessions_dir, session_id)
 
     # Memoized + lazy: other_active_sessions() costs ~24 ms (measured 2026-07-26) and

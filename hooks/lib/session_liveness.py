@@ -114,6 +114,17 @@ def _read_old_format(path, own_sid):
     return out
 
 
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def other_active_sessions(own_sid, state_path=None, sessions_dir=None):
     """Sessions other than own_sid currently reported live by
     fleet-session-hook.py's mirror.
@@ -139,12 +150,12 @@ def other_active_sessions(own_sid, state_path=None, sessions_dir=None):
     if state_path is not None:
         return _read_old_format(state_path, own_sid)
 
-    sdir = os.environ.get("ORA_FLEET_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
+    sdir = _seam_path("ORA_FLEET_SESSIONS_DIR") or DEFAULT_SESSIONS_DIR
     try:
         is_dir = os.path.isdir(sdir)
     except Exception:
         is_dir = False
     if is_dir:
         return _read_new_format(sdir, own_sid)
-    path = os.environ.get("ORA_FLEET_STATE") or DEFAULT_STATE
+    path = _seam_path("ORA_FLEET_STATE") or DEFAULT_STATE
     return _read_old_format(path, own_sid)

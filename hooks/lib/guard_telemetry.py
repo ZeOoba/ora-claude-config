@@ -74,12 +74,25 @@ def enabled():
     return os.environ.get(ENV_KILL, "1").strip() != "0"
 
 
+try:
+    import os as _os, sys as _sys
+    _d = _os.path.dirname(_os.path.abspath(__file__))
+    if _d not in _sys.path:
+        _sys.path.append(_d)
+    from seam_gate import seam_path as _seam_path, seam_value as _seam_value
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+    def _seam_value(name, companion, environ=None):
+        return None
+
+
 def log_path():
-    return os.environ.get(ENV_PATH) or DEFAULT_PATH
+    return _seam_path(ENV_PATH) or DEFAULT_PATH
 
 
 def max_bytes():
-    raw = os.environ.get(ENV_MAX_BYTES)
+    raw = _seam_value(ENV_MAX_BYTES, ENV_PATH)
     if raw:
         try:
             value = int(raw)

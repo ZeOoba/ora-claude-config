@@ -60,7 +60,7 @@ def run_hook(session_id, file_path, repos, sessions_dir):
     env = dict(os.environ)
     env["SHARED_CHECKOUT_REPOS"] = os.pathsep.join(repos)
     env["SHARED_CHECKOUT_SESSIONS_DIR"] = sessions_dir
-    env["ORA_FLEET_SESSIONS_DIR"] = "C:/does/not/exist_scs_sessions_dir"
+    env["ORA_FLEET_SESSIONS_DIR"] = os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir")
     # Claim files must not leak in from the live tree: this suite is about the DIRT
     # nudge, and a real active-work claim on a fixture path would add same-file
     # collision text to the output and make these assertions machine-dependent.

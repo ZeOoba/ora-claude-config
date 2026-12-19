@@ -47,7 +47,7 @@ def run_hook(cmd, cwd, sessions_dir, session_id="me", fleet_state=None, ttl_h=No
     env["COMMIT_PROVENANCE_SESSIONS_DIR"] = sessions_dir
     if ttl_h is not None:
         env["COMMIT_PROVENANCE_TTL_H"] = str(ttl_h)
-    env["ORA_FLEET_STATE"] = fleet_state or "C:/does/not/exist_cpg.json"
+    env["ORA_FLEET_STATE"] = fleet_state or os.path.join(tempfile.mkdtemp(prefix="nope-"), "cpg.json")
     # This test suite's fixtures speak the LEGACY single-file liveness format.
     # other_active_sessions()'s no-override production path (which this guard
     # always uses) prefers the NEW per-session directory over ORA_FLEET_STATE
@@ -57,7 +57,7 @@ def run_hook(cmd, cwd, sessions_dir, session_id="me", fleet_state=None, ttl_h=No
     # would silently stop exercising the legacy branch (and these tests would
     # pass or fail depending on unrelated real machine state) the moment that
     # directory first appears on disk.
-    env["ORA_FLEET_SESSIONS_DIR"] = "C:/does/not/exist_cpg_sessions_dir"
+    env["ORA_FLEET_SESSIONS_DIR"] = os.path.join(tempfile.mkdtemp(prefix="nope-"), "sessions_dir")
     payload = json.dumps({
         "session_id": session_id, "cwd": cwd,
         "tool_input": {"command": cmd},
@@ -337,7 +337,7 @@ def test_foreign_file_but_session_not_live_allows():
     sess = sessions_tmp()
     seed_touched(sess, "other", [foreign])
     rc, out, err = run_hook('git commit -m "x"', repo, sess,
-                            fleet_state="C:/does/not/exist_cpg.json")
+                            fleet_state=os.path.join(tempfile.mkdtemp(prefix="nope-"), "cpg.json"))
     assert rc == 0, "dead/unknown session must not block, got %s (%s)" % (rc, err)
     print("PASS test_foreign_file_but_session_not_live_allows")
 

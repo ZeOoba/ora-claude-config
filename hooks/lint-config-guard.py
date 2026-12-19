@@ -151,8 +151,15 @@ PROTECTED_BASENAMES = tuple(sorted(
 REPO_MARKER = "oxford-command-center"
 
 
+try:
+    from seam_gate import seam_path as _seam_path
+except Exception:  # noqa: BLE001 -- fail CLOSED: a broken lib ignores the seam
+    def _seam_path(name, environ=None):
+        return None
+
+
 def guard_root():
-    return os.environ.get("ORA_LINT_CONFIG_GUARD_ROOT") or DEFAULT_ROOT
+    return _seam_path("ORA_LINT_CONFIG_GUARD_ROOT") or DEFAULT_ROOT
 
 
 def protected_paths():
