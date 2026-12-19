@@ -368,6 +368,70 @@
       "sha256": "d151e623ae602f02d22240e76f43409879a7bf426875631674b53738a4826c6c",
       "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); line text as of ora-skills origin/main 2026-11-23 added under audit R34-7 -- effective only on Gabriel's approval of the ora-claude-config PR that adds it; path re-keyed for acquisition-underwriting v4.81 split",
       "excerpt": "- **Madison DSCR caution:** owner-user pricing USD 148–USD 176/SF makes DSCR ≥1.25x extremely diffic"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/pipeline-logging-and-outputs.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "e4c282fe983b510c205ff66985ebb8abca67b8711271d454b87540d70c7c8ac1",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: restates the ratified 65% sizing basis; release-gate text added in AU v4.72 (ora-skills#352); path is the post-v4.81-split location; no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "SCREEN: inline verdict block (ledger precedent citations → gates → floors incl. per-property DSCR at"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/ic-memo-structure.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "aad0c8a50e30025b48796d04d864ab56cc720614032190b32eab498d0246cd66",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: restates the ratified 65% refi sizing; lender-quote rate rule added in AU v4.79 (ora-skills#413); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "7. **Debt & Capital Structure** — all-cash close + per-property refi terms (per UNDERWRITING CONVENT"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "acquisition-underwriting/references/ic-memo-structure.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "7f474d4140556384faeebce39590747d04e343bf31ae4437e042d47a1e751285",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: restates the ratified 65% sizing basis; memo format note added in AU v4.72 (ora-skills#352); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "12. **Recommendation & Next Steps** — restated verdict, offer price and aggressiveness (set by selle"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "asset-business-plan/SKILL.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "8f034bf820d84b48c2914745ffac3425409e17cbfde5d4a68b6820ed38bafdb4",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: states that no governor constant changes (ora-skills#397); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "- Changes no governor constant (DSCR 1.25x, LTV 65% per property / 40% portfolio, hurdles). Disposit"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "lease-abstraction-pipeline/SKILL.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "8a7ff5159c0da79cc396889f5022215d01c49e84b6abaac19eddebe79c3173a0",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: v2.10 changelog, states no governor constant changed (ora-skills#413); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "- v2.10 (2026-12-18): STEP 7 rent-roll write gate (decision D32; Gabriel, 2026-12-18, in-turn): abst"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "lease-renewal-pipeline/SKILL.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "82e6f6befce40ef34f8e7cf1c8055f1c5be3da2c28e953842da05bd737c47f7c",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: v1.5 changelog, states no governor constant changed (ora-skills#413); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "- v1.5 (2026-12-18): Added the default renewal pricing posture (decision D29, Balanced; Gabriel, 202"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "underwrite-research-ingest/SKILL.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "5bf0741c3556b9d05b616bdf93c91a572ec2abf1cde675b8f4b0db19a2974f9c",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: instruction never to edit governor constants (ora-skills#359); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "2. Never edit governor constants (DSCR 1.25x, per-property LTV 65%, portfolio LTV 40%) or the doctri"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "cowork-settings/versions/20261218_ORA_CoworkGlobalOperatingPrompt_v4_0.md",
+      "reason": "LTV ceiling 65% != canonical 40%",
+      "sha256": "ddd9b187a5b5950d2d625fb2e24c477d76dabf4b2527b8250cbe9f90f450648c",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: states 65% per property and 40% aggregate correctly (ora-skills#417); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "- Governors (protected): DSCR ≥ 1.25x; LTV ≤ 65% per property and ≤ 40% portfolio aggregate; aggrega"
     }
   ]
 }
