@@ -449,6 +449,8 @@ def _env():
     # from a malformed shim). Safe here because run_push never invokes `git push` when the
     # remote already holds HEAD, so every push this tool makes carries >=1 ref line.
     env[REQUIRE_REFS_ENV] = "1"
+    # The gate may queue behind other sessions' test runs; keep that wait inside --push-timeout.
+    env["ORA_HEAVY_LOCK_WAIT"] = "600"
     return env
 
 

@@ -21,7 +21,8 @@ python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py claim --
 
 STEP 1 — Run the three gates from C:\Users\Owner\.claude, each with stdin closed, capturing exit code and output. They read the LIVE tree, which is the point:
   python hooks/git-prepush-doctrine-gate.py < NUL
-  python hooks/git-prepush-hook-tests-gate.py < NUL
+  ORA_HEAVY_LOCK_WAIT=600 python hooks/git-prepush-hook-tests-gate.py < NUL
+(That variable caps the gate's wait for other sessions' test runs at 10 min, inside this task's 30 min claim. In PowerShell set it first: $env:ORA_HEAVY_LOCK_WAIT='600'.)
   python hooks/git-prepush-confidential-scan.py < NUL
 The confidential scan expects push refs on stdin; with stdin closed it scans nothing and exits 0. Report that as NOT-EXERCISED, never as a pass -- do not fabricate coverage it did not provide.
 

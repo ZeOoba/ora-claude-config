@@ -32,6 +32,9 @@ HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # this file inherits it. Unset it so the concurrency assertions below see the default
 # pool; the override's own tests set it explicitly (2026-11-06 review nit).
 os.environ.pop("ORA_GATE_MAX_PARALLEL", None)
+# main() queues big runs on the machine-wide heavy-run lock; a hand run of this file must not
+# wait for (or block) a real suite. The wiring has its own tests below, on a stub.
+os.environ["ORA_HEAVY_LOCK"] = "off"
 
 spec = importlib.util.spec_from_file_location(
     "gt", os.path.join(HOOKS, "git-prepush-hook-tests-gate.py"))
@@ -1551,6 +1554,67 @@ finally:
         os.environ["ORA_GATE_MAX_PARALLEL"] = _saved_env
 expect("run_suite: pool sized by ORA_GATE_MAX_PARALLEL", _seen_workers == [2],
        "max_workers seen: %r" % _seen_workers)
+
+# --- heavy-run lock wiring (2026-12-19) ----------------------------------------------
+class _StubLock:
+    def __init__(self):
+        self.events = []
+
+    def acquire(self, label):
+        self.events.append("acquire")
+        return self
+
+    def release(self):
+        self.events.append("release")
+
+
+_real_lock_mod, _real_rs = gt.heavy_lock, gt.run_suite
+_many = ["t%d" % i for i in range(gt.HEAVY_RUN_MIN_FILES)]
+try:
+    expect("heavy lock: the real module is importable from the gate", _real_lock_mod is not None)
+    for tier, total, want, why in (
+            ({"mode": "full", "selected": None}, 100, ["acquire", "run", "release"],
+             "FULL run holds the lock around run_suite"),
+            ({"mode": "light", "selected": _many}, 100, ["acquire", "run", "release"],
+             "a big LIGHT pick holds it too"),
+            ({"mode": "light", "selected": _many[1:]}, 100, ["run"],
+             "a small LIGHT pick does not queue")):
+        stub = gt.heavy_lock = _StubLock()
+        gt.run_suite = lambda root=None, only=None: stub.events.append("run") or ["r"]
+        got = gt.run_suite_queued(tier, total)
+        expect("heavy lock: " + why, stub.events == want and got == ["r"], repr(stub.events))
+
+    stub = gt.heavy_lock = _StubLock()
+
+    def _raise(root=None, only=None):
+        raise RuntimeError("boom")
+    gt.run_suite = _raise
+    try:
+        gt.run_suite_queued({"mode": "full", "selected": None}, 100)
+        _raised = False
+    except RuntimeError:
+        _raised = True
+    expect("heavy lock: released when run_suite raises, and the error still surfaces",
+           _raised and stub.events == ["acquire", "release"], repr(stub.events))
+
+    gt.heavy_lock = None
+    gt.run_suite = lambda root=None, only=None: ["ran"]
+    expect("heavy lock: a missing module never stops the tests running",
+           gt.run_suite_queued({"mode": "full", "selected": None}, 100) == ["ran"])
+    gt.heavy_lock = object()  # imports, but has no acquire()
+    with contextlib.redirect_stderr(io.StringIO()):
+        expect("heavy lock: a half-broken module never stops the tests running",
+               gt.run_suite_queued({"mode": "full", "selected": None}, 100) == ["ran"])
+
+    stub = gt.heavy_lock = _StubLock()
+    gt.run_suite = lambda root=None, only=None: stub.events.append("run") or [
+        {"file": "x", "status": "pass", "rc": 0, "output": ""}]
+    with contextlib.redirect_stdout(io.StringIO()):
+        _rc = gt.main(["gate"], "")
+    expect("heavy lock: main() itself runs the suite inside the lock",
+           _rc == 0 and stub.events == ["acquire", "run", "release"], repr(stub.events))
+finally:
+    gt.heavy_lock, gt.run_suite = _real_lock_mod, _real_rs
 
 passed = sum(1 for ok, _ in results if ok)
 print("\ngit-prepush-hook-tests-gate tests: %d/%d passed" % (passed, len(results)))
