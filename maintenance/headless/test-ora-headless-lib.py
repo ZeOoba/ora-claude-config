@@ -2,9 +2,11 @@
 """Contract tests for ora_headless_lib. Run: python test-ora-headless-lib.py"""
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ora_headless_lib as lib
@@ -84,6 +86,41 @@ class Paging(unittest.TestCase):
             how = lib.page(r, send_script=os.path.join(d, "nope.ps1"), desktop_alert=alert)
             self.assertEqual(how, "desktop-file")
             self.assertIn("bad", open(alert, encoding="utf-8").read())
+
+    def _page_with(self, outcome):
+        """Run page() with a stubbed subprocess.run; returns (launch count, channel, desktop text)."""
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(kw)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return subprocess.CompletedProcess(cmd, outcome, "", "stub")
+        r = lib.CheckResult("demo")
+        r.finding("bad")
+        with tempfile.TemporaryDirectory() as d:
+            script, alert = os.path.join(d, "send.ps1"), os.path.join(d, "alert.txt")
+            open(script, "w").close()
+            with mock.patch.object(lib.subprocess, "run", fake_run):
+                how = lib.page(r, send_script=script, desktop_alert=alert)
+            return calls, how, open(alert, encoding="utf-8").read() if os.path.exists(alert) else ""
+
+    def test_a_killed_send_is_never_relaunched(self):
+        """The kill may land inside Send(), so a second launch could send twice."""
+        calls, how, text = self._page_with(subprocess.TimeoutExpired("powershell.exe", 450))
+        self.assertEqual((len(calls), how), (1, "desktop-file"))
+        self.assertIn("may or may not have gone out", text)
+
+    def test_exit_7_is_not_retried_and_falls_to_the_desktop_file(self):
+        calls, how, text = self._page_with(7)
+        self.assertEqual((len(calls), how), (1, "desktop-file"))
+        self.assertIn("rc=7", text)
+
+    def test_timeout_covers_both_attempts_of_the_script(self):
+        """Cold start 133 s + two blocked attempts of 137 s + 5 s delay (measured 2026-12-18)."""
+        calls, how, _ = self._page_with(0)
+        self.assertEqual(how, "email")
+        self.assertGreaterEqual(calls[0]["timeout"], 133 + 2 * 137 + 5)
 
     def test_routing_is_ggoldberg_only(self):
         """Routing canon: automated output goes to ggoldberg ONLY, never cc Eric."""

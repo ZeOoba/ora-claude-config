@@ -95,12 +95,12 @@ Check "K17 contract mode retries a pre-Send() timeout once by itself -> exit 0" 
 
 $log27 = New-TestLog
 $r = Invoke-Send -Log $log27 -Sim "hang-before-send,hang-before-send,ok" -ScriptArgs ($K + @("-Subject", "K27 timeout twice"))
-Check "K27 two pre-Send() timeouts -> exit 4 (retry exhausted), exactly two intents, nothing sent" ($r.Code -eq 4 -and (Get-Count $r.Log 'SEND-INTENT:') -eq 2 -and $r.Log -match '\(retry exhausted\)' -and $r.Log -notmatch '\[OK\] Sent') $r
+Check "K27 two pre-Send() timeouts -> exit 7 (retry exhausted, draft fallback), exactly two intents, nothing sent" ($r.Code -eq 7 -and [regex]::Matches($r.Out, '(?m)^FALLBACK_DRAFT_REQUIRED:').Count -eq 1 -and (Get-Count $r.Log 'SEND-INTENT:') -eq 2 -and $r.Log -match '\(retry exhausted\)' -and $r.Log -notmatch '\[OK\] Sent') $r
 $r = Invoke-Send -Log $log27 -Sim "ok" -ScriptArgs ($K + @("-Subject", "K27 timeout twice"))
-Check "K28 exit 4 closes the key: a later rerun may send, once" ($r.Code -eq 0 -and (Get-Count $r.Log '\[OK\] Sent to=') -eq 1 -and $r.Log -notmatch 'DEDUP-BLOCK') $r
+Check "K28 exit 7 closes the key: a later rerun may send, once" ($r.Code -eq 0 -and (Get-Count $r.Log '\[OK\] Sent to=') -eq 1 -and $r.Log -notmatch 'DEDUP-BLOCK') $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "throw-before-send,throw-before-send,ok" -ScriptArgs ($K + @("-Subject", "K18 retry exhausted"))
-Check "K18 the internal retry is ONE retry: two failures -> exit 2, no third attempt" ($r.Code -eq 2 -and (Get-Count $r.Log 'SEND-INTENT:') -eq 2 -and $r.Log -match '\(retry exhausted\)' -and $r.Log -notmatch '\[OK\] Sent') $r
+Check "K18 the internal retry is ONE retry: two failures -> exit 7, no third attempt" ($r.Code -eq 7 -and $r.Log -match 'FALLBACK_DRAFT_REQUIRED' -and (Get-Count $r.Log 'SEND-INTENT:') -eq 2 -and $r.Log -match '\(retry exhausted\)' -and $r.Log -notmatch '\[OK\] Sent') $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "hang-after-send,ok" -ScriptArgs ($K + @("-Subject", "K19 never retry unknown"))
 Check "K19 exit 6 is never retried internally" ($r.Code -eq 6 -and (Get-Count $r.Log 'SEND-INTENT:') -eq 1 -and $r.Log -notmatch '\[OK\] Sent') $r

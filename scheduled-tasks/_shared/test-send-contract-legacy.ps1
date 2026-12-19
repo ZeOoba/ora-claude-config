@@ -24,7 +24,7 @@ $r = Invoke-Send -Log (New-TestLog) -Sim "" -ScriptArgs @("-To", $To, "-Subject"
 Check "L15 newline in Subject: exit 0, exactly one log line, newline logged as '?'" ($r.Code -eq 0 -and (Get-LineCount $r.Log) -eq 1 -and $r.Log -like "*L15 subj[?]2026*") $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "" -ScriptArgs @("-To", "$To`n[OK] forged@example.com", "-Subject", "L16", "-Body", "x")
-Check "L16 newline in To: exit 5 (external refused), exactly one log line, no forged line" ($r.Code -eq 5 -and (Get-LineCount $r.Log) -eq 1 -and $r.Log -like "*[?]*forged*") $r
+Check "L16 newline in To: exit 5 (external refused), exactly one log line, no forged line, no draft-fallback marker" ($r.Code -eq 5 -and $r.Out -notmatch 'FALLBACK_DRAFT_REQUIRED' -and (Get-LineCount $r.Log) -eq 1 -and $r.Log -like "*[?]*forged*") $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "" -ScriptArgs @("-To", $To, "-Cc", "$To`r`n[OK] Sent key=x/y/z", "-Subject", "L17", "-Body", "x")
 Check "L17 CRLF in Cc: exactly one log line, CR/LF logged as '?'" ((Get-LineCount $r.Log) -eq 1 -and $r.Log -notmatch "[\r\n].+\[OK\] Sent key" -and $r.Log -like "*[?][?]*") $r
@@ -40,15 +40,12 @@ $L = @("-To", $To, "-Body", "x")
 $r = Invoke-Send -Log (New-TestLog) -Sim "ok" -ScriptArgs ($L + @("-Subject", "L1 ok"))
 Check "L1 simulated send returns -> exit 0, [OK] Sent with shash, no key" ($r.Code -eq 0 -and $r.Log -match '\[OK\] Sent to=' -and $r.Log -like "*shash=*" -and $r.Log -notlike "*key=*") $r
 
-$r = Invoke-Send -Log (New-TestLog) -Sim "hang-before-send" -ScriptArgs ($L + @("-Subject", "L2 hang before"))
-Check "L2 timeout before Send() -> exit 4 with retry-safe wording" ($r.Code -eq 4 -and $r.Log -match 'TIMEOUT: COM call exceeded 6s before Send\(\) was invoked' -and $r.Log -notmatch '\[OK\] Sent') $r
+$r = Invoke-Send -Log (New-TestLog) -Sim "hang-before-send,ok" -ScriptArgs ($L + @("-Subject", "L2 hang before"))
+Check "L2 timeout before Send() is retried once and recovers -> exit 0, retry-safe wording, one Sent, no marker" ($r.Code -eq 0 -and (Get-Count $r.Log 'retrying once') -eq 1 -and $r.Log -match 'TIMEOUT: COM call exceeded 6s before Send\(\) was invoked' -and (Get-Count $r.Log '\[OK\] Sent to=') -eq 1 -and ($r.Out + $r.Log) -notmatch 'FALLBACK_DRAFT_REQUIRED') $r
 
 $log3 = New-TestLog
 $r = Invoke-Send -Log $log3 -Sim "hang-after-send" -ScriptArgs ($L + @("-Subject", "L3 hang after"))
 Check "L3 timeout after Send() was invoked -> exit 6 SEND-STATE-UNKNOWN (the M19 case)" ($r.Code -eq 6 -and $r.Log -match 'SEND-STATE-UNKNOWN: COM call exceeded the timeout after Send\(\) was invoked') $r
-
-$r = Invoke-Send -Log (New-TestLog) -Sim "throw-before-send" -ScriptArgs ($L + @("-Subject", "L4 throw before"))
-Check "L4 COM failure before Send() -> exit 2, not invoked" ($r.Code -eq 2 -and $r.Log -match 'Outlook COM failed \(HRESULT=0x80004005\)' -and $r.Log -match 'Send\(\) was not invoked') $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "throw-at-send" -ScriptArgs ($L + @("-Subject", "L5 throw at send"))
 Check "L5 Send() itself threw -> exit 6, never 2" ($r.Code -eq 6 -and $r.Log -match 'SEND-STATE-UNKNOWN: Send\(\) threw \(error-at-send 0x80004005\)') $r
@@ -60,13 +57,50 @@ $r = Invoke-Send -Log (New-TestLog) -Sim "reject-at-send,ok" -ScriptArgs ($L + @
 Check "L7 RPC_E_CALL_REJECTED keeps its one internal retry" ($r.Code -eq 0 -and $r.Log -match 'retrying once' -and $r.Log -match '\(after 1 retry\)') $r
 
 $r = Invoke-Send -Log (New-TestLog) -Sim "bogus" -ScriptArgs ($L + @("-Subject", "L12 bogus sim"))
-Check "L12 an unknown simulation step is a usage error (never falls through to real COM)" ($r.Code -eq 1 -and $r.Log -match "ORA_SEND_SIMULATE step 'bogus'") $r
+Check "L12 an unknown simulation step is a usage error (never falls through to real COM), no marker" ($r.Code -eq 1 -and $r.Out -notmatch 'FALLBACK_DRAFT_REQUIRED' -and $r.Log -match "ORA_SEND_SIMULATE step 'bogus'") $r
 
 # Uninterruptible block (a .NET call Stop-Job cannot cut short) past the timeout. The stop lands
 # once the call returns, at the next pipeline boundary (Mark 'invoked'), so Send() is never
 # reached and exit 4 is truthful.
 $r = Invoke-Send -Log (New-TestLog) -Sim "block-before-send" -ScriptArgs ($L + @("-Subject", "L24 blocked past timeout"))
-Check "L24 uninterruptible block past the timeout, stop lands before invoke -> exit 4, nothing sent" ($r.Code -eq 4 -and $r.Log -match 'TIMEOUT: COM call exceeded 6s before Send\(\)' -and $r.Log -notmatch '\[OK\] Sent') $r
+Check "L24 uninterruptible block past the timeout, stop lands before invoke -> exit 7, nothing sent" ($r.Code -eq 7 -and $r.Log -match 'TIMEOUT: COM call exceeded 6s before Send\(\)' -and $r.Log -notmatch '\[OK\] Sent') $r
+
+# D18 draft fallback (exit 7). The marker is a contract with the calling task: it must be on stdout as
+# its own line, only when nothing was sent and the one retry is spent, and only for internal recipients.
+Write-Host "`nD18 legacy mode: exit 7 / FALLBACK_DRAFT_REQUIRED"
+$MarkerRe = '(?m)^FALLBACK_DRAFT_REQUIRED:'
+$r = Invoke-Send -Log (New-TestLog) -Sim "throw-before-send,throw-before-send,ok" -ScriptArgs ($L + @("-Subject", "L30 COM unavailable"))
+Check "L4/L30 COM failure before Send() twice -> exit 7, marker on its own stdout line, logged, no third attempt, nothing sent" ($r.Code -eq 7 -and [regex]::Matches($r.Out, $MarkerRe).Count -eq 1 -and (Get-Count $r.Log 'retrying once') -eq 1 -and $r.Log -match 'Outlook COM failed \(HRESULT=0x80004005\)' -and $r.Log -match 'Send\(\) was not invoked' -and $r.Log -match '\(retry exhausted\) -- FALLBACK_DRAFT_REQUIRED' -and $r.Log -notmatch '\[OK\] Sent') $r
+Check "L31 the marker forbids the connector's send tools" ($r.Out -match 'outlook_create_draft' -and $r.Out -match 'never call outlook_send_mail or outlook_send_draft') $r
+$r = Invoke-Send -Log (New-TestLog) -Sim "throw-before-send,hang-after-send" -ScriptArgs ($L + @("-Subject", "L33 unknown on retry"))
+Check "L33 the retry ends state-unknown -> exit 6, never 7, no marker (a draft could duplicate it)" ($r.Code -eq 6 -and $r.Out -notmatch 'FALLBACK_DRAFT_REQUIRED' -and $r.Log -notmatch 'FALLBACK_DRAFT_REQUIRED') $r
+
+# An AUTHORIZED external send cannot be simulated here (it needs a live single-use token), so the
+# external branch of the final decision is pinned in-process on the pure function.
+$srcF = Get-Content -LiteralPath $Target -Raw -Encoding UTF8
+$mF = [regex]::Match($srcF, '(?s)function Resolve-FailureAction \{.*?\r?\n\}')
+if ($mF.Success) { Invoke-Expression $mF.Value }
+# The function is only as good as what the call site feeds it: -InternalOnly must come from the full To + Cc list.
+$siteOk = ([regex]::Matches($srcF, '(?m)^\s*\$act = Resolve-FailureAction ').Count -eq 1) -and
+    $srcF.Contains('-InternalOnly ($externalRecipients.Count -eq 0) ') -and
+    $srcF.Contains('$externalRecipients = @($allRecipients | Where-Object { -not (Test-IsInternalRecipient $_) })') -and
+    $srcF.Contains('$allRecipients = @($To -split '';'') + @($Cc -split '';'') |') -and
+    ([regex]::Matches($srcF, '(?m)^\s*\$(externalRecipients|allRecipients)\s*[+]?=').Count -eq 2)
+Check "L39 the retry call site derives InternalOnly from every To and Cc recipient" $siteOk @{ Code = -1; Log = 'call site or recipient derivation changed'; Out = '' }
+Check "L37 Resolve-FailureAction is present in the script" $mF.Success
+if ($mF.Success) {
+    function Act { param([int]$C, [int]$N, [bool]$K, [bool]$I, [bool]$J) $a = Resolve-FailureAction -Code $C -Attempt $N -Contract $K -InternalOnly $I -Rejected $J; return "$($a.Retry)/$($a.ExitCode)" }
+    $bad = @()
+    foreach ($c in 2, 4) { foreach ($k in $true, $false) { foreach ($j in $true, $false) {
+        if ((Act $c 1 $k $true $j) -ne "True/$c") { $bad += "internal attempt1 c=$c k=$k j=$j" }
+        if ((Act $c 2 $k $true $j) -ne "False/7") { $bad += "internal attempt2 c=$c k=$k j=$j" }
+        if ((Act $c 2 $k $false $j) -ne "False/$c") { $bad += "external attempt2 c=$c k=$k j=$j" }
+        $want = if ($k -or ($c -eq 2 -and $j)) { "True/$c" } else { "False/$c" }
+        if ((Act $c 1 $k $false $j) -ne $want) { $bad += "external attempt1 c=$c k=$k j=$j" }
+    } } }
+    foreach ($c in 0, 1, 3, 5, 6) { foreach ($n in 1, 2) { if ((Act $c $n $true $true $true) -ne "False/$c") { $bad += "code $c attempt $n" } } }
+    Check "L38 only an internal-only 2/4 after the retry becomes 7; external keeps 2/4; 0/1/3/5/6 never change" ($bad.Count -eq 0) @{ Code = -1; Log = ($bad -join '; '); Out = '' }
+}
 
 # The ordering guard. One uninterruptible call blocks past the timeout and then writes 'invoked'
 # itself, i.e. a blocked call that proceeds into Send() while the stop is in transit. Only a
