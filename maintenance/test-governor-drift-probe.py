@@ -3904,7 +3904,13 @@ def test_shipped_ratified_allowlist_is_well_formed_unit():
         doc = _json.load(fh)
     for e in doc["entries"]:
         assert e["repo"] in ("ora-skills", ".claude"), e
-        assert e["reason"] == "LTV governor 65% != canonical 40%", e
+        # The "ceiling" label is accepted for ONE approved file only (Gabriel in-turn 2026-12-19):
+        # the probe gives that label to aggregate drift too, so it must not be open to any path.
+        if e["path"] == ("cowork-settings/versions/"
+                         "20261218_ORA_CoworkGlobalOperatingPrompt_v4_0.md"):
+            assert e["reason"] == "LTV ceiling 65% != canonical 40%", e
+        else:
+            assert e["reason"] == "LTV governor 65% != canonical 40%", e
         assert "2026-11-08" in e["ratified"], e
     print("  PASS test_shipped_ratified_allowlist_is_well_formed_unit")
 
