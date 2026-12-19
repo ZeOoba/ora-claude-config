@@ -1,5 +1,5 @@
 {
-  "_doc": "Exact-text exemptions for governor-drift-probe.py. Each entry exempts ONE finding reason on ONE line (SHA-256 of the stripped UTF-8 line) at ONE repo-relative path. Any edit to the line re-arms it. Add entries only for wording Gabriel ratified in-turn; cite the ruling in 'ratified'. 'excerpt' is informational only.",
+  "_doc": "Exact-text exemptions for governor-drift-probe.py. Each entry exempts ONE finding reason on ONE line (SHA-256 of the stripped UTF-8 line) at ONE repo-relative path (sole exception: the folder entry ora-skills/cowork-settings/versions/*). Any edit to the line re-arms it. Add entries only for wording Gabriel ratified in-turn; cite the ruling in 'ratified'. 'excerpt' is informational only.",
   "entries": [
     {
       "repo": "ora-skills",
@@ -427,11 +427,27 @@
     },
     {
       "repo": "ora-skills",
-      "path": "cowork-settings/versions/20261218_ORA_CoworkGlobalOperatingPrompt_v4_0.md",
+      "path": "cowork-settings/versions/*",
       "reason": "LTV ceiling 65% != canonical 40%",
       "sha256": "ddd9b187a5b5950d2d625fb2e24c477d76dabf4b2527b8250cbe9f90f450648c",
-      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); this line approved by Gabriel in-turn 2026-12-19: states 65% per property and 40% aggregate correctly (ora-skills#417); no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); approved limits sentence, accepted in any file directly in this folder by Gabriel in-turn 2026-12-19; replaces the v4.0-only entry of #570; no governor change -- effective only on merge of the ora-claude-config PR that adds it",
       "excerpt": "- Governors (protected): DSCR ≥ 1.25x; LTV ≤ 65% per property and ≤ 40% portfolio aggregate; aggrega"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "cowork-settings/versions/20261218_ORA_CoworkGlobalOperatingPrompt_changelog_v3_0_to_v4_0.md",
+      "reason": "LTV ceiling 65% != canonical 40%",
+      "sha256": "00ebdb2b00c8dcf6031a7e6cdbfeec14c2bab7365eb2a8581c8a0fc4d3b2c4e4",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); same sentence as a diff line in the v4.0 changelog (ora-skills#420), approved by Gabriel in-turn 2026-12-19; no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "+- Governors (protected): DSCR ≥ 1.25x; LTV ≤ 65% per property and ≤ 40% portfolio aggregate; aggreg"
+    },
+    {
+      "repo": "ora-skills",
+      "path": "cowork-settings/versions/20261218_ORA_CoworkGlobalOperatingPrompt_changelog_v3_0_to_v4_0.md",
+      "reason": "LTV governor 65% != canonical 40%",
+      "sha256": "7bf5bd0f46506b0af664d5040981c90e8b8c155eccfca18036e6af4dee18cbdc",
+      "ratified": "65% per-property refi LTV ceiling: Gabriel in-turn rulings 2026-11-08 (AU v4.44/v4.45, ora-skills#228); parity-table row restating DSCR 1.25x, 65% per property and 40% aggregate (ora-skills#420), approved by Gabriel in-turn 2026-12-19; no governor change -- effective only on merge of the ora-claude-config PR that adds it",
+      "excerpt": "| Governors: DSCR 1.25x, LTV 65% per property, 40% aggregate, December review | Match |"
     }
   ]
 }
