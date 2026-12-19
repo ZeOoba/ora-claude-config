@@ -3891,6 +3891,131 @@ def test_ratified_line_allowlist_missing_and_malformed_e2e():
     print("  PASS test_ratified_line_allowlist_missing_and_malformed_e2e")
 
 
+_PROMPT_VERSIONS = "cowork-settings/versions/"
+# The approved limits sentence, byte for byte (Gabriel in-turn 2026-12-19). Escapes keep this file ASCII.
+_LIMITS_SENTENCE = ("- Governors (protected): DSCR \u2265 1.25x; LTV \u2264 65% per property and \u2264 40% "
+                    "portfolio aggregate; aggregate cap reviewed each December in the back-test.")
+_CEILING = "LTV ceiling 65% != canonical 40%"
+
+
+def _sha(text):
+    import hashlib as _h
+    return _h.sha256(text.strip().encode("utf-8")).hexdigest()
+
+
+_V4_CHANGELOG = _PROMPT_VERSIONS + "20261218_ORA_CoworkGlobalOperatingPrompt_changelog_v3_0_to_v4_0.md"
+# Every entry the prompt-versions folder may hold: (repo, path, reason, text hash). A new one needs
+# Gabriel's approval AND an edit here.
+_APPROVED_PROMPT_VERSION_ENTRIES = {
+    ("ora-skills", _PROMPT_VERSIONS + "*", _CEILING, _sha(_LIMITS_SENTENCE)),
+    ("ora-skills", _V4_CHANGELOG, _CEILING, _sha("+" + _LIMITS_SENTENCE)),
+    ("ora-skills", _V4_CHANGELOG, "LTV governor 65% != canonical 40%",
+     _sha("| Governors: DSCR 1.25x, LTV 65% per property, 40% aggregate, December review | Match |")),
+}
+
+
+def _check_shipped_entry(e):
+    """The rules one shipped entry must meet; raises AssertionError otherwise."""
+    assert e["repo"] in ("ora-skills", ".claude"), e
+    # The probe gives the "ceiling" label to aggregate drift too, so that label, any wildcard and
+    # anything in the prompt-versions folder must be one of the exact approved entries above.
+    if (e["reason"] == _CEILING or "*" in e["path"]
+            or e["path"].strip("/").lower().startswith(_PROMPT_VERSIONS)):
+        assert (e["repo"], e["path"], e["reason"], e["sha256"]) in _APPROVED_PROMPT_VERSION_ENTRIES, e
+    else:
+        assert e["reason"] == "LTV governor 65% != canonical 40%", e
+    assert "2026-11-08" in e["ratified"], e
+
+
+def test_shipped_entry_rules_refuse_unapproved_entries_unit():
+    """An unapproved exemption cannot pass the shipped-list rules by picking a label or path."""
+    gov = "LTV governor 65% != canonical 40%"
+    v40 = _PROMPT_VERSIONS + "20261218_ORA_CoworkGlobalOperatingPrompt_v4_0.md"
+    bad = [(v40, gov, "- Governors: portfolio aggregate LTV 65%"),
+           ("/" + v40.upper(), gov, "- Governors: portfolio aggregate LTV 65%"),
+           (_PROMPT_VERSIONS + "*", _CEILING, "- Portfolio aggregate LTV <= 65%"),
+           (_PROMPT_VERSIONS + "*", gov, _LIMITS_SENTENCE),
+           (_V4_CHANGELOG, _CEILING, "- Portfolio aggregate LTV <= 65%"),
+           ("s/SKILL.md", _CEILING, _LIMITS_SENTENCE),
+           ("s/SKILL.md", "LTV governor 70% != canonical 40%", "x"),
+           ("s/SKILL.md", "DSCR governor appears as 1.75 (canonical is 1.25x)", "x")]
+    for path, reason, text in bad:
+        e = {"repo": "ora-skills", "path": path, "reason": reason, "sha256": _sha(text),
+             "ratified": "cites 2026-11-08"}
+        try:
+            _check_shipped_entry(e)
+        except AssertionError:
+            continue
+        raise SystemExit("unapproved entry passed the shipped-list rules: %r" % (e,))
+    print("  PASS test_shipped_entry_rules_refuse_unapproved_entries_unit")
+
+
+def test_prompt_versions_folder_rule_exempts_only_exact_sentence_unit():
+    """The approved sentence is exempt in any file directly in cowork-settings/versions; an edit, a
+    subfolder, a sibling folder, another repo or another reason still flags."""
+    m = _load_probe_module()
+    shipped = m.load_ratified_lines(os.path.join(HERE, "_shared", "governor-drift-ratified-lines.json"))
+    base = "/h/ora-skills/" + _PROMPT_VERSIONS
+    assert _CEILING in m.scan_line(_LIMITS_SENTENCE), "fixture must flag on its own"
+    for name in ("20261219_ORA_CoworkGlobalOperatingPrompt_v4_1.md", "20270101_future_v5.md"):
+        assert m._ratified_line(shipped, base + name, _CEILING, _LIMITS_SENTENCE), name
+        for a, b in (("65%", "75%"), ("40%", "65%"), ("1.25x", "1.10x"), ("per property", "aggregate"),
+                     ("December", "december")):
+            assert a in _LIMITS_SENTENCE
+            assert not m._ratified_line(shipped, base + name, _CEILING, _LIMITS_SENTENCE.replace(a, b)), (a, b)
+        assert not m._ratified_line(shipped, base + name, "DSCR governor appears as 1.75 (canonical is 1.25x)",
+                                    _LIMITS_SENTENCE)
+    for bad in ("/h/ora-skills/cowork-settings/versions/sub/x.md", "/h/ora-skills/cowork-settings/x.md",
+                "/h/ora-skills/cowork-settings/versions-old/x.md", "/h/other/cowork-settings/versions/x.md",
+                "/h/ora-skills/other/cowork-settings/versions/x.md", "/h/ora-skills/cowork-settings/versions",
+                "/h/xora-skills/cowork-settings/versions/x.md"):
+        assert not m._ratified_line(shipped, bad, _CEILING, _LIMITS_SENTENCE), bad
+    print("  PASS test_prompt_versions_folder_rule_exempts_only_exact_sentence_unit")
+
+
+def test_folder_rule_is_limited_to_one_folder_unit():
+    """Any other '*' in an entry's path or repo is a malformed allowlist (probe error), never a widen."""
+    import tempfile
+    m = _load_probe_module()
+    with tempfile.TemporaryDirectory() as d:
+        for repo, path in (("ora-skills", "*"), ("ora-skills", "cowork-settings/*"), ("ora-skills", "s/*"),
+                           ("ora-skills", "cowork-settings/versions/*.md"), ("*", "cowork-settings/versions/*"),
+                           (".claude", "cowork-settings/versions/*"), ("ora-skills", "cowork-settings/versions/**"),
+                           ("ora-skills/cowork-settings", "versions/*")):
+            e = _entry(m, path, _LIMITS_SENTENCE, _CEILING)
+            e["repo"] = repo
+            p = _with_allowlist(m, d, [e])
+            try:
+                m.load_ratified_lines(p)
+            except m.ProbeError:
+                continue
+            raise AssertionError("wildcard must be refused: %r %r" % (repo, path))
+    print("  PASS test_folder_rule_is_limited_to_one_folder_unit")
+
+
+def test_prompt_versions_folder_rule_e2e():
+    """Through main(): two version files with the sentence are clean; an edited copy flags."""
+    import tempfile
+    m = _load_probe_module()
+    with tempfile.TemporaryDirectory() as d:
+        repo = _make_skills_repo(d)
+        _write_rel(repo, _PROMPT_VERSIONS + "a_v4_1.md", _LIMITS_SENTENCE + "\n")
+        _write_rel(repo, _PROMPT_VERSIONS + "b_v5.md", "x\n" + _LIMITS_SENTENCE + "\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "versions")
+        _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        _with_allowlist(m, d, [_entry(m, _PROMPT_VERSIONS + "*", _LIMITS_SENTENCE, _CEILING)])
+        code, out, err = _run_main_over(m, _skills_target(m, repo))
+        assert code == 0, "exact sentence must be exempt (got %r)\n%s\n%s" % (code, out, err)
+        _write_rel(repo, _PROMPT_VERSIONS + "b_v5.md", _LIMITS_SENTENCE.replace("65%", "70%") + "\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "drift")
+        _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+        code, out, err = _run_main_over(m, _skills_target(m, repo))
+        assert code == 1 and "b_v5.md" in out and "a_v4_1.md" not in out, out
+    print("  PASS test_prompt_versions_folder_rule_e2e")
+
+
 def test_shipped_ratified_allowlist_is_well_formed_unit():
     """The committed allowlist parses, carries provenance, and every entry is an LTV-65 exemption
     on an ora-skills path (no entry may exempt a DSCR finding or another LTV value)."""
@@ -3903,15 +4028,7 @@ def test_shipped_ratified_allowlist_is_well_formed_unit():
     with open(path, "r", encoding="utf-8") as fh:
         doc = _json.load(fh)
     for e in doc["entries"]:
-        assert e["repo"] in ("ora-skills", ".claude"), e
-        # The "ceiling" label is accepted for ONE approved file only (Gabriel in-turn 2026-12-19):
-        # the probe gives that label to aggregate drift too, so it must not be open to any path.
-        if e["path"] == ("cowork-settings/versions/"
-                         "20261218_ORA_CoworkGlobalOperatingPrompt_v4_0.md"):
-            assert e["reason"] == "LTV ceiling 65% != canonical 40%", e
-        else:
-            assert e["reason"] == "LTV governor 65% != canonical 40%", e
-        assert "2026-11-08" in e["ratified"], e
+        _check_shipped_entry(e)
     print("  PASS test_shipped_ratified_allowlist_is_well_formed_unit")
 
 
@@ -4320,6 +4437,10 @@ def main():
     test_committed_ref_scan_keeps_identical_lines_in_one_file_e2e()
     test_ratified_line_allowlist_exempts_only_exact_line_e2e()
     test_ratified_line_allowlist_missing_and_malformed_e2e()
+    test_prompt_versions_folder_rule_exempts_only_exact_sentence_unit()
+    test_folder_rule_is_limited_to_one_folder_unit()
+    test_shipped_entry_rules_refuse_unapproved_entries_unit()
+    test_prompt_versions_folder_rule_e2e()
     test_shipped_ratified_allowlist_is_well_formed_unit()
     test_shipped_allowlist_does_not_trip_probe_in_deployed_layout_e2e()
     test_r34_7_real_drift_fixtures_flag_unit()

@@ -2342,13 +2342,18 @@ def sidecar_line_sources(lines):
 # declarations went silent). Gabriel chose an exact-line allowlist instead (2026-11-09).
 #
 # Each entry exempts ONE finding reason on ONE line, identified by the SHA-256 of the line's stripped
-# UTF-8 text, at ONE repo-relative path. Any edit to the line -- including a drift injected into it --
+# UTF-8 text, at ONE repo-relative path (one folder excepted: RATIFIED_FOLDER_REL). Any edit to the line -- including a drift injected into it --
 # changes the hash and re-arms the finding. No phrasing rule, so nothing new can ride it.
 # Safety direction: a MISSING file is an empty allowlist (exempts nothing); a MALFORMED file is a
 # probe error (exit 2), never a silent widen. Rewording a ratified line re-alarms until its entry
 # is refreshed -- intended: a change to governor wording deserves a look.
 RATIFIED_LINES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_shared",
                                    "governor-drift-ratified-lines.json")
+# The ONE folder an entry may cover with "<folder>/*" (Gabriel in-turn 2026-12-19). Every version of
+# the Cowork global prompt restates the same approved limits sentence in a new file, so a per-file
+# entry re-alarms on each release. The text hash still applies: only that exact sentence is exempt,
+# only in files directly inside this folder. Any other "*" makes the allowlist malformed (exit 2).
+RATIFIED_FOLDER_REL = "ora-skills/cowork-settings/versions/*"
 
 
 def _line_hash(raw):
@@ -2372,6 +2377,8 @@ def load_ratified_lines(path):
             if not re.fullmatch(r"[0-9a-f]{64}", e["sha256"]):
                 raise ValueError("bad sha256 %r" % e["sha256"])
             rel = (e["repo"].strip("/") + "/" + e["path"].strip("/")).lower()
+            if "*" in rel and (rel != RATIFIED_FOLDER_REL or e["repo"] != "ora-skills"):
+                raise ValueError("wildcard not allowed here: %r" % rel)
             out.add((rel, e["reason"], e["sha256"]))
         return out
     except ProbeError:
@@ -2382,13 +2389,20 @@ def load_ratified_lines(path):
 
 def _ratified_line(ratified, path, reason, raw):
     """True when (path, reason, exact line text) is on the ratified allowlist. `path` must END with
-    '/<repo>/<repo-relative path>' -- the repo directory name is part of the match."""
+    '/<repo>/<repo-relative path>' -- the repo directory name is part of the match. The single
+    folder entry (RATIFIED_FOLDER_REL) matches on the file's immediate parent folder instead."""
     if not ratified:
         return False
     norm = path.replace("\\", "/").lower()
+    parent = norm.rpartition("/")[0]
     h = _line_hash(raw)
     for rel, r, sha in ratified:
-        if r == reason and sha == h and norm.endswith("/" + rel):
+        if r != reason or sha != h:
+            continue
+        if rel == RATIFIED_FOLDER_REL:
+            if parent.endswith("/" + rel[:-2]):
+                return True
+        elif norm.endswith("/" + rel):
             return True
     return False
 
