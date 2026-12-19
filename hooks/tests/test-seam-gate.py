@@ -8,6 +8,7 @@ the hook falls back to its production default.
 
 Run: python hooks/tests/test-seam-gate.py
 """
+import importlib.util
 import io
 import os
 import sys
@@ -164,6 +165,16 @@ def main():
               "ORA_SESSION_STORE_DIRS", "EOS_SESSIONS_DIR", "SHARED_CHECKOUT_REPOS",
               "WORKTREE_ISOLATION_SHARED_ROOTS", "ORA_WORKBOOK_GUARD_NAME"):
         eq("registered " + n, n in ts.SEAM_NAMES, True)
+    # the daily canary's tripwire must watch every registered seam, and exercise env-persist-guard
+    spec = importlib.util.spec_from_file_location(
+        "guard_canary", os.path.join(HOOKS, "guard-canary.py"))
+    canary = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(canary)
+    eq("canary tripwire covers every seam", sorted(set(ts.SEAM_NAMES) - set(canary.SEAM_NAMES)), [])
+    cases = {c["id"]: c for c in canary._case_table()}
+    for cid, expect in (("bash-env-persist", "block"), ("bash-env-unrelated", "pass"),
+                        ("shell-env-persist", "block"), ("shell-env-unrelated", "pass")):
+        eq("canary case " + cid, cases.get(cid, {}).get("expect"), expect)
     eq("TEMP vars", set(ts.TEMP_VARS), {"TEMP", "TMP", "TMPDIR"})
     eq("prefixes", set(ts.PROTECTED_PREFIXES) >= {"ORA_", "CONFIDENTIAL_", "EOS_"}, True)
 

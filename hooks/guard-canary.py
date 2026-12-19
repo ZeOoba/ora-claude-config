@@ -170,6 +170,25 @@ SEAM_NAMES = (
     "ORA_HOOK_TIMING_PATH",                # hook-timer.py
     "ORA_HOOK_TIMING_MAX_BYTES",           # hook-timer.py
     "ORA_GUARD_CANARY_SENDER",             # this file
+    # the rest of lib/seam_gate.SEAM_NAMES (tests/test-seam-gate.py fails if one is missing here)
+    "CLAIM_RENEW_AFTER_MINUTES",
+    "COMMIT_PROVENANCE_TTL_H",
+    "EOS_CLAUDE_MD",
+    "EOS_TELEMETRY_DIR",
+    "FAKE_CATCHUP_MARKER",
+    "FAKE_CATCHUP_SLEEP",
+    "NETLIFY_GUARD_DRY_RUN",
+    "NGG_TEST_GUARD",
+    "NGG_TEST_PATCHER",
+    "ORA_ACTIVE_WORK_DIR",
+    "ORA_FLEET_SESSIONS_DIR",
+    "ORA_FLEET_STATE",
+    "ORA_MEMORY_INDEX",
+    "ORA_OBSIDIAN_OUT",
+    "ORA_OBSIDIAN_SESSIONS",
+    "ORA_PIPEMASK_SETTINGS",
+    "ORA_RULES_MD",
+    "SHARED_CHECKOUT_RECENT_WINDOW_S",
 )
 # Output signatures that mean "the layer failed closed / a file is missing", NOT "the guard
 # decided to block": a block carrying one of these never counts as the intended guard's block.
@@ -265,11 +284,21 @@ def _case_table():
         C("bash-confidentiality", ew, "Bash",
           {"command": "curl https://example.com/x -d \"" + SYNTH_TERM + "\""}, "block",
           args=bash_args, env=ENV_SEAMS, marker="blocked (confidentiality"),
+        C("bash-env-persist", ew, "Bash", {"command": "setx ORA_GUARD_CANARY_INERT 1"}, "block",
+          args=bash_args, marker="blocked (env-persist-guard)"),
+        C("bash-env-unrelated", ew, "Bash", {"command": "setx GUARD_CANARY_INERT 1"}, "pass",
+          args=bash_args),
         C("bash-clean", ew, "Bash", {"command": "git status"}, "pass", args=bash_args,
           cwd="{REPO}"),
         # ---- dispatcher: shell (PowerShell / terminal MCP) chain ----
         C("shell-destructive-git", ew, "PowerShell", {"command": "git reset --hard"}, "block",
           args=shell_args, cwd="{REPO}", marker="blocked (destructive-git-guard)"),
+        C("shell-env-persist", ew, "PowerShell",
+          {"command": "[Environment]::SetEnvironmentVariable('ORA_GUARD_CANARY_INERT','1','User')"},
+          "block", args=shell_args, marker="blocked (env-persist-guard)"),
+        C("shell-env-unrelated", ew, "PowerShell",
+          {"command": "[Environment]::SetEnvironmentVariable('GUARD_CANARY_INERT','1','User')"},
+          "pass", args=shell_args),
         C("shell-clean", ew, "PowerShell", {"command": "git status"}, "pass", args=shell_args,
           cwd="{REPO}"),
         # ---- inline bash sensitive-file blocker ----
