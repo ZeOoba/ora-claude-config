@@ -116,7 +116,7 @@ Renewal letters route to `document-assembly` per CLAUDE.md, never `tenant-email`
 Before any brief states a renewal option or notice period as fact, say "confirm against the executed lease (Lease Path Map)".
 
 ## Output
-1. **Header**: run date; `workbook_as_of`; HubSpot checked or NOT CHECKED (with the reason); Notion rows read; the temp folder path.
+1. **Header**: run date; `workbook_as_of`; HubSpot checked or NOT CHECKED (with the reason); Notion rows read; the temp folder path. Add the source-order line `ora-pm export as of <date> (<n> days) | workbook as of <date> | Notion read <date>`, and one property-level context line per property on the ladder (AR balance and aging with accounting basis, COI counts) from the ora-pm export snapshot (`PmExport_Latest.json`, property level only, never the token). A source older than 7 days is STALE. If the export is missing, stale or its `schema` is not `ora.pm-export/1`, write "ora-pm export unavailable" and continue. The export has no tenant or lease rows, so it never changes a per-lease AR signal, which stays on Notion text, and never changes the ladder.
 2. **Totals by bucket**: the script's totals table, verbatim.
 3. **Needs Gabriel**, most urgent first:
    - Option deadlines with `option.passed` true or `option.days_to_notice` of 30 or less, with `notice_by`, its basis and the note.
