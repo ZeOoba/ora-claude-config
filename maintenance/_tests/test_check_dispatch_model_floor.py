@@ -300,10 +300,10 @@ def test_fable_run_passes_but_prints_retired_note():
         expect("fable NOTE says the run still passes the capability floor",
                "capability" in out.lower(), out)
     with tempfile.TemporaryDirectory() as d:
-        write_agent(d, "agent-a.jsonl", [_msg("claude-opus-5-5"), _msg("claude-opus-5-5")])
+        write_agent(d, "agent-a.jsonl", [_msg("claude-opus-5-6"), _msg("claude-opus-5-6")])
         rc, out = _run_main_capture(["--subagents-dir", d])
-        expect("opus 5.5 run exits 0", rc == 0, "got %d" % rc)
-        expect("opus 5.5 run prints NO retired NOTE", "retired" not in out, out)
+        expect("opus 5.6 run exits 0", rc == 0, "got %d" % rc)
+        expect("opus 5.6 run prints NO retired NOTE", "retired" not in out, out)
     with tempfile.TemporaryDirectory() as d:
         write_agent(d, "agent-a.jsonl", [_msg(FABLE), _msg("claude-opus-4-8")])
         rc, out = _run_main_capture(["--subagents-dir", d])
@@ -311,7 +311,7 @@ def test_fable_run_passes_but_prints_retired_note():
         expect("fable NOTE does not hide the FAIL result", "RESULT: FAIL" in out, out)
     with tempfile.TemporaryDirectory() as d:
         write_agent(d, "agent-a.jsonl", [_msg(FABLE)])
-        write_agent(d, "agent-b.jsonl", [_msg("claude-opus-5-5")])
+        write_agent(d, "agent-b.jsonl", [_msg("claude-opus-5-6")])
         rc, out = _run_main_capture(["--subagents-dir", d])
         note = out.split("NOTE", 1)[-1] if "NOTE" in out else ""
         expect("mixed dir: NOTE names only the fable transcript",
@@ -324,8 +324,18 @@ def test_fable_run_passes_but_prints_retired_note():
             expect("unranked fable-like id %r gets NO note (it would contradict the FAIL row)" % odd,
                    "NOTE" not in out, out)
     expect("floor_rank('fable') shorthand still resolves", cdmf.floor_rank("fable") is not None)
-    expect("claude-fable-5 still ranks at or above the Opus 5.5 floor",
-           cdmf.model_rank("claude-fable-5") >= cdmf.floor_rank("claude-opus-5-5"))
+    expect("claude-fable-5 still ranks at or above the Opus 5.6 floor",
+           cdmf.model_rank("claude-fable-5") >= cdmf.floor_rank("claude-opus-5-6"))
+
+
+def test_opus_5_5_is_below_the_default_floor():
+    # 2026-12-21 (Gabriel): floor raised to Opus 5.6, so a 5.5 run now trips it.
+    with tempfile.TemporaryDirectory() as d:
+        write_agent(d, "agent-a.jsonl", [_msg("claude-opus-5-5")])
+        rc, out = _run_main_capture(["--subagents-dir", d])
+        expect("opus 5.5 run fails the default floor", rc == 1, "got %d" % rc)
+        rc, out = _run_main_capture(["--subagents-dir", d, "--floor", "claude-opus-5-5"])
+        expect("opus 5.5 run still passes an explicit 5.5 floor", rc == 0, "got %d" % rc)
 
 
 def test_full_model_id_floor_arg():

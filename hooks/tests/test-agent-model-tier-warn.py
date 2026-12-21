@@ -1,6 +1,6 @@
 """Tests for hooks/agent-model-tier-warn.py (warn-only PreToolUse on Agent).
 
-Hard-tier subagent types must be dispatched with model >= Opus 5.5 pinned.
+Hard-tier subagent types must be dispatched with model >= Opus 5.6 pinned.
 The hook WARNS (additionalContext, model-visible) and logs a telemetry hit; it
 never blocks (exit 0, no permissionDecision) and fails open on any error.
 Stdlib only. ASCII-only.
@@ -34,12 +34,13 @@ def load():
 
 HARD = ["adversarial-reviewer", "security-auditor", "underwriting-checker",
         "psa-redline-checker", "site-qc-reviewer"]
-OK_MODELS = ["opus", "claude-opus-5-5", "claude-opus-5.5", "claude-opus-5",
-             "claude-opus-5-5[1m]", "claude-opus-6", "claude-opus-5-6",
-             "Opus", " claude-opus-5-5 ", "claude-opus-5-5-20261001"]
+OK_MODELS = ["opus", "claude-opus-5-6", "claude-opus-5.6", "claude-opus-5-7",
+             "claude-opus-5-6[1m]", "claude-opus-6",
+             "Opus", " claude-opus-5-6 ", "claude-opus-5-6-20261201"]
 LOW_MODELS = ["fable", "Fable", "claude-fable-5-2", "claude-fable", "sonnet", "haiku", "claude-sonnet-5-5", "claude-haiku-5-5",
               "claude-opus-4-5", "claude-opus-4-1", "claude-opus-4-20250514",
-              "claude-opus-5-0", "claude-opus-5.4", "garbage", "claude-opus-"]
+              "claude-opus-5", "claude-opus-5-0", "claude-opus-5.4", "claude-opus-5-5", "claude-opus-5.5",
+              "claude-sonnet-5-6", "garbage", "claude-opus-"]
 
 
 def test_classifier():
@@ -91,8 +92,8 @@ def test_behaviour():
                   "permissionDecision" not in hso and "decision" not in j)
         rc, out, _ = run(P("adversarial-reviewer", "sonnet"), env)
         check("B3 low model warns", rc == 0 and "additionalContext" in out)
-        rc, out, _ = run(P("adversarial-reviewer", "claude-opus-5-5"), env)
-        check("B4 pinned opus 5.5 silent", rc == 0 and out.strip() == "")
+        rc, out, _ = run(P("adversarial-reviewer", "claude-opus-5-6"), env)
+        check("B4 pinned opus 5.6 silent", rc == 0 and out.strip() == "")
         rc, out, _ = run(P("adversarial-reviewer", "opus", tool="Task"), env)
         check("B5 Task alias with opus silent", rc == 0 and out.strip() == "")
         for sub in ("Explore", "general-purpose", "pr-review-toolkit:code-reviewer", None):
@@ -109,7 +110,7 @@ def test_behaviour():
                   and r["chain"] == "pre" for r in recs), repr(recs[:1]))
         # Silent runs must not log.
         before = len(tele(log))
-        run(P("adversarial-reviewer", "claude-opus-5-5"), env)
+        run(P("adversarial-reviewer", "claude-opus-5-6"), env)
         run(P("Explore"), env)
         check("B10 no telemetry on silent runs", len(tele(log)) == before)
         # Fail open.

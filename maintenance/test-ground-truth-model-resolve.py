@@ -56,14 +56,14 @@ def test_verifier_model_matches_or_exceeds_audited_tier():
 
 def test_verifier_model_unresolved_audited_model_forces_top_tier():
     verifier, reasoning = gmr.resolve_verifier_model({})
-    check("an unresolved audited model forces the verifier to Opus 5.5 "
+    check("an unresolved audited model forces the verifier to Opus 5.6 "
           "(reviewer >= implementer must never be silently violated)",
           verifier == gmr.TOP_MODEL, (verifier, reasoning))
 
 
 def test_verifier_model_unknown_audited_model_also_forces_top_tier():
     verifier, reasoning = gmr.resolve_verifier_model({"model": "some-future-model-not-in-the-table"})
-    check("an audited model outside the known tier table also fails safe to Opus 5.5 "
+    check("an audited model outside the known tier table also fails safe to Opus 5.6 "
           "(never silently license a cheaper verifier)",
           verifier == gmr.TOP_MODEL, (verifier, reasoning))
 
@@ -92,6 +92,8 @@ def test_to_agent_tool_model_name_maps_all_four_known_ids():
           gmr.to_agent_tool_model_name("claude-opus-5") == "opus")
     check("claude-opus-5-5 maps to 'opus'",
           gmr.to_agent_tool_model_name("claude-opus-5-5") == "opus")
+    check("claude-opus-5-6 maps to 'opus'",
+          gmr.to_agent_tool_model_name("claude-opus-5-6") == "opus")
 
 
 def test_to_agent_tool_model_name_raises_on_unknown_id():
