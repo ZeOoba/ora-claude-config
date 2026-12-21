@@ -54,6 +54,18 @@ def test_verifier_model_matches_or_exceeds_audited_tier():
           gmr._tier(verifier) >= gmr._tier("claude-sonnet-5"), (verifier, reasoning))
 
 
+def test_every_known_tier_is_verified_at_its_own_tier():
+    # OI-425: ids are spelled out, so a wrong table cannot agree with itself.
+    check("TOP_MODEL is Opus 5.6", gmr.TOP_MODEL == "claude-opus-5-6", gmr.TOP_MODEL)
+    known = ["claude-haiku-4-5-20251001", "claude-sonnet-5", "claude-opus-5",
+             "claude-opus-5-5", "claude-opus-5-6"]
+    check("tier table lists the known ids, lowest to highest",
+          gmr.MODEL_TIERS == known, gmr.MODEL_TIERS)
+    for mid in known:
+        verifier, reasoning = gmr.resolve_verifier_model({"model": mid})
+        check("%s is verified at its own tier" % mid, verifier == mid, (verifier, reasoning))
+
+
 def test_verifier_model_unresolved_audited_model_forces_top_tier():
     verifier, reasoning = gmr.resolve_verifier_model({})
     check("an unresolved audited model forces the verifier to Opus 5.6 "
@@ -112,6 +124,7 @@ if __name__ == "__main__":
     test_rung3_session_record_used_when_registry_and_tag_absent()
     test_rung4_all_absent_fails_safe_to_none()
     test_verifier_model_matches_or_exceeds_audited_tier()
+    test_every_known_tier_is_verified_at_its_own_tier()
     test_verifier_model_unresolved_audited_model_forces_top_tier()
     test_verifier_model_unknown_audited_model_also_forces_top_tier()
     test_extract_model_tag_parses_the_real_frontmatter_format()

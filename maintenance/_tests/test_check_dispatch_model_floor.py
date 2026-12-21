@@ -338,6 +338,19 @@ def test_opus_5_5_is_below_the_default_floor():
         expect("opus 5.5 run still passes an explicit 5.5 floor", rc == 0, "got %d" % rc)
 
 
+def test_opus_alias_and_ranks_against_the_default_floor():
+    # OI-425: a mistyped alias or rank would let a below-floor reviewer pass.
+    floor = cdmf.floor_rank("claude-opus-5-6")
+    expect("the opus alias means Opus 5.6", cdmf.floor_rank("opus") == floor,
+           "got %r" % cdmf.floor_rank("opus"))
+    for mid in ("claude-opus-5-5", "claude-opus-5", "claude-opus-4-8",
+                "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5"):
+        expect("%s is a known id" % mid, mid in cdmf.MODEL_RANK)
+        expect("%s ranks below the 5.6 floor" % mid, cdmf.model_rank(mid) < floor)
+    expect("Opus 5 ranks below Opus 5.5",
+           cdmf.model_rank("claude-opus-5") < cdmf.model_rank("claude-opus-5-5"))
+
+
 def test_full_model_id_floor_arg():
     # A floor given as a full model id resolves and ranks correctly.
     with tempfile.TemporaryDirectory() as d:

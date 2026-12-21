@@ -1,6 +1,6 @@
 ---
 name: ora-appsec-sweep
-description: General application-security sweep of ora-pm (live tenant portal, Stripe ACH) and oxford-command-center — secret scan (working tree + full git history), lockfile CVE audit, AR-ledger/balance-display schema review, tenant-portal auth/injection pass, and OWASP-LLM checks scoped to ORA's actual agent surfaces (hooks, MCP connectors, scheduled-task registries). Weekly, Wednesdays. REPORT-ONLY: findings go to Notion Ops Hub + open-items-tracker.md; never rotates, never pushes, never auto-fixes. Reads suppressions.md before reporting. Dispatches the per-repo review to the security-auditor agent, which carries the never-below-Opus-5.6 model floor (this task's own frontmatter model pin is NOT honored on CC/MCP — server-pin, issue #48976); a post-hoc dispatch-integrity gate probes subagent transcripts after the run and emails a MODEL-FLOOR BREACH alarm only on a drop below Opus (an Opus fallback is ruled COMPLIANT, OI-052 closed). Full versioned changelog lives in the body of this file (migrated from frontmatter, class-n remediation 2026-08-17). [MODEL: UNVERIFIABLE | checked 2026-12-12]
+description: General application-security sweep of ora-pm (live tenant portal, Stripe ACH) and oxford-command-center — secret scan (working tree + full git history), lockfile CVE audit, AR-ledger/balance-display schema review, tenant-portal auth/injection pass, and OWASP-LLM checks scoped to ORA's actual agent surfaces (hooks, MCP connectors, scheduled-task registries). Weekly, Wednesdays. REPORT-ONLY: findings go to Notion Ops Hub + open-items-tracker.md; never rotates, never pushes, never auto-fixes. Reads suppressions.md before reporting. Dispatches the per-repo review to the security-auditor agent, which carries the never-below-Opus-5.6 model floor (this task's own frontmatter model pin is NOT honored on CC/MCP — server-pin, issue #48976); a post-hoc dispatch-integrity gate probes subagent transcripts after the run and emails a MODEL-FLOOR BREACH alarm only on a drop below Opus 5.6 (Opus 5.5 and older count as below). Full versioned changelog lives in the body of this file (migrated from frontmatter, class-n remediation 2026-08-17). [MODEL: UNVERIFIABLE | checked 2026-12-12]
 model: opus
 ---
 
@@ -170,14 +170,14 @@ to the orchestrator's model partway through, with that tier producing the actual
 (observed on BOTH the 2026-07-31 fire — fable → opus-5 — and the 2026-08-12 fire — fable → opus-4-8).
 Gabriel RULED 2026-08-14 that a mid-run fallback to an OPUS tier was COMPLIANT, and closed OI-052. On
 2026-10-05 the floor itself became Opus 5.5 (Fable retired from dispatch), so the post-hoc assertion now
-enforces `claude-opus-5-6` (raised from 5.5 on 2026-12-21): a fallback to opus-5 or opus-4-8 now TRIPS it (tightened from the
+enforces `claude-opus-5-6` (raised from 5.5 on 2026-12-21): a fallback to opus-5-5, opus-5 or opus-4-8 now TRIPS it (tightened from the
 2026-08-14 opus-4-8 floor). It still catches a total dispatch failure:
 
 4. **(POST-HOC — run ONCE after BOTH repos' dispatches, not per-repo)** Every subagent held at least
    the OPUS 5.6 floor for its full run, not merely at spawn. Run:
    `python ~/.claude/maintenance/check-dispatch-model-floor.py --session $CLAUDE_CODE_SESSION_ID --floor claude-opus-5-6`
-   Exit 0 = every subagent held Opus-or-above end-to-end; exit 1 = at least one subagent ran BELOW Opus
-   (sonnet / haiku / unknown id); exit 2 = the transcripts could not be read (verified-null — treat as
+   Exit 0 = every subagent held Opus 5.6 or above end-to-end; exit 1 = at least one subagent ran BELOW
+   Opus 5.6 (opus-5-5 / opus-5 / opus-4-8 / sonnet / haiku / unknown id); exit 2 = the transcripts could not be read (verified-null — treat as
    a gate failure, NEVER a pass; an unverifiable floor is not a held floor). Quote the probe's per-agent
    table verbatim in the completion report either way, and quote any `NOTE:` line the probe prints: a
    Fable run exits 0 (above the capability floor) but the NOTE says Fable was retired from dispatch
@@ -191,13 +191,13 @@ first-class alarm even when the sweep finds nothing.
 
 If assertion 4 fails (probe exit 1 or 2): this is DIFFERENT from a dispatch failure — the findings
 ARE from the real subagent and remain usable (do NOT discard them and do NOT substitute inline
-review). Under the OPUS 5.6 floor, exit 1 means a subagent ran BELOW claude-opus-5-6 (opus-5 / opus-4-8 /
+review). Under the OPUS 5.6 floor, exit 1 means a subagent ran BELOW claude-opus-5-6 (opus-5-5 / opus-5 / opus-4-8 /
 sonnet / haiku / unknown); a Fable run is above the CAPABILITY floor and does not trip this (see the NOTE rule above). Exit 2 means the floor could not be verified. Either way, record a
 `MODEL-FLOOR BREACH (OI-052)` line in the completion report AND email ggoldberg@oxfordra.net (subject
 prefix `⚠️ ORA AppSec Sweep — MODEL-FLOOR BREACH`) via the standard Outlook COM path, with the probe's
 output pasted in. Because only a run below Opus 5.6 trips it, a firing under the Opus 5.6
-floor is RARE and a REAL signal — a genuine drop below Opus, or an unreadable transcript — not routine
-noise. Do NOT "fix" a firing by loosening the floor below Opus or deleting the assertion.
+floor is RARE and a REAL signal — a genuine drop below Opus 5.6, or an unreadable transcript — not routine
+noise. Do NOT "fix" a firing by loosening the floor below Opus 5.6 or deleting the assertion.
 
 **FIRST LIVE TEST — the 2026-07-29 fire.** This dispatch has never actually executed: the 2026-07-22
 run made zero Agent calls because v1.1 (which introduced the dispatch) was authored during that very
@@ -304,3 +304,5 @@ First run occurred 2026-07-19, manual and Gabriel-supervised as required before 
 - **v1.8 (2026-11-05, Gabriel chose option 1 of 3):** step 7 now lands its own tracker rows. It records a `--begin` baseline before the first edit, writes with the Edit tool only, and lands with `maintenance/commit-own-edit.py`. That helper commits the tracker only when preflight-shared-checkout.py proves this run is the only live recorded owner of what changed; otherwise it leaves the rows for ora-memory-commit-sweep. Before this, the rows waited for the weekly sweep and the tracker read CONTESTED to every other writer in the meantime: the 2026-11-04 rows OI-389..395 blocked another session until they were committed by hand as `e8b708c6`. NEVER COMMIT gains that one exception, outside both scanned repos. Deliberately NOT done: the register-scheduled-task step 3c `sched-open-items-tracker` claim. The preflight reads every claim with a flat 120-minute TTL, so a leftover claim would hold the tracker CONTESTED for other writers for up to two hours after a run, the very state this change removes. claim_work.py also refuses the release after a claim has displaced an expired one.
 
 - **v1.9 (2026-12-18, Gabriel: R38-8 follow-up):** the never-below-Fable wording in the description is now never-below-Opus-5.5, and assertion 4's text says a Fable run is above the capability floor (exit 0) but the probe prints a NOTE that Fable was retired from dispatch 2026-10-05. Probe behaviour change is reporting-only (maintenance/check-dispatch-model-floor.py); exit codes and ranks are unchanged.
+
+- **v1.10 (2026-12-21, OI-425):** wording only. The floor alarm is described as below Opus 5.6, and opus-5-5 is listed among the models that trip it. The probe, its floor and its exit codes are unchanged.
