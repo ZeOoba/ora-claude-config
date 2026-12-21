@@ -180,7 +180,7 @@ If `run["file_path"]` is absent or unreadable, pass `skill_md_text=None` and let
 ladder fall through to rung 3 (never fail the dispatch over a missing SKILL.md read).
 
 **Runs touching financial data, governor
-constants (DSCR/LTV), or a confidential deal never verify below Opus 5.5 regardless of what
+constants (DSCR/LTV), or a confidential deal never verify below Opus 5.6 regardless of what
 the ladder returns** -- round up explicitly for those, per CLAUDE.md's Dispatch
 invariants (round up before converting with `to_agent_tool_model_name`, so the
 short name passed to the Agent tool reflects the rounded-up floor). Pin the resolved
