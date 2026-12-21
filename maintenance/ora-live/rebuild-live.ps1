@@ -35,7 +35,7 @@ if ($moved) {
     Write-Host "Parking drift on $branch : $($dirty -join ', ')"
     Invoke-Git checkout -q -b $branch
     Invoke-Git add -- @dirty
-    Invoke-Git commit -q -m 'wip: main-live drift backup (rebuild-live.ps1)' -m 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>'
+    Invoke-Git commit -q -m 'wip: main-live drift backup (rebuild-live.ps1)' -m 'Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>'
   }
   Invoke-Git checkout -q --detach origin/main
 }

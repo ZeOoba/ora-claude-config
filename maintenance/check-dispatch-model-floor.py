@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""ORA dispatch model-floor probe (OI-052) — deterministic, post-hoc.
 
-WHY THIS EXISTS. CLAUDE.md's "never below Opus 5.5" floor (was "never below Fable" until 2026-10-05) for confidential/
+WHY THIS EXISTS. CLAUDE.md's "never below Opus 5.6" floor (was "never below Fable" until 2026-10-05) for confidential/
 financial/governor and security-gate code is carried, per Gabriel's ratified
 Option C (2026-07-24), by the `model:'opus'` pin on the security-auditor Agent
 dispatch — NOT by the scheduled task's own (server-pinned, inert) frontmatter.
@@ -45,8 +45,8 @@ EXIT CODES:
       with no model-bearing lines)
 
 USAGE:
-  check-dispatch-model-floor.py --session <SESSION_ID> [--floor claude-opus-5-5]
-  check-dispatch-model-floor.py --subagents-dir <PATH>  [--floor claude-opus-5-5]
+  check-dispatch-model-floor.py --session <SESSION_ID> [--floor claude-opus-5-6]
+  check-dispatch-model-floor.py --subagents-dir <PATH>  [--floor claude-opus-5-6]
 
 Report-only: reads transcripts, prints a per-agent table, changes nothing.
 """
@@ -60,10 +60,10 @@ import sys
 PROJECT = "C--Users-Owner-OneDrive---Oxford-Capital-Partners"
 CLAUDE = os.environ.get("CLAUDE_HOME", r"C:\Users\Owner\.claude")
 
-# Model tier ranks. Higher = more capable. The default floor is Opus 5.5
-# (2026-10-05, Gabriel: Fable retired from dispatch). The Mythos-class tier
+# Model tier ranks. Higher = more capable. The default floor is Opus 5.6
+# (2026-12-21, Gabriel; Opus 5.5 from 2026-10-05, when Fable was retired from dispatch). The Mythos-class tier
 # (fable/mythos) still ranks above it so old transcripts and any Fable run stay
-# compliant; opus-5 and every opus-4.x, sonnet, and haiku are BELOW the floor.
+# compliant; opus-5-5, opus-5 and every opus-4.x, sonnet, and haiku are BELOW the floor.
 # THIS PROBE IS A CAPABILITY FLOOR, NOT THE RETIRED-DISPATCH POLICY: a Fable run
 # PASSES here (Gabriel 2026-12-18, R38-8 follow-up) but main() prints a NOTE that
 # Fable was retired from dispatch 2026-10-05. The pre-dispatch policy is carried by
@@ -76,15 +76,18 @@ MODEL_RANK = {
     # claude-fable-5 is superseded (2026-09-02) but stays LOAD-BEARING, not just
     # a courtesy for old transcripts: floor_rank() below builds "claude-%s-5" %
     # floor, so the explicit `--floor fable` shorthand resolves through THIS key
-    # (the default floor is now the full id claude-opus-5-5; NB `--floor opus`
-    # now aliases to claude-opus-5-5).
+    # (the default floor is now the full id claude-opus-5-6; NB `--floor opus`
+    # now aliases to claude-opus-5-6).
     # Deleting this entry breaks `--floor fable` (exit 2, TOOLING ERROR).
     "claude-fable-5": 100,
-    "claude-opus-5-5": 95,  # 2026-09-22 -- above opus-5; the default floor since 2026-10-05
+    "claude-opus-5-6": 97,  # the default floor since 2026-12-21
+    "claude-opus-5-5": 95,  # 2026-09-22 -- above opus-5; the default floor 2026-10-05 to 2026-12-21
     "claude-opus-5": 90,
     "claude-opus-4-8": 80,
     "claude-opus-4.8": 80,
     "claude-opus-4-1": 75,
+    "claude-sonnet-5-6": 73,
+    "claude-sonnet-5-5": 72,
     "claude-sonnet-5": 70,
     "claude-sonnet-4-5": 65,
     "claude-haiku-4-5": 50,
@@ -103,8 +106,8 @@ def model_rank(model):
 def floor_rank(floor):
     """Resolve a floor NAME (e.g. 'fable') to its rank. Unknown floor is a usage
     error, surfaced by the caller — here we return None so main() can exit 2."""
-    if floor == "opus":  # the Agent-tool alias means Opus 5.5 (the floor), not the claude-opus-5 that "%s-5" would build
-        floor = "claude-opus-5-5"
+    if floor == "opus":  # the Agent-tool alias means Opus 5.6 (the floor), not the claude-opus-5 that "%s-5" would build
+        floor = "claude-opus-5-6"
     key = "claude-%s-5" % floor if not floor.startswith("claude-") else floor
     return MODEL_RANK.get(key)
 
@@ -266,8 +269,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="ORA dispatch model-floor probe (OI-052)")
     ap.add_argument("--session", help="session id; resolves the canonical subagents dir")
     ap.add_argument("--subagents-dir", help="explicit path to a session's subagents dir")
-    ap.add_argument("--floor", default="claude-opus-5-5",
-                    help="model floor name (e.g. fable) or full model id (default: claude-opus-5-5)")
+    ap.add_argument("--floor", default="claude-opus-5-6",
+                    help="model floor name (e.g. fable) or full model id (default: claude-opus-5-6)")
     args = ap.parse_args(argv)
 
     fr = floor_rank(args.floor)

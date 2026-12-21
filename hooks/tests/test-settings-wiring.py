@@ -127,7 +127,7 @@ try:
     reindented = json.dumps(OBJ, indent=4) + "\n"
     f = run(reindented)
     check("B7 same hooks, different formatting -> FORMAT", kinds(f) == ["FORMAT"], repr(kinds(f)))
-    bad = mutated(lambda o: o.__setitem__("model", "claude-opus-5-5"))
+    bad = mutated(lambda o: o.__setitem__("model", "claude-opus-5-6"))
     check("B8 a NON-hooks edit is not drift (the table owns only `hooks`)", not run(bad))
     bad = mutated(lambda o: o["hooks"].__setitem__("PreCompact", [{"hooks": [
         {"type": "command", "command": "echo x"}]}]))

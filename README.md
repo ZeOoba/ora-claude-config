@@ -283,7 +283,7 @@ the egress and governance gates noted below **fail closed**.
 | `pipe-mask-guard` | Prepends `set -o pipefail` when an evidence command (push, commit, test, gate) sits in a non-last pipeline stage; must stay last |
 | `ascii-only-guard` | Keeps `.py` files that declare ASCII-only free of non-ASCII |
 | `posttooluse-write-dispatcher` | Runs `commit-provenance-recorder`, `memory-nag-correction` and `eos-plan-marker` in one process per Edit/Write (one spawn instead of three); falls back to one subprocess per hook if the base dispatcher cannot be loaded. `fleet-session-hook` stays a separate async entry |
-| `agent-model-tier-warn` | Warns (never blocks) when a hard-tier subagent type (`adversarial-reviewer`, `security-auditor`, `underwriting-checker`, `psa-redline-checker`, `site-qc-reviewer`) is dispatched with `model` missing or below Opus 5.5; logs each hit to guard telemetry |
+| `agent-model-tier-warn` | Warns (never blocks) when a hard-tier subagent type (`adversarial-reviewer`, `security-auditor`, `underwriting-checker`, `psa-redline-checker`, `site-qc-reviewer`) is dispatched with `model` missing or below Opus 5.6; logs each hit to guard telemetry |
 | `commit-provenance-recorder` | Records which session wrote which file |
 | `memory-nag-correction` | Memory-index nag correction after writes |
 | `eos-plan-marker`, `eos-gate-sentinel` | Plan-approved marker; `gate-green` marker when a test runs |
