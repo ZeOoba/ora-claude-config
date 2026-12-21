@@ -63,7 +63,11 @@ CLAUDE = os.environ.get("CLAUDE_HOME", r"C:\Users\Owner\.claude")
 # Model tier ranks. Higher = more capable. The default floor is Opus 5.5
 # (2026-10-05, Gabriel: Fable retired from dispatch). The Mythos-class tier
 # (fable/mythos) still ranks above it so old transcripts and any Fable run stay
-# compliant; opus-5 and every opus-4.x, sonnet, and haiku are BELOW the floor. An UNKNOWN model ranks below the floor
+# compliant; opus-5 and every opus-4.x, sonnet, and haiku are BELOW the floor.
+# THIS PROBE IS A CAPABILITY FLOOR, NOT THE RETIRED-DISPATCH POLICY: a Fable run
+# PASSES here (Gabriel 2026-12-18, R38-8 follow-up) but main() prints a NOTE that
+# Fable was retired from dispatch 2026-10-05. The pre-dispatch policy is carried by
+# hooks/agent-model-tier-warn.py (warn-only), which treats fable as non-compliant. An UNKNOWN model ranks below the floor
 # by construction (fail-closed): a model we can't place must not read as "held".
 MODEL_RANK = {
     "claude-mythos-5": 100,
@@ -242,6 +246,22 @@ def resolve_subagents_dir(args):
     return None
 
 
+def is_fable_model(model):
+    """True for a Fable-family model id (claude-fable-*, the `fable` alias).
+    Report-only: never changes a rank or an exit code."""
+    return isinstance(model, str) and "fable" in model.lower()
+
+
+def fable_transcripts(rows, floor):
+    """File names of transcripts whose served message.model includes a RECOGNISED
+    Fable id that holds the floor. An unranked Fable-like id (e.g. a new
+    claude-fable-5-2[1m]) ranks UNKNOWN, FAILs, and must not also be described as
+    'above the floor', so it gets no NOTE."""
+    return [r["file"] for r in rows
+            if any(is_fable_model(m) and model_rank(m) >= floor
+                   for m in (r.get("models") or {}))]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ORA dispatch model-floor probe (OI-052)")
     ap.add_argument("--session", help="session id; resolves the canonical subagents dir")
@@ -291,6 +311,14 @@ def main(argv=None):
         print("  [%s] %s - %s%s%s" % (
             mark, r["file"], models,
             ("  <<< " + "; ".join(flags)) if flags else "", info))
+
+    fable_files = fable_transcripts(rows, fr)
+    if fable_files:
+        print("NOTE: %d transcript(s) ran on a Fable model (%s). Fable was retired from "
+              "dispatch 2026-10-05 (Engineering OS spec, Model tier section); dispatch pins "
+              "should be `opus`. This probe is a CAPABILITY floor, so a Fable run still "
+              "counts as above the floor and does not change the RESULT below."
+              % (len(fable_files), ", ".join(fable_files)))
 
     if status == 0:
         print("RESULT: PASS - every subagent held the %s floor end-to-end "
