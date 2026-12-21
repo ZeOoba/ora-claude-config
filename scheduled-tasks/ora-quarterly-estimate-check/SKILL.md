@@ -1,6 +1,6 @@
 ---
 name: ora-quarterly-estimate-check
-description: Quarterly estimated-tax check for Eric & Rebecca Goldberg (federal, MD, OH) — 110% safe harbor plus projection, ten days before each installment due date. Emails ggoldberg@oxfordra.net only. [MODEL: claude-opus-5-5 | set 2026-10-15]
+description: Quarterly estimated-tax check for Eric & Rebecca Goldberg (federal, MD, OH) — 110% safe harbor plus projection, ten days before each installment due date. Emails ggoldberg@oxfordra.net only. [MODEL: claude-opus-5-6 | set 2026-12-21]
 ---
 
 # ORA quarterly estimated-tax check

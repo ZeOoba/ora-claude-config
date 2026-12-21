@@ -1,6 +1,6 @@
 ---
 name: ora-loopnet-listings-sync
-description: Weekly (Mon 2:30 PM ET) sync of oxfordra.net/available-space to ORA's public LoopNet listings — paced double read of the public company + listing pages in the Browser pane, scripts/sync-listings.mjs diff/guards, opens a PR with Netlify preview on change (NEVER merges or deploys — invariant 2); emails ggoldberg only on alert / needs-input / new PR. v1.1 2026-10-02 (also regenerates portfolio availability badges). [MODEL: claude-sonnet-5-5 | set 2026-10-06]
+description: Weekly (Mon 2:30 PM ET) sync of oxfordra.net/available-space to ORA's public LoopNet listings — paced double read of the public company + listing pages in the Browser pane, scripts/sync-listings.mjs diff/guards, opens a PR with Netlify preview on change (NEVER merges or deploys — invariant 2); emails ggoldberg only on alert / needs-input / new PR. v1.1 2026-10-02 (also regenerates portfolio availability badges). [MODEL: claude-opus-5-6 | set 2026-12-21]
 ---
 
 # ora-loopnet-listings-sync — v1.1 (2026-10-02)

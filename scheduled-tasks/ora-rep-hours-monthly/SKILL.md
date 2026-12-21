@@ -1,6 +1,6 @@
 ---
 name: ora-rep-hours-monthly
-description: Monthly real estate professional (REP) hour-log check — tallies the Notion REP Hour Log year-to-date per person against the 750-hour, more-than-half and 500-hour tests, and nudges for missing entries. Emails ggoldberg@oxfordra.net only. [MODEL: claude-opus-5-5 | set 2026-10-15]
+description: Monthly real estate professional (REP) hour-log check — tallies the Notion REP Hour Log year-to-date per person against the 750-hour, more-than-half and 500-hour tests, and nudges for missing entries. Emails ggoldberg@oxfordra.net only. [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 # ORA monthly REP hour-log check

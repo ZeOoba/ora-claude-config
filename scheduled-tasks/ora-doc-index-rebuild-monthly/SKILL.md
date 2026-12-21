@@ -1,6 +1,6 @@
 ---
 name: ora-doc-index-rebuild-monthly
-description: Monthly (3rd, 23:20 ET) OCR top-up of new scanned PDFs (tier 1, resumable sidecar cache), then full rebuild of the Command Center document search index (data/doc-index.sqlite, ~150k chunks) into a side file, validate and swap; silent on success, emails ggoldberg only on failure or a deferred swap. Requires PR #467 code in the main checkout. No incremental index mode exists: index:docs --replan drops every embedding. Re-enabled 2026-12-02 by Gabriel (kept out of the 11-09 necessary-only pause; part of the Command Center data refresh plan). [MODEL: claude-sonnet-5-5 | checked 2026-12-02]
+description: Monthly (3rd, 23:20 ET) OCR top-up of new scanned PDFs (tier 1, resumable sidecar cache), then full rebuild of the Command Center document search index (data/doc-index.sqlite, ~150k chunks) into a side file, validate and swap; silent on success, emails ggoldberg only on failure or a deferred swap. Requires PR #467 code in the main checkout. No incremental index mode exists: index:docs --replan drops every embedding. Re-enabled 2026-12-02 by Gabriel (kept out of the 11-09 necessary-only pause; part of the Command Center data refresh plan). [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 You are running ORA's monthly DOCUMENT INDEX REBUILD for the oxford-command-center document search (RAG). Each run starts fresh with no memory. Mechanical task: follow the steps exactly; never fabricate a count or a result; a gap is reported as a gap.

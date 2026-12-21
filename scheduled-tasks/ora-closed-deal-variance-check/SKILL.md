@@ -1,6 +1,6 @@
 ---
 name: ora-closed-deal-variance-check
-description: Monthly: flags ORA acquisitions crossing the 12/24/36-month closed-deal variance-review marks (acquisition-underwriting v4.33) and emails Gabriel what each review needs. Read-only; no Notion writes. [MODEL: claude-sonnet-5-5 | set 2026-11-06]
+description: Monthly: flags ORA acquisitions crossing the 12/24/36-month closed-deal variance-review marks (acquisition-underwriting v4.33) and emails Gabriel what each review needs. Read-only; no Notion writes. [MODEL: claude-opus-5-6 | set 2026-12-21]
 ---
 
 CONNECTOR SCOPE: none. This task works only with local files and the Outlook COM send script. Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7 or Claude Code Remote, even if they are available in this session. If the local files or the COM script are unavailable, stop and report; never reach for a connector instead.

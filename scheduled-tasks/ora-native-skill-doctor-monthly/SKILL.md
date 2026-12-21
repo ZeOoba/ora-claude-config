@@ -1,6 +1,6 @@
 ---
 name: ora-native-skill-doctor-monthly
-description: Monthly (6th, 2:45 PM ET) headless run of Claude Code's native `/skill-doctor` (per-skill listing cost, lifetime uses, last used, 7-day tokens; never-used skills); saves the report and emails it to ggoldberg only. Report-only, never disables anything. Code-side skill-usage evidence for ora-setup-audit; usage_ledger.py stays for Cowork/LAMS. v1.0 2026-12-18, Gabriel in-turn. [MODEL: claude-sonnet-5-5 | set 2026-12-18]
+description: Monthly (6th, 2:45 PM ET) headless run of Claude Code's native `/skill-doctor` (per-skill listing cost, lifetime uses, last used, 7-day tokens; never-used skills); saves the report and emails it to ggoldberg only. Report-only, never disables anything. Code-side skill-usage evidence for ora-setup-audit; usage_ledger.py stays for Cowork/LAMS. v1.0 2026-12-18, Gabriel in-turn. [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 CONNECTOR SCOPE: none (no connectors). Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. This task works only through local PowerShell and the Outlook COM send script; if either is unavailable, stop and report that in your final message rather than reaching for a connector.

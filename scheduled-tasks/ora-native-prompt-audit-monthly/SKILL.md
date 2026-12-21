@@ -1,6 +1,6 @@
 ---
 name: ora-native-prompt-audit-monthly
-description: Monthly (6th, 2:15 PM ET) headless run of Claude Code's native `/doctor prompt-audit` against the ~/.claude instruction surface (CLAUDE.md, commands, skills, agents); saves the report and emails it to ggoldberg only. Report-only, never edits. Complements doctrine-integrity-probe (semantic contradictions, stale/dated text, drifted duplicate skills). v1.0 2026-12-18, Gabriel in-turn. [MODEL: claude-sonnet-5-5 | set 2026-12-18]
+description: Monthly (6th, 2:15 PM ET) headless run of Claude Code's native `/doctor prompt-audit` against the ~/.claude instruction surface (CLAUDE.md, commands, skills, agents); saves the report and emails it to ggoldberg only. Report-only, never edits. Complements doctrine-integrity-probe (semantic contradictions, stale/dated text, drifted duplicate skills). v1.0 2026-12-18, Gabriel in-turn. [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 CONNECTOR SCOPE: none (no connectors). Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. This task works only through local PowerShell and the Outlook COM send script; if either is unavailable, stop and report that in your final message rather than reaching for a connector.

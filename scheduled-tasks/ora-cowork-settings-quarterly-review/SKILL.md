@@ -1,6 +1,6 @@
 ---
 name: ora-cowork-settings-quarterly-review
-description: Quarterly Cowork Global Settings review reminder (cowork-settings skill; v3.0 baseline 2026-10-17) [MODEL: claude-sonnet-5-5 | set 2026-10-17]
+description: Quarterly Cowork Global Settings review reminder (cowork-settings skill; v3.0 baseline 2026-10-17) [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 ## STEP -1 — DOUBLE-FIRE ENTRY GUARD (run first)

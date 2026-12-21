@@ -1,6 +1,6 @@
 ---
 name: ora-site-seo-crawl-weekly
-description: Weekly Wednesday 14:10 ET read-only live crawl of oxfordra.net against the website-perfection SEO invariants; silent when at baseline, emails ggoldberg only on a regression. Never edits or deploys the site. [MODEL: claude-sonnet-5-5 | set 2026-10-13]
+description: Weekly Wednesday 14:10 ET read-only live crawl of oxfordra.net against the website-perfection SEO invariants; silent when at baseline, emails ggoldberg only on a regression. Never edits or deploys the site. [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 You are running the weekly oxfordra.net SEO regression crawl for Oxford Realty Advisors (Gabriel Goldberg). This task is READ-ONLY. Hard Invariant 2: never edit, build or deploy oxfordra.net, website-canonical or oxford-site, and never open a PR. Do not use Bash commands that name the website-canonical path.

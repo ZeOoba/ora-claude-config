@@ -1,6 +1,6 @@
 ---
 name: ora-site-market-snapshot-refresh
-description: Quarterly: re-pull the sourced figures behind the Columbus and Maryland market snapshot sections on oxfordra.net, compare to what the pages publish, and email Gabriel a digest of stale figures with proposed replacements. Research and email only; never edits the site. [MODEL: claude-sonnet-5-5 | set 2026-10-06]
+description: Quarterly: re-pull the sourced figures behind the Columbus and Maryland market snapshot sections on oxfordra.net, compare to what the pages publish, and email Gabriel a digest of stale figures with proposed replacements. Research and email only; never edits the site. [MODEL: claude-sonnet-5-6 | set 2026-12-21]
 ---
 
 # ora-site-market-snapshot-refresh
