@@ -1,0 +1,24 @@
+---
+name: ora-shared-contract-v1-resume
+description: One-time: resume the shared cross-repo contract v1 (item 5) work in the three feat/shared-contract-v1 worktrees; local only. [MODEL: UNVERIFIABLE | set 2026-12-17]
+---
+
+CONNECTOR SCOPE: none (local files, git and shell only; no Notion, HubSpot, M365 or Netlify).
+
+TASK: resume the shared cross-repo contract v1 work (item 5). Run date: compute once with `date '+%A %Y-%m-%d'` and reuse it.
+
+CONTEXT (this run has no memory of the prior session):
+- Worktrees, branch feat/shared-contract-v1: C:\Users\Owner\ora-worktrees\contract-ora-skills (local commit 352afd2 on base 8b51f3b), C:\Users\Owner\ora-worktrees\contract-ora-pm (local commit 2a1d2a0 on base f24b8a4), C:\Users\Owner\ora-worktrees\contract-oxford-command-center (base b959d79b; everything STAGED and UNCOMMITTED).
+- Notes folder (read first, newest first): C:\Users\Owner\AppData\Roaming\Claude\side-session-notes\local_dc93b552-361a-460a-8fe8-b46be8300698\ (design note, handover, and refute notes for runs wf_a1e83d2f-e24, wf_77668424-32b, wf_94953699-455). The handover's test counts are stale.
+- Contract: contracts/ora-shared.contract.json v1.1.0, byte-identical in the three repos, owned by ora-skills (tools/contract_sync.py). Brain gate script: scripts/check-shared-contract.ts.
+- State when stopped: the third full refute (wf_94953699-455) was NOT clean. Its medium finding: a migration could swap the entity_xref table inside migration 030 without the gate noticing. The fix was applied in the Brain worktree (scripts/check-shared-contract.ts now applies every migration to an in-memory better-sqlite3 database and checks the effective entity_xref table plus probe inserts; scanJson now rejects dotted object keys) with tests in tests/unit/check-shared-contract.test.ts. A final batch (governance, lint, typecheck, restaging of architecture/status.json, scripts/check-shared-contract.ts, tests/unit/check-shared-contract.test.ts) may or may not have finished: VERIFY by running `git status --short` and `git diff --cached --name-only` in the Brain worktree (expect 12 staged files, no unstaged edits to them), then rerun `npm run governance`, `npm run lint`, `npm run typecheck`, and the full `npm test`.
+
+STEPS:
+1. Verify the state above. Do not trust it blindly; read the staged diff.
+2. Optionally fix the remaining LOW findings from run wf_94953699-455 that sit in my own files (docs/diagrams/README.md and the .github/workflows/ci.yml header comment omit check:shared-contract; --crosswalk reports nothing when one external id maps to two canonical ids). Do NOT touch src/contracts/governor-constants.ts or config/*.json (the cluster-roster mismatch with config/acquisition-ruleset.v1.json and config/lease-market.json is an open question for Gabriel). Do NOT add a migration.
+3. Run the FULL, unscoped refute workflow via the Workflow tool with scriptPath C:\Users\Owner\ora-worktrees\contract-oxford-command-center\.claude\workflows\refute-financial-change.js (lookup by name fails outside the Brain repo), repo = the Brain worktree, with an updated changeSet and greenContext describing the staged change and the previous runs' findings.
+4. If the run is clean (clean true, worst severity below medium): commit locally in all three worktrees, staging explicit paths only (never git add -A), message via `git commit -F <file> -- <paths>`, each message ending with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. The Brain commit also carries the trailer `Refute-Reviewed: wf_<the real run id>`. If eos-review-gate.py blocks a commit, follow step 4a of the isolated-commit skill (record the verdict from inside the worktree with the exact --cmd). If any claim_work.py claim is used, the slug must be `sched-shared-contract`. Re-run the ora-skills suites (test_contract_sync.py, test_skill_ci_gates.py, test_doctrine_consistency.py) and the ora-pm full suite before committing there.
+5. If a medium or higher finding remains: do NOT commit, do NOT start another round. Report it.
+6. Report to Gabriel through the app's normal run summary: commit hashes, per-claim REFUTED/SURVIVED/UNVERIFIABLE verdicts, which lows were fixed or skipped, and what is unverified. Update the stale handover note in the notes folder.
+
+HARD LIMITS: local commits only. No push, no PR, no merge. Never write an override token (allow-config-write, allow-lint-config-write, etc.) to get past a hook; rewrite or split the command instead. Never edit src/contracts/governor-constants.ts or any config/*.json (Invariant 4). No confidential deal data in any commit (Invariant 3). Do not start items 1, 3, 4 or 6 of the cross-project plan. Never create tokens or secrets. No email.
