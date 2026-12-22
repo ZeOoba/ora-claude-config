@@ -1,26 +1,31 @@
-%% From hooks/lib/claim_work.py header, maintenance/preflight-shared-checkout.py:1-60,:245-250,:1183-1193,
-%% hooks/config-write-guard.py:35-38,275,1200-1281
-%% diagram-verified: 2026-10-06
+%% Editing a shared checkout: preflight, claim, worktree, commit, release.
+%% Sources: maintenance/preflight-shared-checkout.py (exit codes), hooks/lib/claim_work.py,
+%% hooks/commit-provenance-recorder.py, hooks/commit-provenance-guard.py,
+%% hooks/worktree-isolation-guard.py, hooks/eos-review-gate.py.
+%% Claims last 2 hours, or 30 minutes for scheduled runs. claim_work.py exits 3 when the name is held.
+%% Exit 2 = not a repo, 4 = claims unreadable, 5 = path outside the repo.
+%% diagram-verified: 2026-12-22
 flowchart TB
-  START["Session wants to edit a shared checkout path"] --> PF["preflight-shared-checkout.py --repo --paths --since SHA<br/>(READ-ONLY; prints RESULT_JSON= on every outcome)"]
-  PF --> A["git rev-parse / status"]
-  PF --> B["hooks/active-work/*.json claims (TTL 2h, fail-open)"]
-  PF --> C[("commit-provenance records:<br/>who touched dirty files, STALE vs LIVE")]
-  A --> V{"verdict"}
-  B --> V
-  C --> V
-  V -->|"0 CLEAR / STALE_UNTRACKED_KNOWN_BLOB"| GO["GO"]
-  V -->|"1 CONTESTED"| STOP1["STOP: dirty overlap with a foreign session<br/>(--accept-stale PATH for partial commits)"]
-  V -->|"3 HEAD_MOVED"| STOP2["STOP: HEAD newer than --since"]
-  V -->|"4 INDETERMINATE"| STOP3["STOP: claims dir unreadable"]
-  V -->|"2 NOT_A_REPO / 5 OUT_OF_REPO"| STOP4["STOP"]
-  GO --> CL["claim_work.py claim slug --paths<br/>(writes hooks/active-work/slug.json)"]
-  CL --> WT["isolated git worktree (blast-radius edits)"]
-  WT --> ED["Edit / Write"]
-  ED --> G["PreToolUse chain: config-write-guard<br/>(CLAIM-LOCK on handoffs/**, chip-claims.log CLAIMED/HEARTBEAT under 60 min),<br/>shared-checkout-guard (warn)"]
-  G --> REC["PostToolUse: commit-provenance-recorder"]
-  REC --> CM["commit: commit-provenance-guard, worktree-isolation-guard,<br/>eos-review-gate (Bash chain)"]
-  CM --> REL["claim_work.py release"]
-  SB["SessionStart: active-work-broadcast"] -.reads.-> B
-  DUP["TWO claim stores: hooks/active-work/ (2h TTL)<br/>and chip-claims.log (60 min) - overlapping purpose"]:::warn
-  classDef warn color:#b00,stroke:#b00
+  START(["Session plans<br/>an edit"]) --> PF["preflight-<br/>shared-checkout"]
+  IN[("Git, claims,<br/>provenance")] -->|read only| PF
+  PF --> V{"Exit code"}
+  V -->|"1 contested"| S1["Stop: overlaps<br/>another session"]
+  V -->|"3 HEAD moved"| S2["Stop: re-read<br/>the files"]
+  V -->|"0 clear"| CLAIM["claim_work.py<br/>timed claim"]
+  V -->|"2, 4 or 5"| S3["Stop: could<br/>not check paths"]
+  CLAIM -->|name already held| S1
+  CLAIM -->|claimed| WT["Edit in a<br/>git worktree"]
+  WT --> CG{"Commit guards<br/>pass?"}
+  CG -->|yes| REL["Commit, then<br/>release claim"]
+  CG -->|no| S4["Commit refused"]
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class START actor
+  class PF,CLAIM,WT,REL code
+  class IN store
+  class V,CG gate
+  class S1,S2,S3,S4 stop
