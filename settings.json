@@ -268,7 +268,7 @@
         ]
       },
       {
-        "matcher": "PowerShell|NotebookEdit|mcp__.*__(start_process|interact_with_process|run_in_terminal|write_file|edit_block|write_pdf|move_file)",
+        "matcher": "PowerShell|NotebookEdit|mcp__.*__(start_process|interact_with_process|run_in_terminal|write_file|edit_block|write_pdf|move_file|edit_file)|mcp__.*Windows-MCP__(PowerShell|FileSystem)",
         "hooks": [
           {
             "type": "command",

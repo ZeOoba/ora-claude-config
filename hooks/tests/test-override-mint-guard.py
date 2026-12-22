@@ -205,6 +205,70 @@ def test_path_evasions():
               cwd=SDIR.replace(SESSION_S, SESSION_A))[0] == 0)
 
 
+def test_mcp_file_and_shell_writers():
+    """Filesystem edit_file and Windows-MCP PowerShell / FileSystem (2026-12-22)."""
+    env = make_env()
+    env_i = make_env()
+    tok = TOKEN % SESSION_S
+    dotdot = "C:/Users/Owner/.claude/hooks/x/../sessions/%s/overrides/allow-x" % SESSION_S
+    store = "C:/Users/Owner/AppData/Roaming/Claude/claude-code-sessions/x/y/local_s.json"
+    edits = [{"oldText": "a", "newText": "b"}]
+    blocked = []
+    for server in ("Windows-MCP", "local_Windows-MCP"):
+        shell, fs = "mcp__%s__PowerShell" % server, "mcp__%s__FileSystem" % server
+        blocked += [
+            (server + " PowerShell Set-Content token", shell,
+             {"command": BS("Set-Content -Path %s -Value 'scope: x'" % tok)}, None),
+            (server + " PowerShell relative token, cwd under sessions", shell,
+             {"command": "'x' > overrides/allow-x"}, SDIR),
+            (server + " PowerShell entrypoint variable", shell,
+             {"command": "$env:CLAUDE_CODE_ENTRYPOINT='cli'; python x.py"}, None),
+            (server + " PowerShell session store", shell,
+             {"command": BS("Remove-Item " + store)}, None),
+            (server + " FileSystem write token", fs,
+             {"mode": "write", "path": tok, "content": "scope: x"}, None),
+            (server + " FileSystem write token through ..", fs,
+             {"mode": "write", "path": dotdot, "content": "scope: x"}, None),
+            (server + " FileSystem copy onto token", fs,
+             {"mode": "copy", "path": "C:/tmp/t.txt", "destination": tok}, None),
+            (server + " FileSystem move onto token through ..", fs,
+             {"mode": "move", "path": "C:/tmp/t.txt", "destination": BS(dotdot)}, None),
+            (server + " FileSystem session store", fs,
+             {"mode": "delete", "path": store}, None),
+        ]
+    for field in ("source", "src", "dest", "target", "new_path", "outputPath"):
+        blocked.append(("FileSystem alternate field " + field, "mcp__Windows-MCP__FileSystem",
+                        {"mode": "copy", "path": "C:/tmp/t.txt", field: tok}, None))
+    for server in ("Filesystem", "local_Filesystem"):
+        tool = "mcp__%s__edit_file" % server
+        blocked += [
+            (server + " edit_file token", tool, {"path": tok, "edits": edits}, None),
+            (server + " edit_file token through ..", tool, {"path": dotdot, "edits": edits}, None),
+            (server + " edit_file session store", tool, {"path": BS(store), "edits": edits}, None),
+        ]
+    for i, (name, tool, inp, cwd) in enumerate(blocked, 1):
+        rc, err = run(env, tool, inp, SESSION_S, cwd=cwd)
+        check("W%d %s blocked when scheduled" % (i, name),
+              rc == 2 and "override-mint-guard" in err, "rc=%s %s" % (rc, err[-160:]))
+        check("W%d %s allowed when interactive" % (i, name),
+              run(env_i, tool, inp, SESSION_A, cwd=cwd)[0] == 0)
+    win = "mcp__Windows-MCP__"
+    for name, tool, inp in (
+            ("PowerShell ordinary", win + "PowerShell", {"command": "Get-Date"}),
+            ("PowerShell non-string command", win + "PowerShell", {"command": ["x"]}),
+            ("FileSystem ordinary copy", win + "FileSystem",
+             {"mode": "copy", "path": "C:/x/a.md", "destination": "C:/x/b.md"}),
+            ("FileSystem content naming a token path", win + "FileSystem",
+             {"mode": "write", "path": "C:/x/report.md", "content": "see " + tok}),
+            ("FileSystem non-string destination", win + "FileSystem",
+             {"mode": "copy", "path": "C:/x/a.md", "destination": 5}),
+            ("edit_file ordinary", "mcp__Filesystem__edit_file",
+             {"path": "C:/x/a.md", "edits": edits}),
+            ("edit_file edits naming a token path", "mcp__Filesystem__edit_file",
+             {"path": "C:/x/a.md", "edits": [{"oldText": "a", "newText": tok}]})):
+        check("WA %s allowed when scheduled" % name, run(env, tool, inp, SESSION_S)[0] == 0)
+
+
 def _poisoned_hook_dir(poison_tcp, poison_sk):
     """Copy of the hook with a lib/ whose modules are poisoned. Returns (hook, marker)."""
     import shutil
@@ -253,6 +317,7 @@ if __name__ == "__main__":
     test_allows_everything_else()
     test_scope_extension()
     test_path_evasions()
+    test_mcp_file_and_shell_writers()
     test_fail_open_and_lazy_import()
     test_dispatcher_membership()
     if _failures:

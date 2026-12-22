@@ -9,11 +9,11 @@ names hooks/sessions/<id>/overrides/. It covers EVERY tier's tokens, not only
 allow-mcp-delete, and every session id (a scheduled session minting into an interactive
 session's directory is blocked too).
 
-WIRING (Task 6): pretooluse-dispatcher.py GUARD_CHAIN (Edit/Write/MultiEdit) and
-BASH_GUARD_CHAIN (Bash) only. No settings.json entry yet. NotebookEdit and Desktop
-Commander writes (write_file/edit_block/move_file/start_process/interact_with_process)
-are NOT covered until a separate settings.json entry (Task 7, deferred) with matcher
-`NotebookEdit|mcp__.*(write_file|edit_block|move_file|start_process|interact_with_process|write_pdf)`.
+WIRING: pretooluse-dispatcher.py GUARD_CHAIN (Edit/Write/MultiEdit) and BASH_GUARD_CHAIN
+(Bash), plus one settings.json entry (wiring table row pre.override-mint-guard-egress-tools)
+for PowerShell, NotebookEdit, the terminal panel, Desktop Commander writes, Filesystem-MCP
+edit_file and Windows-MCP PowerShell / FileSystem. A tool missing from that matcher never
+reaches this guard, whatever the code below can parse.
 
 FAILS OPEN on every internal error and on unparseable input: it sits on the Edit/Write/
 Bash path, where a fail-closed bug would brick sessions (confidentiality-guard already
@@ -28,9 +28,7 @@ persistent `cd` made in an earlier call).
 HONEST LIMITS: Bash matching is on pre-expansion text (a variable holding the path evades
 it), the limit config-write-guard.py states for its own Bash layer. Directory junction/
 symlink aliasing of hooks/sessions or an overrides dir cannot be detected from text and
-evades it. Until Task 7, NotebookEdit and Desktop Commander writes do not reach this
-guard (see WIRING). Whether the PowerShell tool is routed through the Bash chain is
-unconfirmed; treat PowerShell-tool coverage as absent until verified. The backstop is the consumption side: mcp-delete-guard.py
+evades it. The backstop is the consumption side: mcp-delete-guard.py
 never spends a token in a scheduled session, whoever wrote it.
 
 SCOPE EXTENSION (R-06 Task 3 review). lib/session_kind.py documents residual (c): a
@@ -95,6 +93,12 @@ def names_session_store(text, bash=False):
     return bash and any(m in t for m in _BASH_ONLY_MARKERS)
 
 
+# Every field a file tool may name a path in: Windows-MCP FileSystem copies and moves onto
+# `destination`; the rest are the spellings the other guards also check (decoy defense).
+_PATH_FIELDS = ("file_path", "path", "notebook_path", "output_path", "outputPath", "source",
+                "src", "destination", "dest", "target", "new_path")
+
+
 def _desktop_entrypoint():
     ep = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or ""
     return ep.strip().lower().startswith("claude-desktop")
@@ -114,7 +118,7 @@ def _main():
     cwd = payload.get("cwd")
     import tool_call_paths as tcp  # noqa: E402
     hit = False
-    if tcp.is_shell_tool(tool_name):
+    if tcp.is_git_shell_tool(tool_name):  # is_shell_tool plus Windows-MCP PowerShell
         sa = tcp.shell_analysis(tool_name, tool_input)
         texts = [sa.command] if sa else []
         if isinstance(tool_input, dict):
@@ -122,11 +126,10 @@ def _main():
         hit = any(names_override_path(x, cwd) or names_session_store(x, bash=True) for x in texts)
     else:
         texts = []
-        for target in tcp.write_targets(tool_name, tool_input):
-            texts.extend((target.raw_path, target.path))
         if isinstance(tool_input, dict):
-            texts.extend(tool_input.get(f) for f in
-                         ("file_path", "path", "notebook_path", "output_path"))
+            for raw in (tool_input.get(f) for f in _PATH_FIELDS):
+                if isinstance(raw, str) and raw:
+                    texts.extend((raw, tcp.resolve_path(raw)))
         hit = any(names_override_path(x, cwd) or names_session_store(x) for x in texts)
     if not hit:
         sys.exit(0)
