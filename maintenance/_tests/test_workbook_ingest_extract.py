@@ -19,12 +19,18 @@ RR_HDR = ["Property", "Tenant Name", "Sq Ft", "Annual Rent", "Lease End", "Statu
           "Notice to Vacate"]
 
 
-def build(path, sepich_rent_delta=0.0, drop_from_export=False):
+# 00_Home headline strip, synthetic: labels in B/D/G, values below, notes below those.
+NOTE = "\u2192 plus $500,000 internal / intercompany"  # internal 600,000 less the 100,000 overlap
+
+
+def build(path, sepich_rent_delta=0.0, drop_from_export=False,
+          labels=("PORTFOLIO VALUE", "EXTERNAL DEBT", "LOAN-TO-VALUE"),
+          values=(3000000.0, 1000000.0, 1000000.0 / 3000000.0), note=NOTE, internal_balance=600000.0):
     wb = openpyxl.Workbook()
     home = wb.active
     home.title = "00_Home"
-    home.append(["PORTFOLIO VALUE (Oxford share)", "TOTAL DEBT (Oxford share)", "PORTFOLIO LTV"])
-    home.append([3000000.0, 1500000.0, 1000000.0 / 3000000.0])
+    for row in (labels, values, ("a note", note, "a note")):
+        home.append([None, row[0], None, row[1], None, None, row[2]])
     noi = wb.create_sheet("EXPORT_PropertyNOI")
     noi.append(NOI_HDR)
     noi.append([1, "A", 1, 1000000.0, 100000.0, 100000.0, 0])
@@ -52,7 +58,7 @@ def build(path, sepich_rent_delta=0.0, drop_from_export=False):
     loans.append(["L", "Lender", -200000.0])
     internal = wb.create_sheet("EXPORT_Loans_Internal")
     internal.append(["Loan Name", "Current Balance"])
-    internal.append(["I1", 600000.0])
+    internal.append(["I1", internal_balance])
     cash = wb.create_sheet("EXPORT_CashBalanceSummary")
     cash.append(["Entity / LLC", "Current Cash Balance"])
     cash.append(["E1", 10.0])
@@ -93,6 +99,57 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(res["tie_outs"]["T6_cash"]["total"], 15.5)
             self.assertEqual(res["insurance"]["expired"], ["P1"])
             self.assertEqual(res["checklist_oct"], {"done": 1, "total": 2})
+
+    def failed_with(self, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.xlsx")
+            build(path, **kw)
+            rc, out, res = run(path)
+            self.assertEqual(rc, 1 if res["failed_tie_outs"] else 0, out)
+            return res["failed_tie_outs"], res["tie_outs"]
+
+    def test_home_tiles_are_compared_with_their_own_definitions(self):
+        failed, ties = self.failed_with()
+        self.assertEqual(failed, [])
+        self.assertEqual(ties["T2_total_debt"]["home"], 1000000.0)
+        self.assertEqual(ties["T2_total_debt"]["home_internal"], 500000.0)
+        self.assertEqual(ties["T2_total_debt"]["total"], 1500000.0)  # report-tie-out-checker key
+        self.assertAlmostEqual(ties["T3_ltv"]["home"], 1.0 / 3.0)
+
+    def test_wrong_tile_values_fail(self):
+        third = 1000000.0 / 3000000.0
+        for kw, want in (
+                ({"values": (3000000.0, 1500000.0, third)}, ["T2_total_debt"]),
+                ({"values": (3000000.0, 1000000.0, 0.5)}, ["T3_ltv"]),
+                ({"values": (3000000.0, "n/a", third)}, ["T2_total_debt"]),
+                ({"values": (3000000.0, 1000000.0, None)}, ["T3_ltv"]),
+                ({"note": NOTE.replace("500,000", "500,001")}, ["T2_total_debt"])):
+            self.assertEqual(self.failed_with(**kw)[0], want, kw)
+
+    def test_missing_or_unrecognized_label_fails(self):
+        for labels, want in (
+                (("PORTFOLIO VALUE", None, "LOAN-TO-VALUE"), ["T2_total_debt"]),
+                (("PORTFOLIO VALUE", "EXTERNAL DEBT + INTERNAL", "LOAN-TO-VALUE"), ["T2_total_debt"]),
+                (("PORTFOLIO VALUE", "EXTERNAL DEBT", "NET LOAN-TO-VALUE"), ["T3_ltv"]),
+                (("PORTFOLIO VALUE", "TOTAL DEBT", "PORTFOLIO LTV"), ["T2_total_debt", "T3_ltv"]),
+                (("VALUE", "EXTERNAL DEBT", "LOAN-TO-VALUE"),
+                 ["T1_value_vs_home", "T2_total_debt", "T3_ltv"])):
+            self.assertEqual(self.failed_with(labels=labels)[0], want, labels)
+
+    def test_missing_or_reworded_internal_note_fails_not_skipped(self):
+        for note in (None, "", 500000.0, "\u2192 plus $0.5M internal / intercompany",
+                     "\u2192 plus $500,000 internal and external",
+                     "\u2192 less $500,000 internal / intercompany"):
+            failed, ties = self.failed_with(note=note)
+            self.assertEqual(failed, ["T2_total_debt"], note)
+            self.assertIsNone(ties["T2_total_debt"]["home_internal"], note)
+
+    def test_internal_note_is_compared_at_its_displayed_precision(self):
+        self.assertEqual(self.failed_with(internal_balance=600000.4)[0], [])
+        self.assertEqual(self.failed_with(internal_balance=600000.6)[0], ["T2_total_debt"])
+        self.assertEqual(self.failed_with(internal_balance=600000.4,
+                                          note=NOTE.replace("500,000", "500,000.00"))[0],
+                         ["T2_total_debt"])
 
     def test_sepich_rollup_variance_is_named_to_the_cent(self):
         with tempfile.TemporaryDirectory() as d:
