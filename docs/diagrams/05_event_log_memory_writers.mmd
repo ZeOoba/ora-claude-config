@@ -1,21 +1,40 @@
-%% From maintenance/append-event-log.py:1-45, maintenance/memory-commit-sweep.py:1-40, docs/authority-registry.md
-%% diagram-verified: 2026-10-06
+%% Who writes the local-only memory folder, and how it is copied off the machine.
+%% Sources: maintenance/append-event-log.py, maintenance/rollover-event-log.py, maintenance/allocate-oi-id.py,
+%% maintenance/update-memory-index-line.py, hooks/memory-index-guard.py, .gitignore,
+%% scheduled-tasks/ora-memory-private-backup/SKILL.md.
+%% allocate-oi-id.py reads the open-items tracker but writes only its own id ledger beside it.
+%% diagram-verified: 2026-12-22
 flowchart TB
-  S1["Session / Cowork handback"] -->|"append-event-log.py (SOLE writer)"| EL[("memory/event_log.md newest-first")]
-  EL -. "mtime-guard retry, atomic os.replace" .-> EL
-  EL -. "blocked: in-place fallback (backup + read-back verify)" .-> EL
-  EL -. "still locked: SPOOL to event_log.md.pending/, drained next run" .-> EL
-  EL --> RO["rollover-event-log.py"]
-  RO --> ARC[("memory/_archive/event_log_DATE.md (up to 1.3 MB each)")]
-  S2["Sessions: Edit/Write memory files directly"] --> MF[("memory/*.md (421 tracked incl. MEMORY.md index)")]
-  G1["PreToolUse: memory-index-guard (MEMORY.md)"] -.-> MF
-  G2["PostToolUse: memory-nag-correction"] -.-> MF
-  G3["Bash: memory-orphan-link-guard (commit time)"] -.-> MF
-  MF --> SW["memory-commit-sweep.py (scheduled; quiet-window, staged-set verify, no push)"]
-  EL --> SW
-  SW --> LC["local commit on whatever branch is checked out"]
-  OI["allocate-oi-id.py"] --> OIT[("open-items-tracker.md 733 KB + history 508 KB")]
-  MIP["memory-integrity-probe.py (detects orphans / dead pointers)"] -.reads.-> MF
-  LC --> BK["backup path (diagram 06)"]
-  NOTE["Three write disciplines in one dir: spooled appender (event log),<br/>direct Edit (memory files), id allocator (tracker)"]:::warn
-  classDef warn color:#b00,stroke:#b00
+  S(["Claude sessions"])
+  S -->|log entry| AP["append-event-<br/>log.py"]
+  S -->|new item id| OI["allocate-oi-id.py"]
+  S -->|index line| UI["update-memory-<br/>index-line.py"]
+  S -->|note edit| NT
+  S -->|index edit| MG["memory-index-<br/>guard"]
+  subgraph MEM["Memory folder"]
+    SP[("Pending spool")]
+    EL[("event_log.md")]
+    ID[("Item id ledger")]
+    NT[("Index and notes")]
+    AR[("Log archive")]
+  end
+  AP -.->|log locked| SP
+  AP --> EL
+  OI --> ID
+  UI --> NT
+  MG --> NT
+  EL -->|oversized| AR
+  MEM -->|"every 2 hours, daytime,<br/>except local-only files"| BK["ora-memory-<br/>private-backup"]
+  BK --> PV["Separate private<br/>GitHub repo"]
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  class S actor
+  class AP,OI,UI,BK code
+  class EL,NT,ID,AR,SP store
+  class PV ext
+  class MG gate
+  style MEM fill:transparent,stroke:#8b949e,stroke-dasharray:4 3

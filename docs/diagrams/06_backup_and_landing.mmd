@@ -1,21 +1,27 @@
-%% From README 4c, maintenance/push-fleet-heartbeat.ps1:1-78 (v3.4), maintenance/checkout-merge-forward.py:1-40,
-%% safe-push.py, verify-push.py. git status -sb on 2026-10-06: live/primary-checkout ahead 3 / behind 4 vs origin/main
-%% (point-in-time; re-check before relying on it).
-%% diagram-verified: 2026-10-28
-flowchart LR
-  subgraph DISK["~/.claude (shared checkout, branch live/primary-checkout)"]
-    RT["untracked runtime state (default-deny .gitignore)"]
-    TR["tracked tree (1364 files; 424 under projects/ memory)"]
-  end
-  TR -->|"edit in worktree after preflight"| WT["worktree branch"]
-  WT -->|"commit + PR (merge-commit)"| GATES["pre-push gates (02)"]
-  WT -->|"safe-push.py / verify-push.py (post-push landed?)"| GATES
-  GATES --> GH[("GitHub ZeOoba/ora-claude-config main")]
-  TR -->|"memory-commit-sweep (local only)"| LCOM["local commits"]
-  LCOM -.->|"07:30 ET push-fleet-heartbeat.ps1 backup leg:<br/>ff-only else clean merge, push only if more than the heartbeat copy differs,<br/>retry once on lost race, fail-OPEN"| GATES
-  FLAGS["backup-push-failed.json / -ok.json"] -.signal.-> HUMAN["human / health checks"]
-  GH -->|"ora-checkout-merge-forward<br/>(refuses on dirty index, in-progress op, foreign claim;<br/>merge, never rebase)"| TR
-  GH -.->|"git clone + secrets per MIGRATION_RUNBOOK<br/>(2026-06-11 base, corrections 2026-10-06)"| DISK
-  SC["backup-session-context.py (scrubbed local copy)"] -.-> LOCALONLY[("local only: session-context.md,<br/>confidential-terms.json")]
-  OFFSITE["Offsite copy of untracked state (credentials, terms, registries): none found in tree"]:::warn
-  classDef warn color:#b00,stroke:#b00
+%% Merge-forward: how origin/main reaches the live checkout, and when the job refuses.
+%% The outbound half (worktrees, off-machine copies) is drawn in the README, "Backup and landing".
+%% Sources: maintenance/checkout-merge-forward.py, scheduled-tasks/ora-checkout-merge-forward/SKILL.md.
+%% The task also emails on a script error, and when two weekly runs in a row end blocked.
+%% diagram-verified: 2026-12-22
+flowchart TB
+  T(["Weekly task"]) --> OP{"Safe to<br/>start?"}
+  OP -->|"git operation<br/>in progress"| ML["Stop and email<br/>the owner"]
+  OP -->|"live claim or<br/>staged files"| X["Blocked, tree<br/>left as found"]
+  OP -->|yes| F["Fetch main"]
+  F --> B{"Checkout<br/>state?"}
+  B -->|"local edits<br/>overlap"| X
+  B -->|up to date| NOOP["Nothing to do"]
+  B -->|behind| MG["Merge,<br/>never rebase"]
+  MG -->|conflict| AB["Abort and email<br/>the owner"]
+  MG -->|clean| DONE[("Live checkout<br/>up to date")]
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class T actor
+  class F,MG,NOOP code
+  class DONE store
+  class OP,B gate
+  class X,AB,ML stop
