@@ -1095,6 +1095,21 @@ def test_governance_path_deletes_are_unchanged():
               not tcp.shell_may_write(cmd), cmd)
 
 
+def test_strip_data_heredoc_bodies():
+    """A body stays when an interpreter reads it as code, and goes when it is data."""
+    code = ("bash", "bash -e", "bash -euo pipefail", "sh -eo pipefail", "bash -euo pipefail -s",
+            "bash -x -", "bash +o history", "sudo -u x bash -e", "python -", "python3 -W ignore -",
+            "node -", "timeout 60 bash -e", "ruby", "php", "deno", "bun", "tsx", "ts-node",
+            "poetry run python -", "wsl python3 -", "echo a " + "\\\n" * 61 + "| cat")
+    data = ("cat > notes.md", "git commit -F -", "gh issue create --body-file -",
+            "timeout 60 gh issue create --title bash --body-file -", "bash tool.sh",
+            "bash -x tool.sh", "bash -c 'cat > x'", "python log.py", "python -m tool")
+    for opener in code + data:
+        text, _ = tcp.strip_data_heredoc_bodies("%s <<'EOF'\nMARK\nEOF\necho after" % opener)
+        check("heredoc body of `%s` is %s" % (opener[:40].replace("\n", " "), "code" if opener in code else "data"),
+              ("MARK" in text) == (opener in code) and "echo after" in text, repr(text))
+
+
 if __name__ == "__main__":
     test_primary_write_path_native()
     test_primary_write_path_dc_write_file_both_prefixes_both_arg_names()
@@ -1142,6 +1157,7 @@ if __name__ == "__main__":
     test_recursive_delete_implies_may_write_on_common_forms()
     test_recursive_delete_known_broadenings_over_shell_may_write()
     test_governance_path_deletes_are_unchanged()
+    test_strip_data_heredoc_bodies()
     if _failures:
         print("\n%d FAILURE(S): %s" % (len(_failures), ", ".join(_failures)))
         sys.exit(1)

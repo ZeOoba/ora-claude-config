@@ -124,7 +124,7 @@ try:
     from tool_call_paths import (  # noqa: E402
         GIT_MUTATE_RE, _FD_DUP_RE, _NULL_REDIRECT_RE, is_shell_tool,
         normalize_text, recursive_delete, resolve_path, shell_analysis,
-        strip_data_heredoc_bodies, strip_heredoc_bodies, write_targets)
+        strip_heredoc_bodies, write_targets)
     TOOL_PATHS_LOADED = True
 except Exception:
     TOOL_PATHS_LOADED = False
@@ -136,6 +136,11 @@ try:
 except Exception:
     def blank_exempt_token(text, marker):
         return re.sub(r"\S*" + re.escape(marker) + r"\S*", " <exempt> ", text)
+try:
+    from tool_call_paths import strip_data_heredoc_bodies  # noqa: E402
+except Exception:
+    def strip_data_heredoc_bodies(text):   # keeping every body only checks more
+        return text, False
 
 CONFIG_WRITE = Tier("allow-config-write", "config-write", 3600)
 DESTRUCTIVE_DELETE = Tier("allow-destructive-delete", "destructive-delete", 1800)

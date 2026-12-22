@@ -765,6 +765,27 @@ def test_shell_heredoc_regression_real_write_outside_body_still_blocks():
           rc == 2, "rc=%s" % rc)
 
 
+def test_older_shared_lib_does_not_disarm_the_guard():
+    """The guard and hooks/lib land separately: a missing newer helper must not switch it off."""
+    import shutil
+    lib = os.path.join(tempfile.mkdtemp(prefix="skew-"), "hooks")
+    shutil.copytree(os.path.join(HOOKS_DIR, "lib"), os.path.join(lib, "lib"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(HOOK, lib)
+    path = os.path.join(lib, "lib", "tool_call_paths.py")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    assert "def strip_data_heredoc_bodies(" in text
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("def strip_data_heredoc_bodies(", "def not_landed_yet("))
+    r = Rig()
+    p = subprocess.run([sys.executable, os.path.join(lib, "config-write-guard.py")],
+                       input=json.dumps(payload("Bash", {
+                           "command": "cp /tmp/x.py %s/hooks/x.py" % r.root.replace("\\", "/")})),
+                       capture_output=True, text=True, env=r.env())
+    check("older hooks/lib: a hook write still blocks", p.returncode == 2, p.stderr)
+
+
 def test_shell_heredoc_body_an_interpreter_runs_is_matched():
     """Audit 2026-12-21: `python - <<EOF` runs its body, but the body was blanked as data, so a
     script could write a live hook with nothing left in the text to match."""
@@ -1597,6 +1618,7 @@ if __name__ == "__main__":
     test_claim_lock_blocks_without_open_claim()
     test_claim_lock_allows_with_open_claim()
     test_claim_lock_closed_or_stale_claims_block()
+    test_older_shared_lib_does_not_disarm_the_guard()
     test_claim_lock_heartbeat_refreshes_staleness()
     test_claim_lock_missing_session_id_fails_open()
     test_claim_log_itself_is_never_gated()

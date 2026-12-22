@@ -664,6 +664,8 @@ _EVAL_WORDS = frozenset(("eval", "iex", "invoke-expression"))
 _CLOSED_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\$\([^()]*\)|`[^`]*`")
 _VALUE_FLAGS = frozenset(("-w", "-x", "-o", "--rcfile", "--init-file", "--input-type", "-r",
                           "--require", "--import", "-executionpolicy", "-ep"))
+# A shell option that takes the next word: `-o pipefail`, also bundled as in `bash -euo pipefail`.
+_SHELL_VALUE_FLAG_RE = re.compile(r"^(?:[-+][a-z]*o|--rcfile|--init-file)$")
 _INLINE_CODE_FLAGS = frozenset(("-c", "-m", "-e", "-p", "--eval", "--print", "-command", "-file",
                                 "-f", "-encodedcommand", "/c", "/k"))
 
@@ -684,6 +686,8 @@ def _reads_code_from_stdin(segment):
             at = i if at is None else at
             if not prefixed:
                 break
+        elif name in ("git", "gh"):
+            return False                      # `timeout 60 gh issue create --title bash -F -`
         elif name in ("source", ".") and not prefixed:
             return "/dev/stdin" in words[i + 1:i + 2]
         elif name in _COMMAND_PREFIXES:
@@ -708,6 +712,9 @@ def _reads_code_from_stdin(segment):
         elif _SHELL_NAME_RE.match(name) and re.match(r"^-[a-z]*c$", arg):
             return any(_reads_code_from_stdin(m.group(0))
                        for m in _LINE_SEGMENT_RE.finditer(" ".join(args[i + 1:i + 2])))
+        elif _SHELL_NAME_RE.match(name) and arg[:1] in ("-", "+"):
+            # `-e`, `-x`, `-p` and `-f` are plain switches for a shell, not inline code.
+            skip = bool(_SHELL_VALUE_FLAG_RE.match(arg))
         elif arg in _VALUE_FLAGS:
             skip = True
         elif arg in _INLINE_CODE_FLAGS:

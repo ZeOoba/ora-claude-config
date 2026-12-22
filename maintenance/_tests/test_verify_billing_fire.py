@@ -96,6 +96,12 @@ with tempfile.TemporaryDirectory() as tmp:
     rc, r, p = run(tmp, COMPLETE, OK_LINE.replace("remaining=0", "remaining=0, skipped=0"))
     check("the subject with skipped= still parses -> PASS", rc == 0 and r["email"]["charges"] == 108, r)
 
+    # The month's LAST billing email decides.
+    rc, r, p = run(tmp, COMPLETE, OK_LINE + zero.replace("T11:19", "T12:19"))
+    check("a good email, then one with 0 charges -> FAIL", rc == 1 and not r["email"]["ok"], r)
+    rc, r, p = run(tmp, COMPLETE, zero + OK_LINE.replace("T11:19", "T12:19"))
+    check("0 charges, then a good email -> PASS", rc == 0 and r["email"]["charges"] == 108, r)
+
     action_failed = ACTION.replace("[OK] Sent to=", "[ERROR] Send failed to=")
     rc, r, p = run(tmp, COMPLETE, OK_LINE + action_failed)
     check("an [ACTION] billing email that failed to send still -> FAIL", rc == 1 and r["email"]["actionEmails"] == 1, r)

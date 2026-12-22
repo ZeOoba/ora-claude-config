@@ -19,8 +19,12 @@ here instead (hooks run in every mode, including scheduled/headless sessions):
              (e) any Netlify MCP *-updater tool (prod deploy / project / CSP+headers).
            Reads, feature-branch pushes and preview deploys pass untouched.
            Not seen (text analysis): a verb or path held in a variable or script file, and a
-           relative redirect/cp/touch run from inside the site tree (b covers in-place edits and
-           git file restores there, nothing else).
+           relative redirect/cp/touch run from inside the site tree (b covers in-place edits,
+           `git restore` and `git checkout <path>`/-f there; reset --hard, stash and clean only
+           when the command names the site folder). Also not seen: a terminal or REPL already
+           sitting in the site folder, a command list built in a Python variable, a branch another
+           session checks out between this check and the push, and the desktop app's own
+           auto-merge switch (mcp__ccd_pr__set_auto_merge), which no hook entry covers.
            Overrides: allow-website-write   (scope website-write,  60 min, multi-use) -> b, c
                       allow-website-deploy  (scope website-deploy,  5 min, SINGLE-USE) -> a, d, e
   GATE 1b — ms365 MCP email sends (outlook_send_mail / outlook_forward_mail /
@@ -532,28 +536,104 @@ _EXTRA_WRITER_RE = re.compile(
     r"(?:^|[;&|\n(`]|\b(?:sudo|then|do|else|xargs|time)\s)[ \t]*"
     r"(?:truncate|patch|unzip|sponge|unlink|shred|rmdir)(?:\.exe)?\s|"
     r"(?<![\w-])(?:ln\s+-[a-z]*f|(?:prettier|eslint)\b[^|;&\n]{0,400}?\s--(?:write|fix)\b)", re.IGNORECASE)
-# git forms the shared list reads as rewriting files but that author nothing in the site tree.
-_HARMLESS_GIT_RE = re.compile(
-    r"\b(?:merge-(?:base|tree|file)|stash\s+(?:list|show)|checkout\s+-b|switch|pull|merge)\b|"
-    # A plain branch switch (no path, no `--`), and the generated file the LoopNet task restores.
-    # A dot counts as part of a branch name only before a digit (fix/v1.2, not index.html), and a
-    # trailing slash is a folder.
-    r"\bcheckout\s+(?:(?:-q|--quiet|-t|--track)\s+)*(?:[\w/-]|\.(?=\d))*[\w-](?=\s*(?:$|[;&|\n]))|"
-    r"\brestore\s+--staged\s(?![^|;&\n]{0,300}--worktree)|"
-    r"\bcheckout\s+--\s+netlify/edge-functions/knowledge-base\.json(?=\s*(?:$|[;&|\n]))",
-    re.IGNORECASE)
-_ABSOLUTE_TARGET_RE = re.compile(r"\s[\"']?(?:[a-z]:[\\/]|/|~|\$)\S*\s*$", re.IGNORECASE)
+# git subcommands that rewrite working files. Every other one (commit, push, diff, log, fetch,
+# merge, pull, switch, rebase ...) authors nothing in the site tree, whatever its arguments say.
+_FILE_GIT = frozenset(("checkout", "restore", "reset", "stash", "clean", "apply", "am", "revert",
+                       "cherry-pick", "rm", "mv", "checkout-index", "read-tree"))
+_GIT_VALUE_FLAGS = frozenset(("-c", "-C", "--git-dir", "--work-tree", "--namespace"))
+_SITE_GENERATED = "netlify/edge-functions/knowledge-base.json"   # the LoopNet task restores it
+# A dot counts as part of a branch name only before a digit (fix/v1.2, not index.html); a trailing
+# slash is a folder and a wildcard is a path.
+_PATH_LIKE_RE = re.compile(r"\.(?!\d)|/$|[*?\[]")
+_ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|/|~|\$)")
+# Keyword arguments of open() that say nothing about its mode.
+_OPEN_KWARG_RE = re.compile(r",\s*(?:encoding|errors|newline)\s*=\s*(?:\"[^\"\n]*\"|'[^'\n]*'|none)")
+
+# Builds a path and writes nothing; its brackets hide the mode of the open() around it.
+_PATH_CALL_RE = re.compile(r"\bos\.path\.\w+\([^()]*\)")
+
+
+def _mask_quotes(text):
+    """(text with each quoted argument replaced by \\x02<n>\\x03 and comments removed, the arguments)."""
+    quoted = []
+
+    def mask(m):
+        token = m.group(0)
+        if token[0] == "#":
+            return " "
+        if token[0] == "\\":
+            return token
+        quoted.append(token)
+        return "\x02%d\x03" % (len(quoted) - 1)
+
+    return _QUOTED_RE.sub(mask, re.sub(r"[\x01-\x03]", " ", text)), quoted
+
+
+def _unmask(part, quoted):
+    return re.sub(r"\x02(\d+)\x03", lambda m: quoted[int(m.group(1))], part)
+
+
+def _git_rewrites_files(words):
+    """`words`: the arguments after `git`, unquoted."""
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in _GIT_VALUE_FLAGS else 1
+    verb, rest = (words[i].lower() if i < len(words) else ""), words[i + 1:]
+    if verb not in _FILE_GIT:
+        return False
+    names = [w for w in rest if not w.startswith("-")]
+    if verb == "restore":
+        return "--staged" not in rest or "--worktree" in rest or "-w" in rest or "-W" in rest
+    if verb == "reset":
+        return bool({"--hard", "--merge", "--keep"} & set(rest))
+    if verb == "stash":
+        return names[:1] not in (["list"], ["show"])
+    if verb == "checkout":
+        if "--" in rest:
+            return rest[rest.index("--") + 1:] != [_SITE_GENERATED]
+        if {"-b", "-B", "--detach", "--orphan"} & set(rest):
+            return False
+        if {"-f", "--force", "-p", "--patch", "--ours", "--theirs"} & set(rest):
+            return True
+        return len(names) > 1 or any(_PATH_LIKE_RE.search(n) or "$" in n for n in names)
+    return True
+
+
+def _without_harmless_git(text):
+    """(text without the git and gh commands that rewrite no files, whether one that does is there).
+    Their messages, branch names and search terms are not verbs; a "$(...)" in them still runs."""
+    masked, quoted = _mask_quotes(text)
+    out, rewrites = [], False
+    for part in _PART_RE.findall(masked):
+        words = part.split()
+        at = next((i for i, w in enumerate(words) if _command_word(w) in ("git", "gh")), None)
+        if at is None:
+            out.append(_unmask(part, quoted))
+            continue
+        args = [_unmask(w, quoted).strip("\"'") for w in words[at + 1:]]
+        rewrites = rewrites or (_command_word(words[at]) == "git" and _git_rewrites_files(args))
+        out.append(" %s " % _unmask(" ".join(words[:at]), quoted))
+        for n in re.findall(r"\x02(\d+)\x03", " ".join(words[at + 1:])):
+            if quoted[int(n)][0] == '"':
+                out.extend("\n%s\n" % s for s in _substitutions(quoted[int(n)][1:-1]))
+    return "".join(out), rewrites
 
 
 def _site_write_verbs(text):
     """Write-shaped things in `text` (lowercased, harmless redirects removed) beyond
     SITE_WRITE_INDICATORS; [] when none."""
+    # The placeholder left for a body holds a `>` of its own.
+    code = strip_data_heredoc_bodies(text)[0].replace("<heredoc-body>", " ")
+    text, rewrites = _without_harmless_git(code)
+    if rewrites:
+        return ["file-rewriting git"]
+    text = _OPEN_KWARG_RE.sub("", _PATH_CALL_RE.sub("path", text))
     if _INPLACE_EDIT_RE.search(text):
         return ["in-place edit"]
     m = _EXTRA_WRITER_RE.search(text)
     if m:
         return [m.group(0).strip(" ;&|(`\n").split()[0]]
-    if shell_may_write(_HARMLESS_GIT_RE.sub(" ", text)):
+    if shell_may_write(text):
         return ["write verb, script write or file-rewriting git"]
     return []
 
@@ -569,7 +649,8 @@ _API_MERGE_RE = re.compile(
     re.IGNORECASE)
 _API_WRITE_RE = re.compile(
     r"(?:-X|--?method|--request)[\s=:]*(?:PUT|POST|PATCH|DELETE)\b|"
-    r"\s(?:-f|-d|--field|--raw-field|--input|--data)[\s=]|\s-body\b", re.IGNORECASE)
+    r"\s(?:-f|-d|--field|--raw-field|--input|--json|--data(?:-[a-z]+)?)[\s=]|"
+    r"\s-f[\w.\[\]-]+=|\s-d[@{\[]|\s-body\b", re.IGNORECASE)
 _GQL_MERGE_RE = re.compile(
     r"mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch|"
     r"createCommitOnBranch|updateRef", re.IGNORECASE)
@@ -600,12 +681,20 @@ _CD_WORDS = frozenset(("cd", "pushd", "chdir", "set-location", "sl", "push-locat
 _HTTP_WORDS = frozenset(("curl", "wget", "invoke-restmethod", "irm", "invoke-webrequest", "iwr"))
 _RUNS = _HTTP_WORDS | {"gh", "git"}
 _TARGETS = _RUNS | _CD_WORDS | {"popd", "pop-location"}
-_SITE_GENERATED = "netlify/edge-functions/knowledge-base.json"   # the LoopNet task restores it
+_EDITORS = frozenset(("sed", "gsed", "perl", "ruby", "awk", "gawk"))
+# `subprocess.run(['git', 'push'])`, `execFileSync('git', ['push'])`: a command given as a list.
+_LIST_CALL_RE = re.compile(
+    r"\b(?:run|call|check_call|check_output|popen|spawn\w{0,20}|exec\w{0,20})\s{0,20}\(\s{0,99}"
+    r"(?:\[(?P<list>[^\]]{0,600})|"
+    r"\\?['\"](?P<word>git|gh)(?:\.exe)?\\?['\"]\s{0,20},\s{0,99}\[?(?P<rest>[^\])]{0,600}))"
+    r"(?P<tail>[^\n;]{0,300})", re.IGNORECASE)
+_LIST_ITEM_RE = re.compile(r"^[rbuf]{0,2}\\?(['\"])(.*?)\\?\1$", re.IGNORECASE | re.DOTALL)
+_LIST_CWD_RE = re.compile(r"\bcwd\s*[=:]\s*r?\\?['\"]([^'\"\\\n]+)", re.IGNORECASE)
 # Commands whose quoted arguments are text, not a script to run.
 _TEXT_WORDS = _HTTP_WORDS | {
     "git", "gh", "echo", "printf", "grep", "egrep", "fgrep", "rg", "findstr", "cat", "sed", "awk",
     "select-string", "write-host", "write-output", "jq", "test", "[", "set-content",
-    "add-content", "out-file", "export"}
+    "add-content", "out-file", "export", "set-clipboard", "clip"}
 _MAX_GIT_READS = 40
 
 
@@ -641,6 +730,41 @@ def _git_out(directory, *args):
         return ""
 
 
+def _list_calls(text):
+    """The command lines that argument-list calls in `text` would run; a variable becomes `$x`."""
+    out = []
+    for m in _LIST_CALL_RE.finditer(text):
+        items = [m.group("word")] if m.group("word") else []
+        for raw in (m.group("list") or m.group("rest") or "").split(","):
+            raw = raw.strip()
+            literal = _LIST_ITEM_RE.match(raw)
+            if raw:
+                items.append(literal.group(2) if literal else "$x")
+        if any(re.search(r"\b(?:git|gh)\b", i, re.IGNORECASE) for i in items):
+            line = " ".join(i if re.match(r"^[\w@%+=:,./$-]+$", i)
+                            else '"%s"' % i.replace('"', " ") for i in items)
+            folder = _LIST_CWD_RE.search(m.group("tail"))
+            out.append('(cd "%s"; %s)' % (folder.group(1), line) if folder else "(%s)" % line)
+    return out
+
+
+def _here_strings(text):
+    """PowerShell here-strings (`@'` ... `'@`) as one quoted argument: an apostrophe inside is text."""
+    for quote in ("'", '"'):
+        out, copied = [], 0
+        opener = re.compile("@%s[ \t]*\r?\n" % quote)
+        m = opener.search(text)
+        while m:
+            end = text.find("\n%s@" % quote, m.end() - 1)
+            if end == -1:
+                break
+            out.append(text[copied:m.start()] + quote + text[m.end():end].replace(quote, " ") + quote)
+            copied = end + 3
+            m = opener.search(text, copied)
+        text = "".join(out) + text[copied:]
+    return text
+
+
 class _PublishScan(object):
     """Walks a command left to right, keeping the folder, branch and GH_REPO each step would see.
     Linear in the text; git is asked each question about a folder once, _MAX_GIT_READS at most."""
@@ -656,6 +780,9 @@ class _PublishScan(object):
         self.unknown = not self.dirs       # a folder was named that cannot be resolved here
         self.kind = None                   # the first publish found
         self.restores = False              # rewrites site files from git
+        self.edits = False                 # edits a site file in place, by a relative path
+        self.previous = None               # where `cd -` returns to
+        self.pushed = []                   # where each `popd` returns to
         self.made = {}                     # folder an earlier `git worktree add` creates -> its repo
         self.branch = {}                   # work tree -> branch an earlier step checked out
         self.remotes = {}                  # (work tree, name) -> URL an earlier step gave it
@@ -674,8 +801,13 @@ class _PublishScan(object):
         drive = re.match(r"^/([A-Za-z])(/.*|)$", raw)          # Git Bash /c/Users/...
         if drive:
             raw = "%s:%s" % (drive.group(1), drive.group(2) or "/")
+        # Git Bash mounts /tmp on %TEMP%; to PowerShell it is a folder on the current drive.
+        names = [raw]
+        if os.name == "nt" and re.match(r"^/tmp(?:/|$)", raw):
+            names.insert(0, tempfile.gettempdir() + raw[4:])
         try:
-            found = [os.path.normpath(os.path.join(d, raw)) for d in (self.dirs or [""])]
+            found = [os.path.normpath(os.path.join(d, n)) for n in names for d in (self.dirs or [""])]
+            found = list(dict.fromkeys(found))
             return [d for d in found if d in self.made or os.path.isdir(d)][:4]
         except ValueError:
             return []
@@ -753,8 +885,14 @@ class _PublishScan(object):
             self.gh_repo = assigned.group(1).strip("\"'")
         args = words[at + 1:] if at is not None else []
         kind = None
+        if at is not None and any(_command_word(w) in ("start-process", "saps") for w in words[:at]):
+            args, folder = self.start_process(words[at + 1:])
+            if folder:
+                name, args = ("git", ["-C", folder] + args) if name == "git" else (name, args)
+        if loose:
+            self.in_place(words, at)
         if name in _CD_WORDS or name in ("popd", "pop-location"):
-            self.change_dir(args)
+            self.change_dir(name, args)
         elif name == "gh":
             kind = self.gh(args)
         elif name == "git":
@@ -775,18 +913,68 @@ class _PublishScan(object):
         for token in inner:
             # A "$(...)" inside it always runs.
             runs = [(t, True) for t in _substitutions(token[1:-1])] if token[0] == '"' else []
-            if not is_text:
-                runs = [(token[1:-1], True)] if script else runs + [(token[1:-1], False)]
+            if script and not is_text:
+                runs = [(token[1:-1], True)]
+            elif not is_text:              # prose: `gh pr merge 12` or (gh pr merge 12) inside it is text
+                runs.append((re.sub(r"(?<=\S)([ \t]*)[`(]", r"\1x ", token[1:-1]), False))
             for body, body_loose in runs:
                 if "gh" in body.lower() or "git" in body.lower():
                     self.scan(body.replace('\\"', '"'), depth + 1, body_loose)
 
-    def change_dir(self, args):
+    @staticmethod
+    def start_process(rest):
+        """(arguments, working folder) of `Start-Process git -ArgumentList 'push origin main'`."""
+        args, folder, i = [], None, 0
+        while i < len(rest):
+            flag = rest[i].lower()
+            if flag == "-workingdirectory":
+                folder, i = (rest[i + 1] if i + 1 < len(rest) else None), i + 1
+            elif flag not in ("-argumentlist", "-args", "-wait", "-nonewwindow", "-passthru"):
+                args.extend(a for a in re.split(r"[\s,]+", rest[i]) if a)
+            i += 1
+        return args, folder
+
+    def in_place(self, words, at):
+        """Notes `sed -i ... index.html` run from a site folder. A full path is judged by its name."""
+        start = next((i for i, w in enumerate(words) if _command_word(w) in _EDITORS), None)
+        if start is None or not (at is None or at == start):
+            return
+        editor, rest = _command_word(words[start]), words[start + 1:]
+        if not _INPLACE_EDIT_RE.search(" ".join(words[start:])):
+            return
+        operands, has_script, i = [], False, 0
+        while i < len(rest):
+            w = rest[i]
+            if w.startswith("-"):
+                if re.match(r"^-[a-z0-9]*[ef]$", w, 0 if "sed" in editor else re.IGNORECASE):
+                    has_script, i = True, i + 1
+                elif "awk" in editor and w == "-i":
+                    i += 1
+                elif w.startswith(("--expression", "--file")):
+                    has_script, i = True, i + (0 if "=" in w else 1)
+            else:
+                operands.append(w)
+            i += 1
+        files = operands if has_script else operands[1:]
+        if (not files or any(not _ABSOLUTE_RE.match(f) for f in files)) and any(
+                self.is_site(d) for d in self.dirs):
+            self.edits = True
+
+    def change_dir(self, name, args):
         flags = ("/d", "--", "-p", "-l", "-path", "-literalpath")
         target = [a for a in args if a.lower() not in flags]
-        if not target or target[0] == "-":
-            self.dirs = list(self.seen)
+        here = (self.dirs, self.unknown)
+        back = None
+        if name in ("popd", "pop-location"):
+            back = self.pushed.pop() if self.pushed else (list(self.seen), self.unknown)
+        elif not target or target[0] == "-":
+            back = (target and self.previous) or (list(self.seen), self.unknown)
+        if back:
+            (self.dirs, self.unknown), self.previous = back, here
             return
+        self.previous = here
+        if name in ("pushd", "push-location"):
+            self.pushed.append(here)
         found = self.resolve(target[0])
         if found:
             self.dirs, self.unknown = found, False
@@ -811,7 +999,9 @@ class _PublishScan(object):
             i += 1
         head = [w.lower() for w in words[:2]]
         if head[:1] == ["api"]:
-            return self.api(" " + " ".join(args))
+            named = [a[7:].lower() for i, a in enumerate(args) if i and a.startswith("branch=")
+                     and args[i - 1] in ("-f", "-F", "--field", "--raw-field")]
+            return self.api(" " + " ".join(args), named)
         if head == ["repo", "sync"]:
             kind, repo = "gh repo sync", (words[2] if len(words) > 2 else None)
         elif head == ["pr", "checkout"]:
@@ -819,6 +1009,8 @@ class _PublishScan(object):
                 self.branch[self.tree(d)] = "main" if "main" in words[2:] else "new"
             return None
         elif head == ["pr", "merge"]:
+            if len(words) == 2 and args[-1] == "--help":
+                return None
             kind = "gh pr merge"
             urls = [m.group(1) for m in (_REPO_URL_RE.match(w) for w in words[2:]) if m]
             repo = repo or (urls[0] if urls else None)
@@ -826,12 +1018,15 @@ class _PublishScan(object):
             return None
         return kind if self.targets_site(repo or self.gh_repo, self.dirs, self.unknown) else None
 
-    def api(self, args):
+    def api(self, args, branches=()):
         if "graphql" in args.lower():
             return ("GitHub GraphQL merge; it names no repository, so it could be the website"
                     if self.graphql else None)
         if not (_API_MERGE_RE.search(args) and _API_WRITE_RE.search(args)):
             return None
+        if "/contents/" in args and branches and not any(
+                b in ("", "main", "refs/heads/main") or "$" in b for b in branches):
+            return None                    # a file committed to a named feature branch
         repo = _API_REPO_RE.search(args)
         hit = self.targets_site(repo.group(1) if repo else None, self.dirs, self.unknown)
         return "GitHub API merge or branch write" if hit else None
@@ -892,7 +1087,9 @@ class _PublishScan(object):
         elif "--" in rest:
             touched = [w.replace("\\", "/") for w in rest[rest.index("--") + 1:]] != [_SITE_GENERATED]
         else:                              # `git checkout index.html`, `git checkout HEAD~1 src`
-            touched = any(os.path.exists(os.path.join(directory, w)) for w in words)
+            # A deleted file no longer exists, so a name that looks like a path counts too.
+            touched = bool({"-f", "--force"} & set(rest)) or any(
+                _PATH_LIKE_RE.search(w) or os.path.exists(os.path.join(directory, w)) for w in words)
         if touched and self.is_site(directory):
             self.restores = True
 
@@ -943,13 +1140,15 @@ def _site_publish(command, cwd):
 
 
 def _site_git(command, cwd):
-    """(publish, restores): how `command` would update the website repo's `main` ("gh pr merge",
-    ...) or None, and whether it rewrites site files from git.
+    """(publish, restores, edits): how `command` would update the website repo's `main` ("gh pr
+    merge", ...) or None, whether it rewrites site files from git, and whether it edits one in place.
     `command` is the normalized text. A heredoc body that is data is not searched for commands.
     An alias, a script file or a verb held in a variable is this module's documented ceiling."""
     # \x01-\x03 are the scanner's own placeholders.
     # Comments go first: a backslash at the end of one does not continue it.
-    text = re.sub(r"<#[^#]*#>", " ", re.sub(r"[\x01-\x03]", " ", command))
+    text = re.sub(r"<#[^#]*#>", " ", _here_strings(re.sub(r"[\x01-\x03]", " ", command)))
+    # PowerShell: the backslash that ends "C:\\site\\" does not escape the quote.
+    text = re.sub(r'(?<![\w"])"([A-Za-z]:\\[^"\n]{0,300})\\"(?=[\s;|&)]|$)', r'"\1"', text)
     text = _QUOTED_RE.sub(lambda m: " " if m.group(0)[0] == "#" else m.group(0), text)
     # A line ending in a backslash, or in PowerShell a space and a backtick, goes on below. After a
     # Windows path (`cd C:\site\`) the backslash is part of the path.
@@ -958,12 +1157,13 @@ def _site_git(command, cwd):
     text = re.sub(r"(?<=[ \t])`\r?\n", " ", text)
     try:
         scan = _PublishScan(text, cwd)
-        scan.scan(strip_data_heredoc_bodies(text)[0])
-        return scan.kind, scan.restores
+        code = strip_data_heredoc_bodies(text)[0]
+        scan.scan("\n".join([code] + _list_calls(code)))
+        return scan.kind, scan.restores, scan.edits
     except Exception as exc:               # a crash must not read as "nothing to gate"
         if re.search(r"\b(?:gh|git)\b", text, re.IGNORECASE):
-            return "unreadable gh or git command (%s)" % type(exc).__name__, False
-        return None, False
+            return "unreadable gh or git command (%s)" % type(exc).__name__, False, False
+        return None, False, False
 
 
 # Domain group is `*` (zero-or-more dot segments), not `+`: a `+` required at least one
@@ -1149,13 +1349,24 @@ def check_bash(command, session_id, cwd=None):
     # nothing left and denied it. Proven live 2026-08-24 (the incident that prompted this
     # fix). Gate 2c below (Netlify MCP mutating tools) has no such downstream layer to defer
     # to, so it deliberately keeps the default consume=True -- it is the only checker there.
-    if NETLIFY_INVOKE_RE.search(normalized) and "deploy" in lowered and _has_prod_flag(lowered):
+    cli_deploy = bool(NETLIFY_INVOKE_RE.search(normalized) and "deploy" in lowered
+                      and _has_prod_flag(lowered))
+    if cli_deploy:
         if not override_active(session_id, WEBSITE_DEPLOY, consume=False):
             block("production deploy to oxfordra.net (netlify --prod)", WEBSITE_DEPLOY,
                   session_id)
     # GATE 2d — a merge or push that updates the website repo's main branch.
-    publish, restores = _site_git(normalized, cwd)
-    # A peek: the approval is spent below, once nothing else can block this command.
+    publish, restores, edits = _site_git(normalized, cwd)
+    if publish and cli_deploy:
+        # Two publishes, and each spends an approval: one would let the first through and then
+        # fail the second halfway.
+        sys.stderr.write("BLOCKED by ORA autonomy gate: this publishes oxfordra.net twice (%s, then "
+                         "netlify --prod).\nRun them as two commands; each needs its own approval "
+                         "from Gabriel.\n" % publish)
+        sys.exit(2)
+    # A peek: the approval is spent below, once nothing else here can block this command. In the
+    # Bash chain this gate runs after every other guard that can block. PowerShell and the terminal
+    # tools run their guards side by side, so there a block elsewhere can still waste it.
     if publish and not override_active(session_id, WEBSITE_DEPLOY, consume=False):
         block("production deploy to oxfordra.net (%s updates ZeOoba/Website main, which "
               "Netlify publishes)" % publish, WEBSITE_DEPLOY, session_id,
@@ -1171,16 +1382,11 @@ def check_bash(command, session_id, cwd=None):
     indicators = [w for w in SITE_WRITE_INDICATORS if w in write_check_target]
     if markers and not indicators:
         indicators = _site_write_verbs(write_check_target)
-    elif not markers and isinstance(cwd, str):
-        # Relative targets: an edit run from inside the site tree names no marker. Only in-place
-        # edits here: a redirect from there usually writes a log somewhere else.
-        edits = [e for e in _SEGMENT_SPLIT_RE.split(write_check_target)
-                 if _INPLACE_EDIT_RE.search(e) and not _ABSOLUTE_TARGET_RE.search(e)]
-        if edits:
-            markers = [m for m in SITE_PATH_MARKERS if m in cwd.replace("\\", "/").lower()]
-            indicators = ["in-place edit"]
-    if restores and not (markers and indicators):
-        markers, indicators = ["the command's folder"], ["git file restore"]
+    # Relative targets: an edit run from inside the site tree names no marker. Only in-place edits
+    # and git restores here: a redirect from there usually writes a log somewhere else.
+    if (restores or edits) and not (markers and indicators):
+        markers = ["the command's folder"]
+        indicators = ["git file restore" if restores else "in-place edit"]
     if markers and indicators:
         if not override_active(session_id, WEBSITE_WRITE):
             # Say WHICH marker and WHICH indicator matched. This gate matches both
@@ -2195,7 +2401,8 @@ def main():
         command = "" if command is None else command
         if not isinstance(command, str):
             block_shape(tool_name, session_id)
-        check_bash(command, session_id, payload.get("cwd"))
+        own = tool_input.get("cwd")        # run_in_terminal names the folder its tab opens in
+        check_bash(command, session_id, own if isinstance(own, str) and own else payload.get("cwd"))
     elif _is_dc_file_tool(tool_name):
         # Desktop Commander write_file / edit_block / write_pdf / move_file (HIGH 1). Every
         # candidate path field is gated -- the tool may honor a different field than the one a
