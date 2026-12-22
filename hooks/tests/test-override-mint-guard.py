@@ -27,7 +27,8 @@ def check(name, cond, detail=""):
 
 
 def make_env(entrypoint="claude-desktop"):
-    store = tempfile.mkdtemp(prefix="omg-store-")
+    store = os.path.join(tempfile.mkdtemp(prefix="omg-store-"), "claude-code-sessions")
+    os.mkdir(store)
     for name, rec in (("local_a.json", {"cliSessionId": SESSION_A}),
                       ("local_s.json", {"cliSessionId": SESSION_S,
                                         "scheduledTaskId": "ora-test-task"})):
@@ -65,6 +66,27 @@ def test_blocks_scheduled_mints():
     env2 = make_env(entrypoint="sdk-cli")
     check("M4 headless entrypoint without a record is blocked",
           run(env2, "Write", {"file_path": TOKEN % SESSION_C, "content": "x"}, SESSION_C)[0] == 2)
+
+
+def test_host_record_lookup():
+    # A scan that cannot finish (here: a record too large to read) must not block a live
+    # session whose own record the app names, and must still block everything else.
+    env = make_env()
+    with open(os.path.join(env["ORA_SESSION_STORE_DIRS"], "local_big.json"), "wb") as fh:
+        fh.truncate(65 * 1024 * 1024)
+    for name, host, sid, want in (
+            ("H1 no host id, incomplete scan: blocked", None, SESSION_A, 2),
+            ("H2 host id names the live session's record: allowed", "local_a", SESSION_A, 0),
+            ("H3 host id names the scheduled session's record: blocked", "local_s", SESSION_S, 2),
+            ("H4 scheduled session pointing at a live record: blocked", "local_a", SESSION_S, 2),
+            ("H5 unknown session pointing at a live record: blocked", "local_a", SESSION_C, 2)):
+        e = dict(env)
+        e.pop("CLAUDE_CODE_HOST_SESSION_ID", None)
+        if host:
+            e["CLAUDE_CODE_HOST_SESSION_ID"] = host
+        rc, err = run(e, "Write", {"file_path": TOKEN % sid, "content": "x"}, sid)
+        check(name, rc == want, "rc=%s %s" % (rc, err[-200:]))
+    os.remove(os.path.join(env["ORA_SESSION_STORE_DIRS"], "local_big.json"))
 
 
 def test_allows_everything_else():
@@ -131,6 +153,8 @@ def test_scope_extension():
          {"command": BS("set ora_session_store_dirs=C:/fake")}),
         ("S12 Bash CLAUDE_CODE_ENTRYPOINT", "Bash",
          {"command": "export CLAUDE_CODE_ENTRYPOINT=cli; python x.py"}),
+        ("S12b Bash CLAUDE_CODE_HOST_SESSION_ID", "Bash",
+         {"command": "CLAUDE_CODE_HOST_SESSION_ID=local_x claude -p hi"}),
     )
     for name, tool, inp in sched:
         rc, err = run(env, tool, inp, SESSION_S)
@@ -314,6 +338,7 @@ def test_fail_open_and_lazy_import():
 
 if __name__ == "__main__":
     test_blocks_scheduled_mints()
+    test_host_record_lookup()
     test_allows_everything_else()
     test_scope_extension()
     test_path_evasions()
