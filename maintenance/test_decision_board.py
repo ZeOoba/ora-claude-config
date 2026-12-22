@@ -172,7 +172,7 @@ class Assemble(unittest.TestCase):
     D = {"source": "wrap-up", "blocked": False, "question": "Merge?", "options": [], "context": "", "at": 5}
 
     def session(self, **kw):
-        return {"id": "local_96a4bb38-6441-4820-8455-dec433f8b095", "cliId": "c1", "title": "T",
+        return {"id": "local_00000000-0000-4000-8000-000000000001", "cliId": "c1", "title": "T",
                 "surface": "CODE", "decisions": [self.D], **kw}
 
     def board(self, sessions, pins=None):
@@ -183,7 +183,7 @@ class Assemble(unittest.TestCase):
         b = self.board([self.session()], pins)
         self.assertEqual(b["count"], 1)
         self.assertEqual(b["sessions"][0]["link"],
-                         "claude://claude.ai/epitaxy/local_96a4bb38-6441-4820-8455-dec433f8b095")
+                         "claude://claude.ai/epitaxy/local_00000000-0000-4000-8000-000000000001")
 
     def test_unsafe_id_gets_no_link(self):
         self.assertEqual(self.board([self.session(id="local_x/../../evil?q=1")])["sessions"][0]["link"], "")
