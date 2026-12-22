@@ -196,7 +196,7 @@ def find_violation(cmd):
 
 
 MESSAGE = (
-    "BLOCKED (winpath-guard): this Bash command contains a Windows path that bash "
+    "BLOCKED (winpath-guard): this bash command contains a Windows path that bash "
     "will silently corrupt:\n    %s\n%s\n"
     "Fix: write the path with forward slashes (C:/Users/Owner/...), which every "
     "Windows program here accepts. Single quotes also work. "
@@ -214,7 +214,7 @@ WHY = {
 def main():
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
-        if payload.get("tool_name") not in (None, "Bash"):
+        if payload.get("tool_name") not in (None, "Bash", "Monitor"):
             return
         command = (payload.get("tool_input") or {}).get("command")
         if not isinstance(command, str):

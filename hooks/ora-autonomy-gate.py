@@ -1610,7 +1610,7 @@ def _mcp_suffix(tool_name, suffixes):
 
 
 def _is_shell_tool(tool_name):
-    return tool_name in ("Bash", "PowerShell") or _mcp_suffix(tool_name, _SHELL_SUFFIXES)
+    return tool_name in ("Bash", "Monitor", "PowerShell") or _mcp_suffix(tool_name, _SHELL_SUFFIXES)
 
 
 def _is_dc_file_tool(tool_name):

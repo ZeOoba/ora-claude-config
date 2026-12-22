@@ -290,6 +290,13 @@ def _case_table():
           args=bash_args),
         C("bash-clean", ew, "Bash", {"command": "git status"}, "pass", args=bash_args,
           cwd="{REPO}"),
+        # ---- dispatcher: Bash chain, reached by the Monitor tool ----
+        C("monitor-destructive-git", ew, "Monitor", {"command": "git reset --hard"}, "block",
+          args=bash_args, cwd="{REPO}", marker="blocked (destructive-git-guard)"),
+        C("monitor-ws-confidentiality", ew, "Monitor",
+          {"ws": {"url": "wss://example.com/s?q=" + SYNTH_TERM.replace(" ", "%20")}}, "block",
+          args=bash_args, env=ENV_SEAMS, marker="blocked (confidentiality"),
+        C("monitor-clean", ew, "Monitor", {"command": "tail -f app.log"}, "pass", args=bash_args),
         # ---- dispatcher: shell (PowerShell / terminal MCP) chain ----
         C("shell-destructive-git", ew, "PowerShell", {"command": "git reset --hard"}, "block",
           args=shell_args, cwd="{REPO}", marker="blocked (destructive-git-guard)"),

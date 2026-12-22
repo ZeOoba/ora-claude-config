@@ -270,11 +270,31 @@ def _mcp_suffix(tool, suffixes):
 
 
 def is_shell_tool(tool):
-    return tool in ("Bash", "PowerShell") or _mcp_suffix(tool, _SHELL_SUFFIXES)
+    return tool in ("Bash", "Monitor", "PowerShell") or _mcp_suffix(tool, _SHELL_SUFFIXES)
 
 
 def shell_command(tool, ti):
     return ti.get("input") if _mcp_suffix(tool, ("interact_with_process",)) else ti.get("command")
+
+
+def monitor_ws_scan_text(ti):
+    """What a Monitor `ws` call sends: the socket URL and subprotocols go to the remote host in the
+    handshake (like a WebFetch URL). Every string and key in `ws` is scanned, so a text field a later
+    version adds is covered. RAISES on a url / protocols shape it cannot read, and on a `command`
+    beside `ws`: the tool's schema forbids the pair, and scanning only one half would hide the
+    other (review 2026-12-22: `gh pr comment -F file` beside a clean socket went unread)."""
+    ws = ti.get("ws")
+    if ti.get("command"):
+        raise ValueError("command and ws are both set")
+    url = ws.get("url") if isinstance(ws, dict) else ws
+    protocols = ws.get("protocols") if isinstance(ws, dict) else None
+    if not isinstance(url, str) or not isinstance(protocols, (list, type(None))) \
+            or not all(isinstance(p, str) for p in protocols or []):
+        raise ValueError("ws url or protocols is not text")
+    parts = []
+    for v in list(_strings(ws)) + list(_keys(ws)):
+        parts.extend(_url_views(v))
+    return "\n".join(parts)
 
 
 def classify_extra(tool, ti, cwd=None):
@@ -2556,6 +2576,14 @@ def main():
             except Exception as e:
                 block("move into %s, but the source could not be read for scanning (%s)."
                       % (surface, e))
+
+    # Monitor's WebSocket form carries no command but opens an outbound connection (2026-12-22).
+    elif tool == "Monitor" and ti.get("ws") is not None:
+        surface = "Monitor WebSocket"
+        try:
+            scan_text = monitor_ws_scan_text(ti)
+        except Exception as e:
+            block("Monitor ws call could not be read (%s); cannot verify egress safety." % e)
 
     # Shell: only egress commands are scanned (internal commands may reference the deal).
     # Every shell-capable tool, not just Bash (HIGH 1, 2026-11-09): Desktop Commander
