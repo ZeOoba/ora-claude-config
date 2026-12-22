@@ -1,6 +1,6 @@
 # Tests for run-native-audit.ps1. Uses a fake CLI and a fake token variable; never calls Claude.
 $ErrorActionPreference = 'Stop'
-$sut = Join-Path $PSScriptRoot 'run-native-audit.ps1'
+$sut = Join-Path (Split-Path $PSScriptRoot) 'scheduled-tasks/_shared/run-native-audit.ps1'
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('native-audit-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $tmp | Out-Null
 $script:fail = 0
@@ -26,7 +26,7 @@ try {
     $t = if (Test-Path $f) { Get-Content $f -Raw } else { '' }
     Check 'skill-doctor prompt and tool limits' ($t -match '/skill-doctor' -and $t -match 'Edit,Write,NotebookEdit')
     Check 'token passed, nested marker cleared' ($t -match 'TOKEN-SET' -and $t -match 'NESTED\[\]')
-    Check 'token never printed' ($r.Out -notmatch [regex]::Escape('WindowsPowerShell'))
+    Check 'token never printed' ($r.Out -notmatch [regex]::Escape([Environment]::GetEnvironmentVariable('Path', 'User')))
 
     $r = Run ($base + @('-Audit', 'prompt-audit'))
     $f = Join-Path $tmp '2026-01-02_prompt-audit.md'
@@ -42,6 +42,7 @@ try {
     $r = Run @('-ClaudeExe', (Join-Path $tmp 'gone.exe'), '-TokenVariable', 'Path', '-Date', '2026-01-04', '-Audit', 'skill-doctor')
     Check 'missing CLI is reported' ($r.Code -eq 4 -and $r.Out -match 'NO_CLI')
 
+    $env:FAKE_EXIT = '0'  # so only the date check can cause a failure
     $r = Run ($base[0..3] + @('-Date', '2026-1-4', '-Audit', 'skill-doctor'))
     Check 'bad date is refused' ($r.Code -ne 0)
 }
