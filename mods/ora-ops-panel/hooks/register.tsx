@@ -188,13 +188,14 @@ async function adopt($: any): Promise<string> {
   if (id === sessionId) return id
   // At start the state may hold pins a reload kept; after a move it holds another session's.
   const isMove = sessionId !== ''
+  if (isMove || (await read($, decisions)).length === 0) {
+    // An unreadable file rejects here, before anything can overwrite it; the next call tries again.
+    const file = `${DECISION_DIR}/${id}.json`
+    const kept = (await $.fs.exists(file)) ? JSON.parse(await $.fs.read(file)).decisions : []
+    const open = (Array.isArray(kept) ? kept : []).map(restoredPin).filter((d): d is Decision => !!d && !d.outcome)
+    if (isMove || open.length) await update($, decisions, () => open)
+  }
   sessionId = id
-  if (!isMove && (await read($, decisions)).length > 0) return id
-  let kept: unknown = []
-  if (await $.fs.exists(ownFile()).catch(() => false))
-    kept = await $.fs.read(ownFile()).then((t: string) => JSON.parse(t).decisions).catch(() => [])
-  const open = (Array.isArray(kept) ? kept : []).map(restoredPin).filter((d): d is Decision => !!d && !d.outcome)
-  if (isMove || open.length) await update($, decisions, () => open)
   return id
 }
 
@@ -311,6 +312,8 @@ async function openBoard($: any) {
 }
 
 async function answer($: any, id: string, choice: string) {
+  // After a move, a press on the last session's pin finds nothing and does nothing.
+  await currentId($)
   const mine = await read($, decisions)
   const d = mine.find(x => x.id === id)
   if (!d || d.outcome) return
@@ -327,7 +330,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // Never let a pane failure block the session from starting (review 2026-11-14, finding 5).
     try {
-    await currentId($)
+    // Unknown here means asked again on first use.
+    await currentId($).catch(() => {})
     const cwd = e.cwd.replace(/\\/g, '/').replace(/\/+$/, '')
     label = `${cwd.split('/').pop() || cwd} · ${sessionId.slice(0, 8)}`
 
@@ -428,7 +432,11 @@ export const register: Register = on => {
       postedAt: Date.now(),
     })
     if (!d) return { deny: 'question (text) and at least one option (text) are required' }
-    await currentId($)
+    try {
+      await currentId($)
+    } catch (err) {
+      return { result: `Not pinned (${String((err as Error)?.message ?? err).slice(0, 80)}). Ask in chat, or try again.` }
+    }
     await update($, decisions, l => [...l.filter(x => !x.outcome), d].slice(-12))
     boardSoon($)
     try {

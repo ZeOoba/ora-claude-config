@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "decision_board.html")
 OUT_DIR = os.path.expanduser(os.path.join("~", ".claude", "ora-ops-panel"))
 
-CACHE_VERSION = 4  # change it when extraction changes, so old results are not reused
+CACHE_VERSION = 5  # change it when extraction changes, so old results are not reused
 META_HEAD_BYTES = 65_536
 TAIL_BYTES = 400_000
 DEEP_TAIL_BYTES = 4_000_000
@@ -171,6 +171,8 @@ def extract(entries):
         if kind == "user":
             for block in probe._blocks(content, "tool_result"):
                 for d in dialogs.pop(block.get("tool_use_id"), []):
+                    if block.get("is_error"):
+                        continue  # the dialog failed: nobody answered
                     wraps.pop(_key(d["question"]), None)  # the same question, now answered
             if is_human(e):
                 dialogs, wraps, final_text, saw_human = {}, {}, None, True

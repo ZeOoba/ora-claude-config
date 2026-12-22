@@ -99,6 +99,11 @@ class Extract(unittest.TestCase):
     def test_answered_dialog_settles_the_same_wrap_up_question_only(self):
         self.assertEqual(questions(wrap("Merge?"), wrap("Deploy?"), dialog("Merge?"), result("q1")), ["Deploy?"])
 
+    def test_failed_dialog_settles_nothing(self):
+        failed = result("q1")
+        failed["message"]["content"][0]["is_error"] = True
+        self.assertEqual(questions(wrap("Merge?"), dialog("Merge?"), failed), ["Merge?"])
+
     def test_non_latin_questions_stay_distinct(self):
         self.assertEqual(len(questions(wrap("\u05d0\u05d1?"), wrap("\u05d2\u05d3?"))), 2)
 

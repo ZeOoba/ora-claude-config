@@ -204,6 +204,27 @@ test('resuming another session swaps in its pins and mixes neither', async ($, o
   expect(last.decisions.map((d: any) => d.question)).toEqual(['Still open?', 'B asks?'])
 })
 
+test("after a move, a press on the last session's pin submits nothing", async ($, on) => {
+  const calls: Calls = { submitted: [], written: [] }
+  engine(on, calls)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'A asks?', options: ['Yes'] } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const yes = await ui.find({ type: 'Button', text: /Yes \(Rec\)/ })
+  calls.id = 'sess-B'
+  await ui.press({ key: yes!.key! })
+  expect(calls.submitted).toEqual([])
+  await ui.unmount()
+})
+
+test('an unreadable pin file is never overwritten', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  engine(on, calls, '{torn')
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'Ship?', options: ['Yes'] } as any)
+  expect(calls.paths!.filter(p => p.includes('decisions'))).toEqual([])
+})
+
 test('pins survive the app stopping a session, come back on resume, and go on /clear', async ($, on) => {
   const calls: Calls = { submitted: [], written: [] }
   engine(on, calls, OWN_PIN)
