@@ -65,22 +65,27 @@ def _norm(text):
     return t
 
 
-def _collapse_dotdot(t):
-    """'a/x/../b' -> 'a/b' at any depth. Splits on '/' only, so a folder name may hold spaces
-    or quotes; in a command line it can also drop earlier text, so callers match `t` too."""
-    if "/.." not in t:
-        return t
-    out = []
-    for seg in t.split("/"):
-        if seg == ".." and out and out[-1] not in ("", ".."):
-            out.pop()
-        else:
-            out.append(seg)
-    return "/".join(out)
-
-
 def _has_overrides_token(t):
     return "overrides" in t or "overri~" in t
+
+
+def _dotdot_names_override(t):
+    """The same match with 'name/../' collapsed, at any depth and for any folder name. Each
+    segment is judged when it is added, so a later '..' (even in another command on the same
+    line) cannot erase a path already named. Linear."""
+    if "/.." not in t:
+        return False
+    stack = []  # (segment, True once hooks/sessions has been named at or below this level)
+    for seg in t.split("/"):
+        if seg == ".." and stack and stack[-1][0] not in ("", ".."):
+            stack.pop()
+            continue
+        under = bool(stack) and (stack[-1][1] or (
+            stack[-1][0].endswith("hooks") and seg.startswith("sessions")))
+        if under and _has_overrides_token(seg):
+            return True
+        stack.append((seg, under))
+    return False
 
 
 def names_override_path(text, cwd=None):
@@ -89,10 +94,11 @@ def names_override_path(text, cwd=None):
     if not isinstance(text, str) or not text:
         return False
     t = _norm(text)
-    for form in (t, _collapse_dotdot(t)):
-        i = form.find("hooks/sessions")
-        if i != -1 and _has_overrides_token(form[i:]):
-            return True
+    i = t.find("hooks/sessions")
+    if i != -1 and _has_overrides_token(t[i:]):
+        return True
+    if _dotdot_names_override(t):
+        return True
     if isinstance(cwd, str) and cwd and "hooks/sessions" in _norm(cwd + "/"):
         return _has_overrides_token(t)
     return False

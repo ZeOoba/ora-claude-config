@@ -292,6 +292,11 @@ def test_mcp_file_and_shell_writers():
         check("WB .. after a folder name with %s blocked when scheduled" % label,
               run(env, "mcp__Windows-MCP__PowerShell", {"command": cmd % (seg, SESSION_S)},
                   SESSION_S)[0] == 2)
+    for label, seg in (("plain", "x/.."), ("spaced", "x y/..")):
+        cmd = ("Set-Content 'C:/Users/Owner/.claude/hooks/%s/sessions/%s/overrides/a' x; "
+               "ls ../../../../..") % (seg, SESSION_S)
+        check("WB later ../.. does not hide a %s .. token path" % label,
+              run(env, "mcp__Windows-MCP__PowerShell", {"command": cmd}, SESSION_S)[0] == 2)
     check("WB unrelated .. command allowed when scheduled",
           run(env, "Bash", {"command": "cd a/../b && ls ../hooks/sessions && cat c/../d.md"},
               SESSION_S)[0] == 0)
