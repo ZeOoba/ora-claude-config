@@ -644,8 +644,138 @@ def _heredoc_closer_index(text):
     return starts, ends, sorted({len(w) for w in starts})
 
 
+# ---- heredocs whose body is CODE (audit 2026-12-21) ----
+# `python - <<'EOF'` runs its body, so blanking it as data hid a write to a live hook from every
+# consumer. A body is code when an interpreter on the heredoc's own line reads its program from
+# stdin: no script argument, or `-` (`-s` for a shell). `python tool.py <<EOF` and `git commit
+# -F - <<EOF` still pass data. Judged per opening line, each line once, so this stays linear.
+_LINE_SEGMENT_RE = re.compile(r"[^|;&()`]+")
+_SEGMENT_WORD_RE = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+")
+_INTERPRETER_RE = re.compile(
+    r"^(?:python[\d.]*w?|pypy[\d.]*|py|node|deno|bun|tsx|ts-node|perl|ruby|php|pwsh|powershell|cmd|"
+    r"bash|sh|zsh|dash|ksh|fish)(?:\.exe)?$")
+_SHELL_NAME_RE = re.compile(r"^(?:bash|sh|zsh|dash|ksh|fish)(?:\.exe)?$")
+# Words that may precede the real command word.
+_COMMAND_PREFIXES = frozenset((
+    "env", "sudo", "exec", "command", "time", "nohup", "nice", "timeout", "stdbuf", "winpty",
+    "xargs", "uv", "poetry", "pipenv", "conda", "npx", "wsl", "ssh", "docker"))
+_SHELL_KEYWORDS = frozenset(("then", "do", "else", "elif", "if", "while", "until", "!", "{"))
+_EVAL_WORDS = frozenset(("eval", "iex", "invoke-expression"))
+_CLOSED_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\$\([^()]*\)|`[^`]*`")
+_VALUE_FLAGS = frozenset(("-w", "-x", "-o", "--rcfile", "--init-file", "--input-type", "-r",
+                          "--require", "--import", "-executionpolicy", "-ep"))
+_INLINE_CODE_FLAGS = frozenset(("-c", "-m", "-e", "-p", "--eval", "--print", "-command", "-file",
+                                "-f", "-encodedcommand", "/c", "/k"))
+
+
+def _reads_code_from_stdin(segment):
+    """True when `segment` (one simple command, lowercased) starts an interpreter whose program
+    comes from stdin. A command word that is only a variable (`"$PY" -`) counts as one."""
+    # Redirects and the heredoc operator are not arguments.
+    words = [w.strip("\"'") for w in _SEGMENT_WORD_RE.findall(
+        re.sub(r"(?:(?<!\d)\d+)?(?:<<-?|<|>{1,2})\s*\S*", " ", segment))]
+    at, name, prefixed = None, "", False
+    for i, word in enumerate(words):
+        name = word.replace("\\", "/").rsplit("/", 1)[-1]
+        if _INTERPRETER_RE.match(name):
+            at = i
+            break
+        if word.startswith("$") and "=" not in word:
+            at = i if at is None else at
+            if not prefixed:
+                break
+        elif name in ("source", ".") and not prefixed:
+            return "/dev/stdin" in words[i + 1:i + 2]
+        elif name in _COMMAND_PREFIXES:
+            prefixed = True
+        elif not (prefixed or "=" in word or name in _SHELL_KEYWORDS):
+            return False                      # after a prefix, its flags and operands are skipped
+    if at is None:
+        return False
+    args = ["-" if a == "/dev/stdin" else a for a in words[at + 1:]]
+    if words[at].startswith("$"):             # `"$PY" -u -`, but not `"$GH" pr create -F -`
+        operands = [a for i, a in enumerate(args) if (a == "-" or not a.startswith("-"))
+                    and not (i and args[i - 1] in _VALUE_FLAGS)]
+        return operands[:1] in ([], ["-"]) and not any(a in _INLINE_CODE_FLAGS for a in args)
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+        elif arg == "-":
+            return True
+        elif _SHELL_NAME_RE.match(name) and re.match(r"^-[a-z]*s$", arg):
+            return True
+        elif _SHELL_NAME_RE.match(name) and re.match(r"^-[a-z]*c$", arg):
+            return any(_reads_code_from_stdin(m.group(0))
+                       for m in _LINE_SEGMENT_RE.finditer(" ".join(args[i + 1:i + 2])))
+        elif arg in _VALUE_FLAGS:
+            skip = True
+        elif arg in _INLINE_CODE_FLAGS:
+            # `powershell -Command -` reads stdin; any other inline form already carries its program.
+            return "-" in args
+        elif name.startswith("py") and re.match(r"^-[cm].", arg):
+            return False                      # `-mjson.tool`: its program is named
+        elif not (arg.startswith("-") or (name.startswith("cmd") and arg.startswith("/"))):
+            return False                      # a script argument: stdin is its data
+    return True
+
+
+_MAX_JOINED_LINES = 60
+
+
+def _heredoc_body_is_code(text, at):
+    """Judge the heredoc opened at text[at]: its own command, and any later command on the same
+    logical line (`cat <<EOF | bash`)."""
+    start, end, joined = text.rfind("\n", 0, at) + 1, text.find("\n", at), 0
+    while start > 1 and text[start - 2] == "\\" and joined < _MAX_JOINED_LINES:
+        start, joined = text.rfind("\n", 0, start - 1) + 1, joined + 1      # continued from above
+    while end > 0 and text[end - 1] == "\\" and joined < _MAX_JOINED_LINES:
+        end, joined = text.find("\n", end + 1), joined + 1                 # ... and below
+    if joined >= _MAX_JOINED_LINES:
+        return True                       # too long to judge: keep the body, so it is still checked
+    line = text[start:end if end != -1 else len(text)].lower()
+    # Same-length blanks (offsets stay true): `2>&1` and a continued line do not end a command.
+    line = re.sub(r"(?:(?<!\d)\d+)?>&\d*|&>{1,2}|\\\n", lambda m: " " * len(m.group(0)), line)
+    rel = at - start
+    # A separator inside a quoted or substituted argument does not end the command either.
+    line = _CLOSED_RE.sub(lambda m: m.group(0) if m.start() <= rel < m.end()
+                          else re.sub(r"[|;&()`]", "_", m.group(0)), line)
+    # `python -c "$(cat <<EOF`, `eval "$(cat <<EOF`, `python <(cat <<EOF`: the outer command runs it.
+    opened = max(line.rfind(mark, 0, rel) for mark in ("$(", "<(", "`"))
+    if opened != -1:
+        outer = re.split(r"[|;&()`]", line[:opened].rstrip("\"' "))[-1]
+        words = [w.strip("\"'").replace("\\", "/").rsplit("/", 1)[-1] for w in outer.split()]
+        # `"$PY" -c "$(cat <<EOF`, but not `git -C "$WT" commit -m "$(cat <<EOF`.
+        command = next((w for w in words if not (
+            "=" in w or w in _SHELL_KEYWORDS or w in _COMMAND_PREFIXES or re.match(r"[-\d]", w))), "")
+        runs = command.startswith("$") or any(_INTERPRETER_RE.match(w) for w in words)
+        if any(w in _EVAL_WORDS for w in words):
+            return True
+        if line.startswith("<(", opened):
+            if runs or words[:1] in (["source"], ["."]):
+                return True
+        elif runs and words[-1] != "-m" and (words[-1] in _INLINE_CODE_FLAGS or re.match(r"^-[a-z]*c$", words[-1])):
+            return True
+    return any(m.end() > rel and _reads_code_from_stdin(m.group(0))
+               for m in _LINE_SEGMENT_RE.finditer(line))
+
+
+def strip_data_heredoc_bodies(text):
+    """(text, has_code): strip_heredoc_bodies(), but a body an interpreter runs is kept so its
+    paths are matched. has_code=True means the command runs inline code this module cannot
+    resolve. config-write-guard treats that as write-shaped; lint-config-guard and the
+    autonomy gate judge the kept text by its write verbs."""
+    kept = []
+    return _strip_heredocs(text, kept), bool(kept)
+
+
 def strip_heredoc_bodies(text):
     """Replace each heredoc body with ' <heredoc-body> ' (see the block comment)."""
+    return _strip_heredocs(text, None)
+
+
+def _strip_heredocs(text, kept):
+    """kept=None blanks every body; a list keeps code bodies and records each one."""
     if "<<" not in text:
         return text
     out = []
@@ -682,6 +812,10 @@ def strip_heredoc_bodies(text):
             at = text.find("<<", at + 1)
             continue
         key, end = found
+        if kept is not None and _heredoc_body_is_code(text, at):
+            kept.append(at)
+            at = text.find("<<", end)   # `copied` stays put: the body is copied with what follows
+            continue
         first_nl = text.find("\n", at, end)
         out.append(text[copied:at])
         out.append(text[at:first_nl] + "\n <heredoc-body> \n" + key)

@@ -120,7 +120,7 @@ except Exception:
 try:
     from tool_call_paths import (  # noqa: E402
         is_shell_tool, normalize_text, resolve_path, shell_analysis,
-        strip_heredoc_bodies, write_targets)
+        strip_data_heredoc_bodies, strip_heredoc_bodies, write_targets)
     TOOL_PATHS_LOADED = True
 except Exception:
     TOOL_PATHS_LOADED = False
@@ -284,7 +284,7 @@ def classify_shell_text(command):
         return None
     base = normalize_text(command).lower().replace("\\", "/")
     base = _blank_exempt(base, ".claude/worktrees")
-    base = _strip_heredoc_bodies(base)
+    base, _runs_code = strip_data_heredoc_bodies(base)  # keeps a body that is code
     for variant in _shell_variants(base):
         if REPO_MARKER not in variant:
             continue

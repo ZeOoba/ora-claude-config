@@ -124,7 +124,7 @@ try:
     from tool_call_paths import (  # noqa: E402
         GIT_MUTATE_RE, _FD_DUP_RE, _NULL_REDIRECT_RE, is_shell_tool,
         normalize_text, recursive_delete, resolve_path, shell_analysis,
-        strip_heredoc_bodies, write_targets)
+        strip_data_heredoc_bodies, strip_heredoc_bodies, write_targets)
     TOOL_PATHS_LOADED = True
 except Exception:
     TOOL_PATHS_LOADED = False
@@ -1139,7 +1139,11 @@ def _classify_shell_impl(command, may_write=True, undecidable=False):
     outranks a claim hit anywhere."""
     if not TOOL_PATHS_LOADED:
         return None
-    normalized = _normalize_unc(_strip_heredoc_bodies(normalize_text(command)))
+    # A heredoc an interpreter runs (`python - <<EOF`) is code, not data: its body stays in the
+    # text and, like `python -c`, counts as write-shaped (audit 2026-12-21).
+    stripped, runs_code = strip_data_heredoc_bodies(normalize_text(command))
+    normalized = _normalize_unc(stripped)
+    undecidable = undecidable or runs_code
     exempt, governance, claim = _shell_marker_sets()
     live_root = _norm(guard_root())
 
