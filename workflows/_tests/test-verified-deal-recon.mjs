@@ -214,6 +214,18 @@ console.log('Test 1c: PURSUE with a missing verifier is capped at NEEDS_MORE');
     const { result } = await run(['comps-basis'], synthesis(v));
     check(v + ' with a dead lens is left untouched', result.brief.verdict === v && result.verdictCap === null);
   }
+  for (const v of ['PURSUE.', '**PURSUE**', 'PURSUE (conditional)', '']) {
+    const { result } = await run(['comps-basis'], synthesis(v));
+    check('verdict ' + JSON.stringify(v) + ' cannot escape the quorum cap', result.brief.verdict === 'NEEDS_MORE');
+    const floor = await run([], synthesis(v, 'NO'));
+    check('verdict ' + JSON.stringify(v) + ' cannot escape the floor cap', floor.result.brief.verdict === 'NEEDS_MORE');
+  }
+  for (const partial of [{}, { lensVerdict: ' ', flipsRecommendation: true }]) {
+    const { result } = await runWorkflow(SCRIPT, PROPERTY, standardCanned({
+      'verify:demand-leaseup': partial, synthesis: synthesis('PURSUE') }));
+    check('verifier without a lens verdict counts as missing: ' + JSON.stringify(partial),
+      result.brief.verdict === 'NEEDS_MORE' && result.verifierCount === 2 && result.missingLenses[0] === 'demand-leaseup');
+  }
   const { calls } = await run([], synthesis('PURSUE'));
   check('verifier and synthesis calls pin the model', calls.filter((c) => c.label !== 'deal-recon').every((c) => c.model === 'opus'));
 }
