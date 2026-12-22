@@ -86,7 +86,9 @@ def table_keys(tool):
 
 
 def run(script, args, tool, tin, env=None, cwd=None, raw=None):
-    """(rc, stderr) of one hook script in THIS checkout."""
+    """(rc, stderr) of one hook script in THIS checkout. Every run gets the synthetic roster: with
+    no roster file (CI, a fresh clone) confidentiality-guard fails closed and masks the others."""
+    env = dict(canary.ENV_SEAMS, **(env or {}))
     payload = {"session_id": "monitor-guard-test", "tool_name": tool, "tool_input": fix.subst(tin),
                "cwd": fix.subst(cwd or "{TMP}"), "hook_event_name": "PreToolUse"}
     p = subprocess.run([sys.executable, os.path.join(HOOKS, script + ".py")] + list(args),
@@ -233,4 +235,6 @@ for name in ("mcp__ccd_pr__set_monitor", "mcp__x__Monitor", "monitor"):
 
 fix.cleanup()
 print("\n%d failure(s)" % len(FAILS))
+if FAILS:  # the CI gate shows stderr, so name the failures there too
+    sys.stderr.write("FAILED: " + "; ".join(FAILS)[:3000] + "\n")
 sys.exit(1 if FAILS else 0)
