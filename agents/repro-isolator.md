@@ -1,6 +1,6 @@
 ---
 name: repro-isolator
-description: 'Use when a bug, test failure or unexpected behavior needs its evidence gathered without flooding the main conversation. Reads logs, stack traces, test output, CI output and the surrounding code in isolated context, reproduces the failure if it can, and returns a minimal reproduction plus a ranked list of suspect causes with evidence for each. Trigger on: what is failing, read the logs, why did the test fail, reproduce this, narrow this down, find the failing case, CI is red, bisect this, the output is huge. Feeds the /debug lane and systematic-debugging, which own the fix. Never edits source or applies a fix.'
+description: 'Use when a bug, test failure or unexpected behavior needs its evidence gathered without flooding the main conversation. Reads logs, stack traces, test output, CI output and the surrounding code in isolated context, reproduces the failure if it can, and returns a minimal reproduction plus a ranked list of suspect causes with evidence for each. Trigger on any ask to find why a test, CI run or script is failing, narrow it down, or read large logs. Feeds the /debug lane and systematic-debugging, which own the fix. Never edits source or applies a fix.'
 tools: Read, Grep, Glob, Bash
 model: sonnet
 ---
