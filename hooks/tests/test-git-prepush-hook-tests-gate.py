@@ -27,6 +27,11 @@ import sys
 import tempfile
 from datetime import datetime, timedelta
 
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
+
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The gate under test reads ORA_GATE_MAX_PARALLEL; CI sets it for the outer run, and
 # this file inherits it. Unset it so the concurrency assertions below see the default

@@ -102,7 +102,7 @@ except BaseException:
             self.single_use = single_use
             self.requires_extra_check = requires_extra_check
 
-    def token_grants(session_id, tier, extra_check=None, consume=True):
+    def token_grants(session_id, tier, extra_check=None, consume=True, kind=None):
         return None
 
     def token_path(session_id, name):
@@ -297,12 +297,14 @@ def _shaped_after_error():
     return _fallback_shaped(name)
 
 
-def _token_ok(sid, target):
+def _token_ok(sid, target, kind):
     def binds(fields):
         raw = fields.get("targets", "")
         return target in [t.strip() for t in raw.split(",") if t.strip()]
     try:
-        return token_grants(sid, MCP_DELETE, extra_check=binds, consume=True) is not None
+        # kind: already classified above; a second scan could outlast this hook's timeout.
+        return token_grants(sid, MCP_DELETE, extra_check=binds, consume=True,
+                            kind=kind) is not None
     except Exception:
         return False
 
@@ -391,7 +393,7 @@ def main():
               "instead; a recurring need becomes a ratified row in "
               "hooks/mcp-delete-allowlist.json." % (short, tier, reason, evidence))
     if tier == tiers.IRREVERSIBLE:
-        if _token_ok(sid, target):
+        if _token_ok(sid, target, kind):
             _log("allow-token", fields)
             _exit(0)
         _log("deny", fields)

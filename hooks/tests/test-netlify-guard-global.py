@@ -9,6 +9,12 @@ of the guard.
 """
 import os
 import re
+import tempfile
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 """Regression tests for hooks/bin/netlify-guard-global.js (Hard Invariant 2 wrapper:
 production netlify deploys need a single-use override token) and for the `ntl` alias
 shims emitted by maintenance/patch-global-netlify-shim.js.
@@ -174,7 +180,10 @@ def main():
             "import sys, os\n"
             "if not (sys.flags.isolated and sys.flags.no_site):\n"
             "    sys.stderr.write('not isolated/no_site'); sys.exit(1)\n"
-            "bad = [k for k in os.environ if k.upper().startswith(('ORA_', 'PYTHON', 'CLAUDE_', 'NODE_', 'NETLIFY'))]\n"
+            "bad = [k for k in os.environ if k.upper().startswith(('ORA_', 'PYTHON', 'CLAUDE_', 'NODE_', 'NETLIFY'))\n"
+            "       and k.upper() not in ('CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_HOST_SESSION_ID')]\n"
+            "if os.environ.get('CLAUDE_CODE_ENTRYPOINT') != 'sdk-cli':\n"
+            "    sys.stderr.write('entrypoint not passed on'); sys.exit(1)\n"
             "if bad:\n"
             "    sys.stderr.write('leaked: %s' % bad); sys.exit(1)\n"
             "if '--session' not in sys.argv:\n"
@@ -182,7 +191,8 @@ def main():
             "print('stub ok')\n"
         )
         copy = stub_guard(tmp, stub)
-        rc, err = run_guard(PROD, {"PYTHONPATH": tmp, "ORA_OVERRIDE_SESSIONS_DIR": sess, "FOO": "bar"}, guard=copy)
+        rc, err = run_guard(PROD, {"PYTHONPATH": tmp, "ORA_OVERRIDE_SESSIONS_DIR": sess, "FOO": "bar",
+                                   "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, guard=copy)
         check("authorized path: exit 0 with allowlisted env", rc == 0 and "authorized prod deploy" in err and "DRY RUN" in err,
               "rc=%s err=%s" % (rc, err))
         deny_stub = "import sys\nsys.stderr.write('no token'); sys.exit(2)\n"
