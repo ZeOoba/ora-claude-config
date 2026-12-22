@@ -173,14 +173,32 @@ let sessionId = ''
 let label = ''
 const ownFile = () => `${DECISION_DIR}/${sessionId}.json`
 
-/** /clear moves the process to a new session id without a session.start, so ask each time. */
-async function currentId($: any) {
-  sessionId = (await $.session.id()) || sessionId
-  return sessionId
+let adopting: Promise<string> | null = null
+/** The current session's id. /clear and /resume move the process to another session without a
+ * session.start, so this is asked each time; on a move, that session's own pins are loaded. */
+function currentId($: any): Promise<string> {
+  adopting ??= adopt($).finally(() => {
+    adopting = null
+  })
+  return adopting
+}
+
+async function adopt($: any): Promise<string> {
+  const id = (await $.session.id()) || sessionId
+  if (id === sessionId) return id
+  // At start the state may hold pins a reload kept; after a move it holds another session's.
+  const isMove = sessionId !== ''
+  sessionId = id
+  if (!isMove && (await read($, decisions)).length > 0) return id
+  let kept: unknown = []
+  if (await $.fs.exists(ownFile()).catch(() => false))
+    kept = await $.fs.read(ownFile()).then((t: string) => JSON.parse(t).decisions).catch(() => [])
+  const open = (Array.isArray(kept) ? kept : []).map(restoredPin).filter((d): d is Decision => !!d && !d.outcome)
+  if (isMove || open.length) await update($, decisions, () => open)
+  return id
 }
 
 async function persistOwn($: any) {
-  await currentId($)
   if (!sessionId) return
   const mine = await read($, decisions)
   const open = mine.filter(d => !d.outcome)
@@ -275,15 +293,15 @@ async function runBuilder($: any, now: boolean) {
   await $.process.run(argv, { timeoutMs: 170_000 }).catch(() => {})
 }
 
-let isDue = false
-/** One rebuild shortly, however many events ask for it. */
+let due: { cancel: () => void } | null = null
+/** One rebuild, FLUSH_MS after the last event that asked for it. */
 function boardSoon($: any) {
-  if (isDue) return
-  isDue = true
-  $.clock.after(FLUSH_MS, () => {
-    isDue = false
-    void refreshBoard($, true)
-  })
+  try {
+    due?.cancel()
+    due = $.clock.after(FLUSH_MS, () => void refreshBoard($, true))
+  } catch {
+    due = null // the minute tick still rebuilds
+  }
 }
 
 async function openBoard($: any) {
@@ -309,16 +327,9 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     // Never let a pane failure block the session from starting (review 2026-11-14, finding 5).
     try {
-    sessionId = await $.session.id()
+    await currentId($)
     const cwd = e.cwd.replace(/\\/g, '/').replace(/\/+$/, '')
     label = `${cwd.split('/').pop() || cwd} · ${sessionId.slice(0, 8)}`
-
-    // A resumed session gets back the pins it had not settled.
-    if ((await read($, decisions)).length === 0 && (await $.fs.exists(ownFile()).catch(() => false))) {
-      const kept = await $.fs.read(ownFile()).then((t: string) => JSON.parse(t).decisions).catch(() => [])
-      const open = (Array.isArray(kept) ? kept : []).map(restoredPin).filter((d): d is Decision => !!d && !d.outcome)
-      if (open.length) await update($, decisions, () => open)
-    }
 
     await $.command.register({ name: 'ops', description: 'Open the Ops pane: fleet health and open decisions' })
     await $.command.register({ name: 'board', description: 'Open the board of every open decision across all sessions' })
@@ -417,6 +428,7 @@ export const register: Register = on => {
       postedAt: Date.now(),
     })
     if (!d) return { deny: 'question (text) and at least one option (text) are required' }
+    await currentId($)
     await update($, decisions, l => [...l.filter(x => !x.outcome), d].slice(-12))
     boardSoon($)
     try {
@@ -429,6 +441,7 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'mcp__ora-ops-panel__resolve_decision' }, async ($, e: any) => {
+    await currentId($)
     const id = String(e.id ?? '')
     const mine = await read($, decisions)
     if (!mine.some(d => d.id === id && !d.outcome)) return { result: `No open decision ${id}.` }

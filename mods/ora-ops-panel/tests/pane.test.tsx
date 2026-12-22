@@ -190,6 +190,20 @@ test('a pin posted after /clear is filed under the new session', async ($, on) =
   expect(pinFile()).toBe('sess-new.json')
 })
 
+test('resuming another session swaps in its pins and mixes neither', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  engine(on, calls, OWN_PIN)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const post = (question: string) => $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question, options: ['Yes'] } as any)
+  await post('A asks?')
+  await $.session.end({ reason: 'resume', sessionId: 'sess-1234567890' } as any)
+  calls.id = 'sess-B'
+  await post('B asks?')
+  const last = JSON.parse(calls.written.filter(w => w.includes('"sessionId"')).at(-1)!)
+  expect(last.sessionId).toBe('sess-B')
+  expect(last.decisions.map((d: any) => d.question)).toEqual(['Still open?', 'B asks?'])
+})
+
 test('pins survive the app stopping a session, come back on resume, and go on /clear', async ($, on) => {
   const calls: Calls = { submitted: [], written: [] }
   engine(on, calls, OWN_PIN)

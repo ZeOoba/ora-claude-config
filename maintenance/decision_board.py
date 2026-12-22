@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "decision_board.html")
 OUT_DIR = os.path.expanduser(os.path.join("~", ".claude", "ora-ops-panel"))
 
-CACHE_VERSION = 3  # change it when extraction changes, so old results are not reused
+CACHE_VERSION = 4  # change it when extraction changes, so old results are not reused
 META_HEAD_BYTES = 65_536
 TAIL_BYTES = 400_000
 DEEP_TAIL_BYTES = 4_000_000
@@ -64,7 +64,7 @@ SETTINGS_COMMANDS = {
 # Automated text that arrives in a user-role record.
 AUTOMATED = re.compile(
     r"^\s*(<(task-notification|side-sessions-event|ci-monitor-event|"
-    r"local-command|scheduled-task|cross-session-message|agent-message|teammate-message)\b|"
+    r"local-command|bash-input|bash-stdout|bash-stderr|scheduled-task|cross-session-message|agent-message|teammate-message)\b|"
     r"\[SYSTEM NOTIFICATION|\[Request interrupted|Another Claude session sent a message|"
     r"Caveat: The messages below|This session is being continued from a previous)",
     re.IGNORECASE)
@@ -151,7 +151,7 @@ def text_questions(text):
 
 
 def _key(question):
-    return re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
+    return re.sub(r"[\W_]+", " ", question.lower()).strip()
 
 
 def extract(entries):
@@ -170,7 +170,8 @@ def extract(entries):
         content = e["message"].get("content")
         if kind == "user":
             for block in probe._blocks(content, "tool_result"):
-                dialogs.pop(block.get("tool_use_id"), None)
+                for d in dialogs.pop(block.get("tool_use_id"), []):
+                    wraps.pop(_key(d["question"]), None)  # the same question, now answered
             if is_human(e):
                 dialogs, wraps, final_text, saw_human = {}, {}, None, True
             continue

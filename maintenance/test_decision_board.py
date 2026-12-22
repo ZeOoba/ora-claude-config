@@ -93,6 +93,15 @@ class Extract(unittest.TestCase):
         self.assertEqual(questions(wrap("Merge?"), human("<command-name>/compact</command-name>")), ["Merge?"])
         self.assertEqual(questions(wrap("Merge?"), command("merge-ready")), [])
 
+    def test_shell_command_is_not_a_reply(self):
+        self.assertEqual(questions(wrap("Merge?"), human("<bash-input>ls</bash-input>")), ["Merge?"])
+
+    def test_answered_dialog_settles_the_same_wrap_up_question_only(self):
+        self.assertEqual(questions(wrap("Merge?"), wrap("Deploy?"), dialog("Merge?"), result("q1")), ["Deploy?"])
+
+    def test_non_latin_questions_stay_distinct(self):
+        self.assertEqual(len(questions(wrap("\u05d0\u05d1?"), wrap("\u05d2\u05d3?"))), 2)
+
     def test_dialog_open_until_its_result(self):
         self.assertEqual(questions(dialog()), ["Which one?"])
         self.assertEqual(questions(dialog(), result("q1")), [])
@@ -104,11 +113,11 @@ class Extract(unittest.TestCase):
         self.assertEqual(questions(says("All finished.")), [])
 
     def test_every_question_in_the_final_message_is_kept(self):
-        text = ("Audit done.\n\n1. Should I list **1700 Suite B**? It is vacant.\n"
+        text = ("Audit done.\n\n1. Should I list **Unit Z**? It is vacant.\n"
                 "2. Which phone number goes on the ads?\n\n> Quoted: is this ours?\n\n"
                 "```\nwhat is x?\n```\nWhy? Files are in [the folder](C:/a?b).")
         self.assertEqual(questions(says(text)),
-                         ["Should I list 1700 Suite B?", "Which phone number goes on the ads?"])
+                         ["Should I list Unit Z?", "Which phone number goes on the ads?"])
 
     def test_closing_offer_without_a_question_mark(self):
         self.assertEqual(questions(says("It is staged. Let me know which route you want.")),

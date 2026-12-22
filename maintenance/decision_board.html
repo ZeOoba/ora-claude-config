@@ -115,6 +115,7 @@ function item(s, d, isHidden) {
   const b = el('button', '', isHidden ? 'Unhide' : 'Hide')
   b.type = 'button'
   b.setAttribute('aria-label', (isHidden ? 'Unhide: ' : 'Hide: ') + d.question)
+  b.dataset.key = 'hide|' + s.id + '|' + keyOf(s, d)
   b.onclick = () => setHidden(keyOf(s, d), !isHidden)
   foot.append(b)
   box.append(foot)
@@ -141,6 +142,7 @@ function draw(force) {
     if (LINK.test(s.link)) {
       const a = el('a', 'open', 'Open')
       a.href = s.link
+      a.dataset.key = 'open|' + s.id
       a.setAttribute('aria-label', 'Open session: ' + s.title)
       top.append(a)
     } else top.append(el('span', 'where', s.surface === 'COWORK' ? 'Find it in Cowork' : 'Terminal session'))
@@ -156,7 +158,7 @@ function draw(force) {
   const sig = JSON.stringify([b.sessions, b.tracker, b.warnings, age > STALE_MS, Math.floor(Date.now() / 60000)])
   if (!force && sig === drawn) return
   drawn = sig
-  const focused = $('sessions').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null
+  const focused = $('sessions').contains(document.activeElement) ? document.activeElement.dataset.key : null
 
   const notices = []
   if (age > STALE_MS) notices.push('Not updating since ' + new Date(b.builtAt).toLocaleString() + ', so newer questions may be missing. The board refreshes while a Claude Code session with the Ops pane is open. If one is open, the board builder is failing: ask Claude to run maintenance/decision_board.py.')
@@ -165,7 +167,7 @@ function draw(force) {
   $('notices').replaceChildren(...notices.map(t => el('p', 'notice', t)))
   $('sessions').replaceChildren(...(cards.length ? cards : [el('p', 'empty', hiddenCount ? 'Nothing else is waiting on you.' : 'Nothing is waiting on you.')]))
   if (focused) {
-    const again = [...$('sessions').querySelectorAll('a, button')].find(n => n.getAttribute('aria-label') === focused)
+    const again = [...$('sessions').querySelectorAll('a, button')].find(n => n.dataset.key === focused)
     if (again) again.focus({ preventScroll: true })
   }
   const t = $('hiddenToggle')
