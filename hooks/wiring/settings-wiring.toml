@@ -81,8 +81,9 @@ script = 'pretooluse-dispatcher.py'
 
 [[row]]
 id = 'pre.dispatcher-bash'
+note = 'Monitor (2026-12-22): runs its `command` in the same Git Bash as Bash, so it takes the whole Bash chain here and appears in no per-tool row. Its `ws` form is scanned by confidentiality-guard.'
 event = 'PreToolUse'
-matcher = 'Bash'
+matcher = 'Bash|Monitor'
 kind = "py"
 script = 'pretooluse-dispatcher.py'
 args = '--chain bash'

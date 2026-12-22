@@ -162,6 +162,7 @@ def expectations(chains):
         "Write": ew | {"inline:sensitive-file-blocker", "workbook-write-guard"},
         "MultiEdit": ew | {"workbook-write-guard"},
         "Bash": bash,
+        "Monitor": bash,  # same Git Bash as Bash (2026-12-22); it may lose no guard Bash has
         "NotebookEdit": {"ora-autonomy-gate", "confidentiality-guard",
                          "config-write-guard", "lint-config-guard",
                          "workbook-write-guard"},

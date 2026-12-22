@@ -96,7 +96,10 @@ DC_START_PROCESS_NAMES = _dc_names("start_process")
 DC_INTERACT_PROCESS_NAMES = _dc_names("interact_with_process")
 
 NATIVE_FILE_TOOLS = frozenset(("Write", "Edit", "MultiEdit"))
-NATIVE_SHELL_TOOLS = frozenset(("Bash", "PowerShell"))
+# Monitor runs its `command` in the same Git Bash as the Bash tool (2026-12-22), so every guard
+# reads it as bash. Its other form, `ws`, carries no command: confidentiality-guard scans that.
+NATIVE_BASH_TOOLS = frozenset(("Bash", "Monitor"))
+NATIVE_SHELL_TOOLS = NATIVE_BASH_TOOLS | {"PowerShell"}
 NOTEBOOK_TOOLS = frozenset(("NotebookEdit",))
 
 
@@ -1222,6 +1225,9 @@ def _build_shapes():
               lambda p, c, o, n: {"notebook_path": p, "new_source": c}),
         Shape("bash", "Bash", "shell",
               lambda p, c, o, n: {"command": 'echo %s > "%s"' % (c, p)}),
+        Shape("monitor", "Monitor", "shell",
+              lambda p, c, o, n: {"command": 'echo %s > "%s"' % (c, p), "description": "d",
+                                  "timeout_ms": 5000}),
     ]
     for i, prefix in enumerate(DC_PREFIXES):
         tag = "" if i == 0 else "-plugin"
