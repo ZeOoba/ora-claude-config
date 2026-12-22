@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Open decisions</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231B2A4A'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23C9A96E'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: light dark;
+    --bg: #F5F3EF; --card: #FFFFFF; --ink: #1B2A4A; --soft: #56617A; --line: #DDD8CE;
+    --gold: #C9A96E; --gold-ink: #6E5220; --gold-bg: #F6EEDF; --warn: #9A3412; --warn-bg: #FDEEE6; }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg: #111826; --card: #1A2436; --ink: #EDEAE3; --soft: #A5AFC2; --line: #2E3A51;
+    --gold-ink: #E5CB9A; --gold-bg: #322C20; --warn: #FDBA8C; --warn-bg: #3B2219; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 "DM Sans", "Segoe UI", system-ui, sans-serif; }
+  main, header { max-width: 1500px; margin: 0 auto; padding: 0 28px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; padding-top: 28px; }
+  h1 { font: 500 34px/1.2 "EB Garamond", Georgia, serif; margin: 0; }
+  h2 { font: 500 23px/1.3 "EB Garamond", Georgia, serif; margin: 38px 0 12px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  #status { color: var(--soft); font-size: 14px; }
+  .notice { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 14px; margin: 16px 0 0; }
+  #sessions { columns: 420px; column-gap: 18px; margin-top: 22px; }
+  .card { break-inside: avoid; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 18px; margin: 0 0 18px; }
+  .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+  a.open { flex: none; background: var(--ink); color: var(--bg); text-decoration: none; border-radius: 7px;
+    padding: 5px 13px; font-size: 14px; font-weight: 500; }
+  a.open:hover { opacity: .86; }
+  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  .where { flex: none; color: var(--soft); font-size: 13px; }
+  .item { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+  .q { font-size: 18px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+  .opts { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 9px 0 0; }
+  .opts li { border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; font-size: 14px; }
+  .opts li.rec { background: var(--gold-bg); border-color: var(--gold); color: var(--gold-ink); font-weight: 500; }
+  .ctx { color: var(--soft); font-size: 14px; margin: 9px 0 0; overflow-wrap: anywhere; }
+  .foot { display: flex; align-items: center; gap: 12px; margin-top: 9px; color: var(--soft); font-size: 13px; }
+  .foot .wait { color: var(--warn); font-weight: 600; }
+  button { font: inherit; color: var(--soft); background: none; border: 0; padding: 2px 4px; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 2px; }
+  button:hover { color: var(--ink); }
+  .foot button { margin-left: auto; }
+  .empty { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 26px; margin-top: 22px; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+  th { font-size: 13px; color: var(--soft); font-weight: 600; }
+  td:nth-child(-n+2) { white-space: nowrap; }
+  footer { color: var(--soft); font-size: 13px; padding: 26px 0 40px; }
+  @media (max-width: 560px) { main, header { padding-left: 14px; padding-right: 14px; } #sessions { columns: auto; } }
+</style>
+</head>
+<body>
+<header><h1 id="heading">Open decisions</h1><span id="status" role="status">Loading…</span></header>
+<main>
+  <div id="notices"></div>
+  <div id="sessions"></div>
+  <button id="hiddenToggle" type="button" hidden></button>
+  <section id="standing" hidden><h2>Standing items from the open-items tracker</h2><div id="tracker"></div></section>
+  <footer>Reads every Claude Code session that is not archived, and Cowork sessions active in the last 30 days. A question leaves the board when you reply in its session or archive it. A pinned one stays until it is settled or dismissed in that session. This page stays on this computer.</footer>
+</main>
+<script>
+'use strict'
+const RELOAD_MS = 10000, STALE_MS = 4 * 60000, HIDE_KEY = 'ora-board-hidden'
+const LINK = /^claude:\/\/claude\.ai\/epitaxy\/local_[0-9a-fA-F-]+$/
+const $ = id => document.getElementById(id)
+let drawn = '', showHidden = false, failed = false
+
+// Text only ever enters the page through textContent.
+function el(tag, cls, text) {
+  const n = document.createElement(tag)
+  if (cls) n.className = cls
+  if (text !== undefined) n.textContent = text
+  return n
+}
+function ago(ms) {
+  if (!ms) return ''
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60000))
+  if (m < 1) return 'just now'
+  if (m < 60) return m + ' min ago'
+  const h = Math.round(m / 60)
+  if (h < 48) return h + (h === 1 ? ' hour ago' : ' hours ago')
+  return Math.round(h / 24) + ' days ago'
+}
+const keyOf = (s, d) => [s.cliId, d.at, d.question].join('|')
+function hiddenKeys() {
+  try { const v = JSON.parse(localStorage.getItem(HIDE_KEY)); return new Set(Array.isArray(v) ? v : []) } catch { return new Set() }
+}
+function setHidden(key, on) {
+  const s = hiddenKeys()
+  on ? s.add(key) : s.delete(key)
+  try { localStorage.setItem(HIDE_KEY, JSON.stringify([...s].slice(-500))) } catch { /* not kept */ }
+  draw(true)
+}
+
+function item(s, d, isHidden) {
+  const box = el('div', 'item')
+  box.append(el('p', 'q', d.question))
+  if (d.options.length) {
+    const ul = el('ul', 'opts')
+    d.options.forEach((o, i) => {
+      const rec = i === 0
+      ul.append(el('li', rec ? 'rec' : '', rec && !/recommended/i.test(o) ? o + ' (recommended)' : o))
+    })
+    box.append(ul)
+  }
+  if (d.context) box.append(el('p', 'ctx', d.context))
+  const foot = el('div', 'foot')
+  if (d.blocked) foot.append(el('span', 'wait', 'Stopped until you answer'))
+  foot.append(el('span', '', ago(d.at)))
+  if (d.source === 'pinned') foot.append(el('span', '', 'Pinned until settled there'))
+  const b = el('button', '', isHidden ? 'Unhide' : 'Hide')
+  b.type = 'button'
+  b.setAttribute('aria-label', (isHidden ? 'Unhide: ' : 'Hide: ') + d.question)
+  b.dataset.key = 'hide|' + s.id + '|' + keyOf(s, d)
+  b.onclick = () => setHidden(keyOf(s, d), !isHidden)
+  foot.append(b)
+  box.append(foot)
+  return box
+}
+
+function draw(force) {
+  const b = window.ORA_BOARD
+  if (!b) { $('status').textContent = failed ? 'The board data could not be read.' : 'Loading…'; return }
+  const hidden = hiddenKeys()
+  let shown = 0, hiddenCount = 0, from = 0
+  const cards = []
+  for (const s of b.sessions) {
+    const items = []
+    for (const d of s.decisions) {
+      const h = hidden.has(keyOf(s, d))
+      h ? hiddenCount++ : shown++
+      if (!h || showHidden) items.push(item(s, d, h))
+    }
+    if (s.decisions.some(d => !hidden.has(keyOf(s, d)))) from++
+    if (!items.length) continue
+    const card = el('article', 'card'), top = el('div', 'top')
+    top.append(el('h3', '', s.title))
+    if (LINK.test(s.link)) {
+      const a = el('a', 'open', 'Open')
+      a.href = s.link
+      a.dataset.key = 'open|' + s.id
+      a.setAttribute('aria-label', 'Open session: ' + s.title)
+      top.append(a)
+    } else top.append(el('span', 'where', s.surface === 'COWORK' ? 'Find it in Cowork' : 'Terminal session'))
+    card.append(top, ...items)
+    cards.push(card)
+  }
+  const age = Date.now() - b.builtAt
+  document.title = (shown ? '(' + shown + ') ' : '') + 'Open decisions'
+  $('heading').textContent = shown === 1 ? '1 open decision' : shown + ' open decisions'
+  $('status').textContent = 'From ' + from + ' of ' + b.openSessions + ' open sessions · updated ' + ago(b.builtAt)
+
+  // Redraw only on change, and put focus back where it was.
+  const sig = JSON.stringify([b.sessions, b.tracker, b.warnings, age > STALE_MS, Math.floor(Date.now() / 60000)])
+  if (!force && sig === drawn) return
+  drawn = sig
+  const focused = $('sessions').contains(document.activeElement) ? document.activeElement.dataset.key : null
+
+  const notices = []
+  if (age > STALE_MS) notices.push('Not updating since ' + new Date(b.builtAt).toLocaleString() + ', so newer questions may be missing. The board refreshes while a Claude Code session with the Ops pane is open. If one is open, the board builder is failing: ask Claude to run maintenance/decision_board.py.')
+  notices.push(...b.warnings)
+  if (b.tracker.error) notices.push('Open-items tracker: ' + b.tracker.error + '.')
+  $('notices').replaceChildren(...notices.map(t => el('p', 'notice', t)))
+  $('sessions').replaceChildren(...(cards.length ? cards : [el('p', 'empty', hiddenCount ? 'Nothing else is waiting on you.' : 'Nothing is waiting on you.')]))
+  if (focused) {
+    const again = [...$('sessions').querySelectorAll('a, button')].find(n => n.dataset.key === focused)
+    if (again) again.focus({ preventScroll: true })
+  }
+  const t = $('hiddenToggle')
+  t.hidden = !hiddenCount
+  t.textContent = showHidden ? 'Stop showing hidden decisions' : 'Show ' + hiddenCount + ' hidden'
+  t.onclick = () => { showHidden = !showHidden; draw(true) }
+
+  $('standing').hidden = !b.tracker.items.length
+  const table = el('table'), head = el('tr')
+  for (const h of ['Item', 'Opened', 'What it is', 'What it asks']) { const c = el('th', '', h); c.scope = 'col'; head.append(c) }
+  table.append(head)
+  for (const i of b.tracker.items) {
+    const r = el('tr')
+    r.append(el('td', '', i.oi), el('td', '', i.opened), el('td', '', i.title), el('td', '', i.ask))
+    table.append(r)
+  }
+  $('tracker').replaceChildren(table)
+}
+
+// A page opened from disk cannot fetch(), but it can load a script again.
+function load() {
+  const s = document.createElement('script')
+  s.src = 'board-data.js?t=' + Date.now()
+  s.onload = () => { failed = false; s.remove(); draw() }
+  s.onerror = () => { failed = true; s.remove(); draw() }
+  document.head.append(s)
+}
+load()
+setInterval(load, RELOAD_MS)
+</script>
+</body>
+</html>

@@ -28,7 +28,7 @@ export type Decision = {
   outcome?: string
 }
 
-/** Another session's open decisions, read from its file. */
+/** Another session's open decisions, read from the board. */
 export type PeerDecisions = {
   sessionId: string
   label: string
