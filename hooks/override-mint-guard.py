@@ -39,8 +39,8 @@ store roots, or edit local_*.json, and so reclassify itself. So in a SCHEDULED s
 (same rule as mcp-delete-guard.py: SCHEDULED, or UNKNOWN under a claude-desktop
 entrypoint) this guard also exits 2 when (i) a Write/Edit/MultiEdit path (NotebookEdit once Task 7 wires it)
 contains 'claude-code-sessions' (case-insensitive, either slash style), or (ii) a Bash
-command text contains 'claude-code-sessions', 'ORA_SESSION_STORE_DIRS' or
-'CLAUDE_CODE_ENTRYPOINT'. Interactive sessions are never affected. This is
+command text contains 'claude-code-sessions', 'ORA_SESSION_STORE_DIRS',
+'CLAUDE_CODE_ENTRYPOINT' or 'CLAUDE_CODE_HOST_SESSION_ID'. Interactive sessions are never affected. This is
 detective-light: obfuscated names (env-var expansion, string concatenation, globbing)
 evade a text match. session_kind's own fail-closed Desktop rule is the backstop.
 
@@ -83,7 +83,8 @@ def names_override_path(text, cwd=None):
 
 
 _SESSION_STORE_MARKERS = ("claude-code-sessions",)
-_BASH_ONLY_MARKERS = ("ora_session_store_dirs", "claude_code_entrypoint")
+_BASH_ONLY_MARKERS = ("ora_session_store_dirs", "claude_code_entrypoint",
+                      "claude_code_host_session_id")
 
 
 def names_session_store(text, bash=False):
@@ -140,7 +141,8 @@ def _main():
     sys.stderr.write(
         "BLOCKED (override-mint-guard): this %s call writes or names an override-token path "
         "(hooks/sessions/<id>/overrides/) or the Desktop session store "
-        "(claude-code-sessions, ORA_SESSION_STORE_DIRS, CLAUDE_CODE_ENTRYPOINT) in a "
+        "(claude-code-sessions, ORA_SESSION_STORE_DIRS, CLAUDE_CODE_ENTRYPOINT, "
+        "CLAUDE_CODE_HOST_SESSION_ID) in a "
         "scheduled/headless session (%s). Override "
         "tokens stand in for Gabriel's in-turn yes and may be created only in a live "
         "session. Stop and report what needed approval.\n" % (tool_name, evidence))
