@@ -3,6 +3,7 @@
 Run: python test-override-mint-guard.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
+import concurrent.futures
 import json
 import os
 import subprocess
@@ -272,14 +273,28 @@ def test_mcp_file_and_shell_writers():
             (server + " edit_file token through ..", tool, {"path": dotdot, "edits": edits}, None),
             (server + " edit_file session store", tool, {"path": BS(store), "edits": edits}, None),
         ]
-    for i, (name, tool, inp, cwd) in enumerate(blocked, 1):
-        rc, err = run(env, tool, inp, SESSION_S, cwd=cwd)
+    # Each case is two independent hook processes: four at a time keeps the suite short.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        sched = [pool.submit(run, env, t, i, SESSION_S, cwd=c) for _n, t, i, c in blocked]
+        live = [pool.submit(run, env_i, t, i, SESSION_A, cwd=c) for _n, t, i, c in blocked]
+    for i, (name, _tool, _inp, _cwd) in enumerate(blocked, 1):
+        rc, err = sched[i - 1].result()
         check("W%d %s blocked when scheduled" % (i, name),
               rc == 2 and "override-mint-guard" in err, "rc=%s %s" % (rc, err[-160:]))
         check("W%d %s allowed when interactive" % (i, name),
-              run(env_i, tool, inp, SESSION_A, cwd=cwd)[0] == 0)
+              live[i - 1].result()[0] == 0)
     check("WB Bash token through .. blocked when scheduled",
           run(env, "Bash", {"command": "echo x > " + dotdot}, SESSION_S)[0] == 2)
+    deep = "/".join("d%d" % i for i in range(40)) + "/.." * 40
+    for label, seg in (("space", "x y/.."), ("equals", "a=b/.."), ("quotes", "'x'/.."),
+                       ("40 levels", deep)):
+        cmd = 'Set-Content -LiteralPath "C:/Users/Owner/.claude/hooks/%s/sessions/%s/overrides/a" x'
+        check("WB .. after a folder name with %s blocked when scheduled" % label,
+              run(env, "mcp__Windows-MCP__PowerShell", {"command": cmd % (seg, SESSION_S)},
+                  SESSION_S)[0] == 2)
+    check("WB unrelated .. command allowed when scheduled",
+          run(env, "Bash", {"command": "cd a/../b && ls ../hooks/sessions && cat c/../d.md"},
+              SESSION_S)[0] == 0)
     check("WC .. after the token path does not hide it",
           run(env, "Bash", {"command": "echo x > %s; ls a/../../../../../../.." % tok},
               SESSION_S)[0] == 2)

@@ -27,11 +27,13 @@ hit is 'hooks/sessions' followed later by 'overrides' or the 8.3 alias 'overri~'
 persistent `cd` made in an earlier call).
 
 HONEST LIMITS: a path split across `cd` / Join-Path, or a copy/move of a prepared directory
-onto hooks/sessions/<id> (no 'overrides' in the destination), is not matched. Shell matching is on pre-expansion text (a variable holding the path evades
-it), the limit config-write-guard.py states for its own Bash layer. Directory junction/
+onto hooks/sessions/<id> (no 'overrides' in the destination), is not matched; nor is a name
+broken up by quotes (hooks/'sessions'/...). Shell matching is on pre-expansion text (a
+variable holding the path evades it), the limit config-write-guard.py states for its own Bash layer. Directory junction/
 symlink aliasing of hooks/sessions or an overrides dir cannot be detected from text and
-evades it. The backstop is the consumption side: mcp-delete-guard.py
-never spends a token in a scheduled session, whoever wrote it.
+evades it. The only backstop on the consumption side is mcp-delete-guard.py,
+which never spends an MCP-delete token in a scheduled session, whoever wrote it. The other
+tiers' consumers do not check the session kind: for them this guard is the only control.
 
 SCOPE EXTENSION (R-06 Task 3 review). lib/session_kind.py documents residual (c): a
 scheduled session with a shell could move/hide/rename its own session record dir, forge
@@ -63,17 +65,18 @@ def _norm(text):
     return t
 
 
-_PARENT_RE = re.compile(r"(?<![^/\s\"'=>])(?!\.\./)[^/\s\"'=>]+/\.\./")
-
-
 def _collapse_dotdot(t):
-    """'a/x/../b' -> 'a/b'. Bounded passes: each one removes the innermost level."""
-    for _ in range(32):
-        new = _PARENT_RE.sub("", t)
-        if new == t:
-            break
-        t = new
-    return t
+    """'a/x/../b' -> 'a/b' at any depth. Splits on '/' only, so a folder name may hold spaces
+    or quotes; in a command line it can also drop earlier text, so callers match `t` too."""
+    if "/.." not in t:
+        return t
+    out = []
+    for seg in t.split("/"):
+        if seg == ".." and out and out[-1] not in ("", ".."):
+            out.pop()
+        else:
+            out.append(seg)
+    return "/".join(out)
 
 
 def _has_overrides_token(t):
