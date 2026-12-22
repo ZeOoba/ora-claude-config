@@ -22,12 +22,21 @@ const PYTHON = `${HOME}/AppData/Local/Programs/Python/Python313/python.exe`
 const FLEET_SCRIPT = `${HOME}/.claude/maintenance/fleet-status.py`
 const TRACKER = `${HOME}/.claude/projects/C--Users-Owner-OneDrive---Oxford-Capital-Partners/memory/open-items-tracker.md`
 // One file per session, each written only by its own session (single writer).
-const DECISION_DIR = `${HOME}/.claude/ora-ops-panel/decisions`
+const OUT_DIR = `${HOME}/.claude/ora-ops-panel`
+const DECISION_DIR = `${OUT_DIR}/decisions`
+// The one board of every session's open decisions. The builder reads session transcripts and
+// the pin files, and writes board.json (read here) and board.html (the page Gabriel keeps open).
+const BOARD_SCRIPT = `${HOME}/.claude/maintenance/decision_board.py`
+const BOARD_JSON = `${OUT_DIR}/board.json`
+const BOARD_PAGE = `${OUT_DIR}/board.html`
 
 const FLEET_EVERY_MS = 10 * 60_000
 const TRACKER_EVERY_MS = 15 * 60_000
-const PEERS_EVERY_MS = 60_000
-const PEER_MAX_AGE_MS = 3 * 24 * 3600_000
+// Every open session ticks, but the first to find the board older than this builds it for all.
+const BOARD_EVERY_MS = 60_000
+const BOARD_FRESH_MS = 50_000
+// A question reaches the transcript a moment after its event fires.
+const FLUSH_MS = 2_000
 
 // Change a tag when that value's fields change: it declines what an earlier
 // version stored, which outlives a reload.
@@ -199,33 +208,66 @@ async function refreshTracker($: any) {
     snap = { items: [], error: `tracker unreadable: ${String((err as Error)?.message ?? err).slice(0, 120)}`, fetchedAt: Date.now() }
   }
   await update($, tracker, () => snap)
+  // For the board page: parseTracker stays the only reader of the tracker's format.
+  await $.fs.write(`${OUT_DIR}/tracker.json`, JSON.stringify(snap)).catch(() => {})
 }
 
-async function refreshPeers($: any) {
-  let out: PeerDecisions[] = []
-  try {
-    if (!(await $.fs.exists(DECISION_DIR))) return update($, peers, () => [])
-    const entries = await $.fs.list(DECISION_DIR)
-    for (const f of entries) {
-      if (f.kind !== 'file' || !f.name.endsWith('.json')) continue
-      if (f.name === `${sessionId}.json`) continue
-      if (Date.now() - f.mtimeMs > PEER_MAX_AGE_MS) continue
-      try {
-        const j = JSON.parse(await $.fs.read(`${DECISION_DIR}/${f.name}`))
-        // Peer files are untrusted input: validate every field before it reaches the pane.
-        const raw = Array.isArray(j?.decisions) ? j.decisions : []
-        const open = raw.map(validDecision).filter((d: Decision | null): d is Decision => !!d && !d.outcome)
-        const sid = typeof j?.sessionId === 'string' ? j.sessionId : f.name.replace(/\.json$/, '')
-        const label = clip(oneLine(typeof j?.label === 'string' ? j.label : sid.slice(0, 8)), 60)
-        if (open.length) out.push({ sessionId: sid, label, decisions: open })
-      } catch {
-        /* a peer mid-write: next poll reads it */
-      }
-    }
-  } catch {
-    out = []
+/** Other sessions' open decisions, from board.json. */
+export function peersFromBoard(board: any, ownId: string): PeerDecisions[] {
+  const out: PeerDecisions[] = []
+  for (const s of Array.isArray(board?.sessions) ? board.sessions : []) {
+    if (!s || s.cliId === ownId) continue
+    const found = (Array.isArray(s.decisions) ? s.decisions : [])
+      .map((d: any, i: number) => validPeer(d, `b${i}`))
+      .filter((d: Decision | null): d is Decision => !!d)
+    if (found.length)
+      out.push({ sessionId: String(s.cliId ?? ''), label: clip(oneLine(String(s.title ?? 'session')), 60), decisions: found })
   }
-  await update($, peers, () => out)
+  return out
+}
+
+/** Peers are shown, never pressed, so unlike a pin they may have no options (a question asked in text). */
+function validPeer(d: any, id: string): Decision | null {
+  if (typeof d?.question !== 'string' || !oneLine(d.question)) return null
+  const full = validDecision({ ...d, id, postedAt: d.at, options: Array.isArray(d.options) && d.options.length ? d.options : ['-'] })
+  return full && { ...full, options: full.options.filter(o => o !== '-') }
+}
+
+let building = false
+
+/** Rebuilds the board unless another session just did; `now` rebuilds regardless. */
+async function refreshBoard($: any, now = false) {
+  if (!building) {
+    building = true
+    try {
+      const age = now ? Infinity : Date.now() - (await $.fs.stat(BOARD_JSON)).mtimeMs
+      if (age > BOARD_FRESH_MS) await runBuilder($, now)
+    } catch {
+      // No board yet.
+      await runBuilder($, now)
+    } finally {
+      building = false
+    }
+  }
+  try {
+    const board = JSON.parse(await $.fs.read(BOARD_JSON))
+    await update($, peers, () => peersFromBoard(board, sessionId))
+  } catch {
+    /* mid-write or not built: the next tick reads it */
+  }
+}
+
+async function runBuilder($: any, now: boolean) {
+  const argv = [PYTHON, BOARD_SCRIPT, ...(now ? [] : ['--if-older', String(BOARD_FRESH_MS / 1000)])]
+  await $.process.run(argv, { timeoutMs: 170_000 }).catch(() => {})
+}
+
+const boardSoon = ($: any) => void $.clock.after(FLUSH_MS, () => void refreshBoard($, true))
+
+async function openBoard($: any) {
+  await refreshBoard($)
+  // explorer.exe opens a file in its default app and always exits 1, so its code says nothing.
+  await $.process.run(['C:/Windows/explorer.exe', BOARD_PAGE.replace(/\//g, '\\')], { timeoutMs: 15_000 }).catch(() => {})
 }
 
 async function answer($: any, id: string, choice: string) {
@@ -235,6 +277,7 @@ async function answer($: any, id: string, choice: string) {
   if (choice !== 'dismissed' && !d.options.includes(choice)) return
   await update($, decisions, l => l.map(x => (x.id === id ? { ...x, outcome: choice } : x)))
   await persistOwn($).catch(() => {})
+  boardSoon($)
   if (choice !== 'dismissed') await $.prompt.submit({ text: decisionPrompt(d, choice), asUser: true })
 }
 
@@ -248,7 +291,15 @@ export const register: Register = on => {
     const cwd = e.cwd.replace(/\\/g, '/').replace(/\/+$/, '')
     label = `${cwd.split('/').pop() || cwd} · ${sessionId.slice(0, 8)}`
 
+    // A resumed session gets back the pins it had not settled.
+    if ((await read($, decisions)).length === 0 && (await $.fs.exists(ownFile()).catch(() => false))) {
+      const kept = await $.fs.read(ownFile()).then((t: string) => JSON.parse(t).decisions).catch(() => [])
+      const open = (Array.isArray(kept) ? kept : []).map(validDecision).filter((d): d is Decision => !!d && !d.outcome)
+      if (open.length) await update($, decisions, () => open)
+    }
+
     await $.command.register({ name: 'ops', description: 'Open the Ops pane: fleet health and open decisions' })
+    await $.command.register({ name: 'board', description: 'Open the board of every open decision across all sessions' })
     await $.tool.register({
       name: 'post_decision',
       description:
@@ -278,10 +329,10 @@ export const register: Register = on => {
     void $.ui.open({ id: PANE, title: TITLE })
     void refreshFleet($)
     void refreshTracker($)
-    void refreshPeers($)
+    void refreshBoard($)
     $.clock.every(FLEET_EVERY_MS, () => refreshFleet($))
     $.clock.every(TRACKER_EVERY_MS, () => refreshTracker($))
-    $.clock.every(PEERS_EVERY_MS, () => refreshPeers($))
+    $.clock.every(BOARD_EVERY_MS, () => refreshBoard($))
     } catch {
       /* the pane is optional; the session is not */
     }
@@ -289,8 +340,9 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
-    // Leave no stale asks for other sessions' panes once this one ends.
-    if (sessionId) {
+    // The app stops idle sessions, and a stopped session's question is still open: its pins stay
+    // on the board until answered, dismissed or archived. Only /clear abandons them.
+    if (sessionId && e.reason === 'clear') {
       await update($, decisions, l => l.map(d => (d.outcome ? d : { ...d, outcome: 'session ended' })))
       await persistOwn($).catch(() => {})
     }
@@ -301,8 +353,33 @@ export const register: Register = on => {
     await $.ui.open({ id: PANE, title: TITLE })
     void refreshFleet($)
     void refreshTracker($)
-    void refreshPeers($)
+    void refreshBoard($, true)
     return { text: 'Ops pane opened and refreshing.' }
+  })
+
+  on('command.run', { command: 'board' }, async $ => {
+    await openBoard($)
+    return { text: `Decision board opened in your browser: ${BOARD_PAGE}` }
+  })
+
+  // ------------------------------------------------------------ board triggers
+  // Each only asks for a rebuild; what is open is decided by the builder, from the transcripts.
+
+  on('turn.complete', async ($, e, next) => {
+    boardSoon($)
+    return next(e)
+  })
+
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    boardSoon($)
+    const answered = await next(e)
+    boardSoon($)
+    return answered
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    boardSoon($)
+    return next(e)
   })
 
   // ------------------------------------------------------------ tools
@@ -317,6 +394,7 @@ export const register: Register = on => {
     })
     if (!d) return { deny: 'question (text) and at least one option (text) are required' }
     await update($, decisions, l => [...l.filter(x => !x.outcome), d].slice(-12))
+    boardSoon($)
     try {
       await persistOwn($)
     } catch (err) {
@@ -332,6 +410,7 @@ export const register: Register = on => {
     if (!mine.some(d => d.id === id && !d.outcome)) return { result: `No open decision ${id}.` }
     await update($, decisions, l => l.map(d => (d.id === id ? { ...d, outcome: String(e.outcome ?? 'resolved') } : d)))
     await persistOwn($)
+    boardSoon($)
     return { result: `Cleared ${id} from the Ops pane.` }
   })
 
@@ -364,7 +443,7 @@ export const register: Register = on => {
             ))}
             <Button key={`${d.id}-x`} label="Dismiss" plain onPress={() => answer($, d.id, 'dismissed')} />
           </Box>
-        ) : (
+        ) : d.options.length === 0 ? null : (
           <Text dimColor>{d.options.map((o, i) => (i === 0 ? `${o} (Rec)` : o)).join(' · ')}</Text>
         )}
       </Box>
@@ -377,7 +456,7 @@ export const register: Register = on => {
         {/* ---- fleet */}
         <Box flexDirection="row" justifyContent="space-between">
           <Text bold>FLEET</Text>
-          <Button key="refresh" label={isBusy ? 'Refreshing…' : 'Refresh'} plain onPress={() => { void refreshFleet($); void refreshTracker($); void refreshPeers($) }} />
+          <Button key="refresh" label={isBusy ? 'Refreshing…' : 'Refresh'} plain onPress={() => { void refreshFleet($); void refreshTracker($); void refreshBoard($, true) }} />
         </Box>
         {!f ? (
           <Text dimColor>Running fleet-status.py…</Text>
@@ -401,11 +480,12 @@ export const register: Register = on => {
         {mine.length === 0 ? <Text dimColor>Nothing pending from this session.</Text> : mine.map(d => decisionBlock(d, true))}
 
         {/* ---- other sessions */}
-        <Box marginTop={1}>
+        <Box marginTop={1} flexDirection="row" justifyContent="space-between">
           <Text bold>{`OTHER SESSIONS (${peerCount})`}</Text>
+          <Button key="board" label="Open board" plain onPress={() => void openBoard($)} />
         </Box>
         {peerCount === 0 ? (
-          <Text dimColor>No other session has a decision pinned.</Text>
+          <Text dimColor>No other session is waiting on you.</Text>
         ) : (
           others.map(p => (
             <Box key={p.sessionId} flexDirection="column">
