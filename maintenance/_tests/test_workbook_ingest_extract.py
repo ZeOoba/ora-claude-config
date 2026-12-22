@@ -136,10 +136,31 @@ class ExtractTests(unittest.TestCase):
                  ["T1_value_vs_home", "T2_total_debt", "T3_ltv"])):
             self.assertEqual(self.failed_with(labels=labels)[0], want, labels)
 
+    def test_duplicated_label_fails_even_when_one_copy_is_right(self):
+        # Review: the last readable copy used to win, hiding an unreadable or wrong tile.
+        for label, column, bad, want in (
+                ("PORTFOLIO VALUE", 2, "#REF!", ["T1_value_vs_home"]),
+                ("EXTERNAL DEBT", 4, "#REF!", ["T2_total_debt"]),
+                ("LOAN-TO-VALUE", 7, 0.9, ["T3_ltv"])):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "m.xlsx")
+                build(path)
+                wb = openpyxl.load_workbook(path)
+                home = wb["00_Home"]
+                home.cell(1, 9, label)
+                home.cell(2, 9, home.cell(2, column).value)  # the right value, in a second copy
+                home.cell(3, 9, NOTE)
+                home.cell(2, column, bad)
+                wb.save(path)
+                rc, out, res = run(path)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(res["failed_tie_outs"], want, label)
+
     def test_missing_or_reworded_internal_note_fails_not_skipped(self):
         for note in (None, "", 500000.0, "\u2192 plus $0.5M internal / intercompany",
                      "\u2192 plus $500,000 internal and external",
-                     "\u2192 less $500,000 internal / intercompany"):
+                     "\u2192 less $500,000 internal / intercompany",
+                     "\u2192 plus $5,00,000 internal / intercompany"):
             failed, ties = self.failed_with(note=note)
             self.assertEqual(failed, ["T2_total_debt"], note)
             self.assertIsNone(ties["T2_total_debt"]["home_internal"], note)

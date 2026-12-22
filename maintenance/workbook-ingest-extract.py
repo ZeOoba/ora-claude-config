@@ -68,22 +68,24 @@ def col(row, prefix):
 
 HOME_LABELS = ("PORTFOLIO VALUE", "EXTERNAL DEBT", "LOAN-TO-VALUE")
 # The note two rows under EXTERNAL DEBT, e.g. "-> plus $1,234 internal / intercompany".
-INTERNAL_NOTE = re.compile(r"(?:\u2192\s*)?plus \$([\d,]+)(\.\d{1,2})? internal / intercompany")
+INTERNAL_NOTE = re.compile(r"(?:\u2192\s*)?plus \$(\d{1,3}(?:,\d{3})*)(\.\d{1,2})? internal / intercompany")
 
 
 def home_cells(rows):
     """{label: value} for 00_Home's headline strip: the row holding the PORTFOLIO VALUE label,
     values on the next row, notes on the one after. Labels must match exactly (case and spacing
-    aside): a renamed tile is left out, so its tie-out fails instead of comparing something else."""
+    aside): a renamed or duplicated tile is left out, so its tie-out fails instead of comparing
+    something else."""
     out = {}
     for i, row in enumerate(rows[:-1]):
         labels = [(j, " ".join(str(c).upper().split())) for j, c in enumerate(row) if c is not None]
         if not any(t == "PORTFOLIO VALUE" for _, t in labels):
             continue
+        names = [t for _, t in labels]
         nxt = rows[i + 1]
         note_row = rows[i + 2] if i + 2 < len(rows) else ()
         for j, t in labels:
-            if t not in HOME_LABELS:
+            if t not in HOME_LABELS or names.count(t) > 1:
                 continue
             if j < len(nxt) and isinstance(nxt[j], (int, float)) and not isinstance(nxt[j], bool):
                 out[t] = float(nxt[j])
