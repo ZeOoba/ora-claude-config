@@ -184,6 +184,10 @@ class ExtractTests(unittest.TestCase):
                 ("blank", lambda ws: ws.cell(2, 3).__setattr__("value", None)),
                 ("renamed", lambda ws: ws.cell(2, 1, "Portfolio LTV")),
                 ("net wording", lambda ws: ws.cell(2, 1, "Portfolio Aggregate LTV (Net External)")),
+                ("threshold", lambda ws: ws.cell(2, 1, GOVERNOR.replace("40%", "65%"))),
+                ("denominator", lambda ws: ws.cell(2, 1, GOVERNOR.replace("Total Portfolio", "Encumbered"))),
+                ("numerator", lambda ws: ws.cell(2, 1, GOVERNOR.replace("Debt ", "Debt less Lender "))),
+                ("no test name", lambda ws: ws.cell(2, 1, GOVERNOR.replace("Governor Test ", ""))),
                 ("row gone", lambda ws: ws.delete_rows(2)),
                 ("duplicated", lambda ws: ws.append([GOVERNOR, 3000000.0, 1.0 / 3.0]))):
             self.assertEqual(outcome(change)[0], ["T3_ltv"], name)

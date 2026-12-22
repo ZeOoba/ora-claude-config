@@ -99,14 +99,16 @@ def home_cells(rows):
     return out
 
 
+# The whole label, so a changed threshold or definition fails rather than passing unnoticed.
+GOVERNOR_LABEL = ("PORTFOLIO AGGREGATE LTV \u2014 40% GOVERNOR TEST "
+                  "(GROSS BORROWER DEBT \u00f7 TOTAL PORTFOLIO VALUE)")
+
+
 def summary_gross_ltv(rows):
-    """External Loans Summary's gross-LTV governor cell (column C of the one row labelled for
-    it). None if that row is missing, reworded, duplicated or not a number, so T3 fails."""
-    hits = []
-    for row in rows:
-        label = " ".join(str(row[0]).upper().split()) if row and row[0] is not None else ""
-        if label.startswith("PORTFOLIO AGGREGATE LTV") and "(GROSS BORROWER DEBT" in label:
-            hits.append(row)
+    """External Loans Summary's gross-LTV governor cell (column C of the one row carrying
+    GOVERNOR_LABEL). None if that row is missing, reworded, duplicated or not a number."""
+    hits = [row for row in rows
+            if row and " ".join(str(row[0]).upper().split()) == GOVERNOR_LABEL]
     v = hits[0][2] if len(hits) == 1 and len(hits[0]) > 2 else None
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
