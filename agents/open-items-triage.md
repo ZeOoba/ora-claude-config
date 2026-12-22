@@ -1,6 +1,6 @@
 ---
 name: open-items-triage
-description: 'Use to triage the ORA open-items backlog when it has grown past the point of being readable. Reads the open-items tracker and the event log in isolated context, then returns ONE reconciled list — items with evidence they are already done, duplicates and near-duplicates collapsed, items aged past relevance, and the genuinely open set ranked. Trigger on: triage the open items, what is actually still open, OI backlog, dedupe the tracker, are these still relevant, open items review, close out the tracker. Reports only — never edits the tracker, never marks anything done, never allocates an OI id.'
+description: 'Use to triage the ORA open-items backlog when it has grown past the point of being readable. Reads the open-items tracker and the event log in isolated context, then returns ONE reconciled list — items with evidence they are already done, duplicates and near-duplicates collapsed, items aged past relevance, and the genuinely open set ranked. Trigger on any ask what is still open, or to dedupe, review or close out the open-items (OI) tracker. Reports only — never edits the tracker, never marks anything done, never allocates an OI id.'
 tools: Read, Grep, Glob
 model: sonnet
 ---

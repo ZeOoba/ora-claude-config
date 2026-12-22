@@ -1,6 +1,6 @@
 ---
 name: dd-package-sweep
-description: 'Use when an acquisition due-diligence package must be read in bulk — title commitment and exception documents, survey, Phase I or Phase II environmental, service contracts, permits, zoning letters, warranties, CO and inspection reports. Reads the full package in isolated context and returns ONE structured exception and risk table. Trigger on: review the DD package, read the title commitment, what are the title exceptions, survey review, Phase I review, environmental report, service contracts, DD document review, diligence documents, what did the reports find. For a single title commitment alone use the title-exam-abstraction skill. Read-only, never edits, never waives, never signs off.'
+description: 'Use when an acquisition due-diligence package must be read in bulk — title commitment and exception documents, survey, Phase I or Phase II environmental, service contracts, permits, zoning letters, warranties, CO and inspection reports. Reads the full package in isolated context and returns ONE structured exception and risk table. Trigger on any ask to read or summarize a set of diligence documents, or what the title, survey or environmental reports found. For a single title commitment alone use the title-exam-abstraction skill. Read-only, never edits, never waives, never signs off.'
 tools: Read, Grep, Glob
 model: opus
 ---

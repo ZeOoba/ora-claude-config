@@ -1,6 +1,6 @@
 ---
 name: estoppel-reconciler
-description: 'Use PROACTIVELY when tenant estoppel certificates come back during acquisition due diligence. Independently reconciles every returned estoppel against the lease abstracts, the rent roll and the seller rep schedule, and flags each discrepancy while the DD objection window is still open. Trigger on: estoppels came back, reconcile the estoppels, check the returned estoppels, tenant certified something different, estoppel discrepancies, do the estoppels match the rent roll, tenant exceptions. Distinct from estoppel-request-generation, which drafts the outgoing forms. Read-only, never edits, never negotiates, never sends.'
+description: 'Use PROACTIVELY when tenant estoppel certificates come back during acquisition due diligence. Independently reconciles every returned estoppel against the lease abstracts, the rent roll and the seller rep schedule, and flags each discrepancy while the DD objection window is still open. Trigger when estoppels come back, or on any ask whether they match the leases or rent roll. Distinct from estoppel-request-generation, which drafts the outgoing forms. Read-only, never edits, never negotiates, never sends.'
 tools: Read, Grep, Glob
 model: opus
 ---

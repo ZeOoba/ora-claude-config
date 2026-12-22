@@ -1,6 +1,6 @@
 ---
 name: underwriting-checker
-description: Use PROACTIVELY after any underwriting model or IC memo is produced, before it goes to Eric or the Investment Committee. Independently re-verifies DSCR, LTV, NOI build, replacement-cost analysis, and NNN rent assumptions from the source data, with no knowledge of how the model was built. Reports discrepancies only. Trigger on check the model, verify the underwrite, QC the IC memo, re-check DSCR / LTV / NOI, is the model right. Not for portfolio or operating reports tied to the Master Workbook (report-tie-out-checker), lease abstracts (lease-abstract-verifier) or market citations (research-citation-verifier). Read-only; never edits.
+description: Use PROACTIVELY after any underwriting model or IC memo is produced, before it goes to Eric or the Investment Committee. Independently re-verifies DSCR, LTV, NOI build, replacement-cost analysis, and NNN rent assumptions from the source data, with no knowledge of how the model was built. Reports discrepancies only. Trigger on any ask to check or QC an underwriting model or IC memo, including DSCR, LTV or NOI. Not for portfolio or operating reports tied to the Master Workbook (report-tie-out-checker), lease abstracts (lease-abstract-verifier) or market citations (research-citation-verifier). Read-only; never edits.
 tools: Read, Grep, Glob, mcp__excel__get_workbook_metadata, mcp__excel__read_data_from_excel
 model: opus
 ---
