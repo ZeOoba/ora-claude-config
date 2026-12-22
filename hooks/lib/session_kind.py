@@ -40,6 +40,7 @@ VERDICT (classify), in order:
      older scheduled duplicate can sit in ANY unscanned file, and mtime is attacker-
      controlled, so no "covered every file newer than the match / inside the freshness
      window" rule proves that nothing unscanned could change the verdict (K23, T1-backdate).
+     One exception, which rests on identity and not on mtime: HOST RECORD below.
   5. CLOSED and a FRESH file carrying b"scheduledTaskId" that is not valid UTF-8 (its
      owner cannot be read) -> SCHEDULED.
   6. A FRESH (mtime within RECENT_SECONDS) cleanly parsed record for this session without
@@ -81,6 +82,28 @@ An interactive verdict needs a complete pass: one open and one 16 KB read per fi
 full read + parse normally only for this session's own record(s). BUDGET_SECONDS stays
 12 s as the inner SOFT budget (the dispatcher's per-guard timeout is 60 s; classify runs
 only on delete-shaped MCP calls and on override/session-store path hits).
+
+HOST RECORD (2026-12-22). The full pass costs one open() per record, so a growing store
+outran even the parallel readers when Defender's cache was cold (2201 records, 1744 of them
+inspected in two attempts: an attended session's approved mint was refused). The Desktop app
+starts each session with CLAUDE_CODE_HOST_SESSION_ID = "local_<id>", the name of that
+session's own record file (live 2026-12-22: all 2204 records are named after their
+sessionId, no name and no cliSessionId occurs twice). So scan() still lists every store
+directory, then judges the file(s) of that name BEFORE the others:
+  - one carries scheduled evidence for this session -> SCHEDULED;
+  - every one lies under a claude-code-sessions directory (the store the variable refers to,
+    and the one whose name override-mint-guard refuses in a scheduled session's calls; a
+    text match, see its HONEST LIMITS) and is a fresh,
+    cleanly parsed record whose cliSessionId IS this session_id, without scheduledTaskId,
+    and every directory was listed inside the budget -> the scan is complete, no other
+    record is opened;
+  - anything else (unset or malformed id, no such file, another session's record, stale,
+    damaged, unreadable) proves nothing: the full pass runs and decides as before.
+The variable only chooses which record is read first; it never vouches for a session_id by
+itself. What the shortcut gives up: scheduled evidence for this session in a file of ANOTHER
+name (rules 1 and 5) is not looked for, and an unreadable record of another name no longer
+fails the scan. No such duplicate exists in the live store. How a scheduled session could
+abuse that: residual (c) below.
 
 PARALLEL READ (OI-396, 2026-11-05). The cost of that pass is the open() itself, not the
 bytes: Microsoft Defender's on-access scan runs inside CreateFile whenever a record is
@@ -130,7 +153,8 @@ RESIDUAL OF THE PREFIX SCAN. A record is attributed to a session by what its fir
 say. A session that rewrites its OWN real record (pushes cliSessionId past 16 KB behind a
 decoy '"cliSessionId"' of another session, renames keys, adds a later duplicate
 cliSessionId key, which json.loads would let win) is residual class (a) below, defended
-only by the mint-guard. Forged EXTRA records can still only push toward SCHEDULED.
+only by the mint-guard. Forged EXTRA records can only push toward SCHEDULED,
+except through residual (c).
 
 BOUNDED DISCOVERY. store_dirs() does not call discover_store() (unbounded recursive glob;
 a directory-junction loop made classify() hang past the hook timeout). It walks each
@@ -152,7 +176,16 @@ _SESSION_STORE_MARKERS currently lists ONLY "claude-code-sessions"; adding
 "local-agent-mode-sessions" there is a separate follow-up (Cowork/LAMS sessions appear
 not to run host hooks, so the marker gap is not known to be reachable). (b) Another
 session's scheduled record that is corrupt AND mentions this session's id in its text
-would count as evidence (false SCHEDULED; fails closed).
+would count as evidence (false SCHEDULED; fails closed). (c) HOST RECORD: a scheduled
+session that plants a plain record naming its session_id under claude-code-sessions AND gets
+its hooks run with CLAUDE_CODE_HOST_SESSION_ID naming that file is read as INTERACTIVE,
+although its real record is intact (the full scan would find it). Forging
+CLAUDE_CODE_ENTRYPOINT alone does not do that for the same session_id. Defenses: planting the
+record needs the same guarded write as rewriting the real one (residual (a), which needs no
+variable); env-persist-guard blocks persisting the variable, override-mint-guard blocks
+naming it in a scheduled session's shell, config-write-guard protects ~/.claude/settings.json.
+A project's own .claude/settings*.json `env` block is NOT guarded; whether it can override
+the value the app sets is unverified.
 
 Never raises: internal errors are an incomplete scan (fail closed for CLOSED entrypoints).
 
@@ -176,6 +209,7 @@ UNKNOWN = "unknown"
 
 ENV_STORE_DIRS = "ORA_SESSION_STORE_DIRS"
 ENV_ENTRYPOINT = "CLAUDE_CODE_ENTRYPOINT"
+ENV_HOST_SESSION = "CLAUDE_CODE_HOST_SESSION_ID"
 HEADLESS_ENTRYPOINT_PREFIX = "sdk"
 DESKTOP_ENTRYPOINT = "claude-desktop"
 OPEN_ENTRYPOINTS = frozenset(("", "cli", "vscode", "claude-vscode"))
@@ -193,6 +227,7 @@ JOIN_SLACK_SECONDS = 0.1
 _GONE = "_gone"    # outcome tag: the record vanished mid-scan (not an error)
 _ERROR = "_error"  # outcome tag: the record exists but could not be read (incomplete)
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_HOST_ID_RE = re.compile(r"local_[A-Za-z0-9_-]{1,128}")
 _SCHED_KEY = b"scheduledTaskId"
 _CLI_KEY = b'"cliSessionId"'
 _ESC_PREFIX = chr(92).encode() + b"u00"
@@ -658,9 +693,47 @@ def _inspect_all(entries, now, session_id, needle, budget):
     return snap, settled
 
 
-def scan(session_id, dirs=None, budget=None):
-    """Scan the stores for session_id: records are read in parallel (see _inspect_all), and
-    the outcomes are folded newest mtime first; the first scheduled evidence decides."""
+def _host_id(env):
+    """The app's id for this session ("local_<id>", its record's file name), or None."""
+    v = env.get(ENV_HOST_SESSION)
+    return v if isinstance(v, str) and _HOST_ID_RE.fullmatch(v) else None
+
+
+def _in_desktop_store(path):
+    """True when a directory on `path` is named claude-code-sessions (STORES[0])."""
+    parts = os.path.normcase(os.path.dirname(path)).replace(chr(92), "/").split("/")
+    return STORES[0] in parts
+
+
+def _judge_host_record(res, entries, host_id, now, session_id, needle, budget):
+    """Judge the record file(s) named after host_id (module docstring, HOST RECORD). True
+    when they settle the scan, with `res` filled in; False leaves `res` as it was."""
+    want = os.path.normcase(host_id + ".json")
+    own = [e for e in entries if os.path.normcase(os.path.basename(e[1])) == want]
+    if not own:
+        return False
+    outcomes, covered = _inspect_all(own, now, session_id, needle, budget)
+    for out in outcomes:
+        if out is not None and out[0] == "sched":
+            res.scheduled, res.task_id, res.inspected = True, out[1], 1
+            return True
+    if not covered or budget.expired() or res.unreadable:
+        return False
+    if not all(_in_desktop_store(p) for _m, p in own):
+        return False
+    if not all(out is not None and out[0] == "plain" and now - mtime <= RECENT_SECONDS
+               for (mtime, _p), out in zip(own, outcomes)):
+        return False
+    res.fresh = [out[1] for out in outcomes]
+    res.inspected = len(own)
+    res.complete = True
+    return True
+
+
+def scan(session_id, dirs=None, budget=None, host_id=None):
+    """Scan the stores for session_id: the record named by host_id first (when given), then,
+    unless that settles it, every record in parallel (see _inspect_all), the outcomes folded
+    newest mtime first; the first scheduled evidence decides."""
     res = ScanResult()
     if not isinstance(session_id, str) or not session_id:
         res.complete = True
@@ -678,6 +751,9 @@ def scan(session_id, dirs=None, budget=None):
     entries.sort(reverse=True)
     res.files = len(entries)
     now = time.time()
+    if host_id is not None and _judge_host_record(
+            res, entries, host_id, now, session_id, needle, budget):
+        return res
     outcomes, covered = _inspect_all(entries, now, session_id, needle, budget)
     for (mtime, _p), out in zip(entries, outcomes):
         if out is None:
@@ -736,20 +812,20 @@ def _entrypoint(env):
     return ep.strip().lower() if isinstance(ep, str) else ""
 
 
-def _attempt(session_id, dirs, seconds):
+def _attempt(session_id, dirs, seconds, host_id=None):
     """One full store enumeration + scan under a fresh soft budget. Runs in the worker
     thread; touches no state shared with the caller (returns a new ScanResult)."""
     budget = _Budget(seconds)
     try:
         d = store_dirs(budget) if dirs is None else list(dirs)
-        res = scan(session_id, d, budget)
+        res = scan(session_id, d, budget, host_id)
     except Exception:
         res = ScanResult()
     res.budget_hit = budget.hit
     return res
 
 
-def _bounded_attempt(session_id, dirs, seconds, wait):
+def _bounded_attempt(session_id, dirs, seconds, wait, host_id=None):
     """_attempt in a daemon thread joined for at most `wait` seconds. Returns its
     ScanResult, or None when the thread is still running (a blocking open()/read() the
     soft budget cannot interrupt) or could not be started. The worker publishes only into
@@ -760,7 +836,7 @@ def _bounded_attempt(session_id, dirs, seconds, wait):
 
     def work():
         try:
-            box["res"] = _attempt(session_id, dirs, seconds)
+            box["res"] = _attempt(session_id, dirs, seconds, host_id)
         except BaseException:
             box["res"] = None
         finally:
@@ -776,7 +852,7 @@ def _bounded_attempt(session_id, dirs, seconds, wait):
     return box.get("res")
 
 
-def _scan_with_retry(session_id, dirs):
+def _scan_with_retry(session_id, dirs, host_id=None):
     """(res, attempts). Up to MAX_ATTEMPTS bounded attempts inside one HARD_JOIN_SECONDS
     wall: a retry runs only when the previous attempt found NO scheduled evidence, was
     incomplete (budget, read error, internal error) and wall time remains. Only the last
@@ -792,7 +868,7 @@ def _scan_with_retry(session_id, dirs):
         # The soft budget ends JOIN_SLACK_SECONDS before the join gives up, so an attempt
         # that is merely slow returns its own (budget) result instead of racing the wall.
         soft = min(BUDGET_SECONDS, remaining - JOIN_SLACK_SECONDS)
-        r = _bounded_attempt(session_id, dirs, soft, remaining)
+        r = _bounded_attempt(session_id, dirs, soft, remaining, host_id)
         if r is None:
             r = ScanResult()
             r.timed_out = True
@@ -814,7 +890,7 @@ def classify(session_id, env=None, dirs=None):
     closed = ep not in OPEN_ENTRYPOINTS
     label = ep or "cli"
     try:
-        res, attempts = _scan_with_retry(session_id, dirs)
+        res, attempts = _scan_with_retry(session_id, dirs, _host_id(env))
     except Exception:
         res, attempts = ScanResult(), 0
     if res.scheduled:
