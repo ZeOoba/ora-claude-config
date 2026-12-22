@@ -23,6 +23,7 @@ Stdlib + openpyxl (read-only). ASCII-only.
 import datetime as dt
 import json
 import os
+import re
 import sys
 
 # Moved 2026-11-25 (Gabriel): the eric spreadsheets "Template" copy is stale.
@@ -65,19 +66,35 @@ def col(row, prefix):
     return None
 
 
+HOME_LABELS = ("PORTFOLIO VALUE", "EXTERNAL DEBT", "LOAN-TO-VALUE")
+# The note two rows under EXTERNAL DEBT, e.g. "-> plus $1,234 internal / intercompany".
+INTERNAL_NOTE = re.compile(r"(?:\u2192\s*)?plus \$(\d{1,3}(?:,\d{3})*)(\.\d{1,2})? internal / intercompany")
+
+
 def home_cells(rows):
-    """{header label: value} for 00_Home's headline strip: a row whose cells start with
-    PORTFOLIO VALUE / TOTAL DEBT / PORTFOLIO LTV labels, values on the next row."""
+    """{label: value} for 00_Home's headline strip: the row holding the PORTFOLIO VALUE label,
+    values on the next row, notes on the one after. Labels must match exactly (case and spacing
+    aside): a renamed or duplicated tile is left out, so its tie-out fails instead of comparing
+    something else."""
     out = {}
     for i, row in enumerate(rows[:-1]):
-        labels = [(j, str(c).upper()) for j, c in enumerate(row) if c is not None]
-        if not any(t.startswith("PORTFOLIO VALUE") for _, t in labels):
+        labels = [(j, " ".join(str(c).upper().split())) for j, c in enumerate(row) if c is not None]
+        if not any(t == "PORTFOLIO VALUE" for _, t in labels):
             continue
+        names = [t for _, t in labels]
         nxt = rows[i + 1]
+        note_row = rows[i + 2] if i + 2 < len(rows) else ()
         for j, t in labels:
-            for key in ("PORTFOLIO VALUE", "TOTAL DEBT", "PORTFOLIO LTV"):
-                if t.startswith(key) and j < len(nxt) and isinstance(nxt[j], (int, float)):
-                    out[key] = float(nxt[j])
+            if t not in HOME_LABELS or names.count(t) > 1:
+                continue
+            if j < len(nxt) and isinstance(nxt[j], (int, float)) and not isinstance(nxt[j], bool):
+                out[t] = float(nxt[j])
+            if t == "EXTERNAL DEBT" and j < len(note_row) and isinstance(note_row[j], str):
+                m = INTERNAL_NOTE.fullmatch(" ".join(note_row[j].split()))
+                if m:
+                    # (figure, tolerance): whole-dollar text is rounded, so allow the rounding.
+                    out["INTERNAL NOTE"] = (float(m.group(1).replace(",", "") + (m.group(2) or "")),
+                                            TOL if m.group(2) else 0.5 + TOL)
         break
     return out
 
@@ -204,13 +221,16 @@ def main(argv):
     overlap = next((num(col(r, "Outstanding Balance (Deployed")) for r in loans
                     if str(r.get("Loan Name", "")).startswith("3883")), 0.0)
     total_debt = borrower + int_total - overlap
-    home_debt = hv.get("TOTAL DEBT")
+    home_debt = hv.get("EXTERNAL DEBT")
+    home_internal, internal_tol = hv.get("INTERNAL NOTE", (None, None))
     ties["T2_total_debt"] = {"external": round(borrower, 2), "internal": round(int_total, 2),
                              "overlap": round(overlap, 2), "total": round(total_debt, 2),
-                             "home": home_debt,
-                             "pass": home_debt is not None and abs(total_debt - home_debt) <= TOL}
+                             "home": home_debt, "home_internal": home_internal,
+                             "pass": home_debt is not None and abs(borrower - home_debt) <= TOL
+                             and home_internal is not None
+                             and abs(int_total - overlap - home_internal) <= internal_tol}
     gross_ltv = borrower / value if value else None
-    home_ltv = hv.get("PORTFOLIO LTV")
+    home_ltv = hv.get("LOAN-TO-VALUE")
     ties["T3_ltv"] = {"gross_external": gross_ltv,
                       "net_external": (borrower + lender) / value if value else None,
                       "home": home_ltv,
