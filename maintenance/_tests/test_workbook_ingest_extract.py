@@ -23,6 +23,10 @@ RR_HDR = ["Property", "Tenant Name", "Sq Ft", "Annual Rent", "Lease End", "Statu
 NOTE = "\u2192 plus $500,000 internal / intercompany"  # internal 600,000 less the 100,000 overlap
 
 
+# External Loans Summary governor row, synthetic: label in A, value in B, gross LTV in C.
+GOVERNOR = "Portfolio Aggregate LTV \u2014 40% Governor Test (Gross Borrower Debt \u00f7 Total Portfolio Value)"
+
+
 def build(path, sepich_rent_delta=0.0, drop_from_export=False,
           labels=("PORTFOLIO VALUE", "EXTERNAL DEBT", "LOAN-TO-VALUE"),
           values=(3000000.0, 1000000.0, 1000000.0 / 3000000.0), note=NOTE, internal_balance=600000.0):
@@ -72,6 +76,9 @@ def build(path, sepich_rent_delta=0.0, drop_from_export=False,
     chk.append(["a", "\u2705"])
     chk.append(["b", "\u2610"])
     chk.append(["c", "\u2014"])
+    summary = wb.create_sheet("External Loans Summary")
+    summary.append(["Aggregate LTV \u2014 Encumbered Assets (Borrower Debt \u00f7 Encumbered Value)", None, 0.9])
+    summary.append([GOVERNOR, 3000000.0, 1000000.0 / 3000000.0])
     wb.save(path)
 
 
@@ -155,6 +162,31 @@ class ExtractTests(unittest.TestCase):
                 rc, out, res = run(path)
                 self.assertEqual(rc, 1, out)
                 self.assertEqual(res["failed_tie_outs"], want, label)
+
+    def test_t3_also_ties_the_summary_tab_governor_cell(self):
+        def outcome(change):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "m.xlsx")
+                build(path)
+                wb = openpyxl.load_workbook(path)
+                change(wb["External Loans Summary"])
+                wb.save(path)
+                rc, out, res = run(path)
+                self.assertEqual(rc, 1 if res["failed_tie_outs"] else 0, out)
+                return res["failed_tie_outs"], res["tie_outs"]["T3_ltv"]["summary"]
+
+        failed, value = outcome(lambda ws: None)
+        self.assertEqual(failed, [])
+        self.assertAlmostEqual(value, 1.0 / 3.0)
+        for name, change in (
+                ("wrong value", lambda ws: ws.cell(2, 3, 0.5)),
+                ("error cell", lambda ws: ws.cell(2, 3, "#REF!")),
+                ("blank", lambda ws: ws.cell(2, 3).__setattr__("value", None)),
+                ("renamed", lambda ws: ws.cell(2, 1, "Portfolio LTV")),
+                ("net wording", lambda ws: ws.cell(2, 1, "Portfolio Aggregate LTV (Net External)")),
+                ("row gone", lambda ws: ws.delete_rows(2)),
+                ("duplicated", lambda ws: ws.append([GOVERNOR, 3000000.0, 1.0 / 3.0]))):
+            self.assertEqual(outcome(change)[0], ["T3_ltv"], name)
 
     def test_missing_or_reworded_internal_note_fails_not_skipped(self):
         for note in (None, "", 500000.0, "\u2192 plus $0.5M internal / intercompany",
