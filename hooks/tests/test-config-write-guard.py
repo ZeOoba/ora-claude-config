@@ -812,10 +812,11 @@ def test_shell_heredoc_body_an_interpreter_runs_is_matched():
     for opener in openers:
         rc, _, err = r.run(payload("Bash", {"command": opener + "\n" + body + "EOF"}))
         check("code heredoc blocks: %s" % ascii(opener), rc == 2, "rc=%s err=%r" % (rc, err[:200]))
-    # No write verb the shared list knows: only "this runs inline code" makes it a write.
+    # An apostrophe in a comment unbalances the quotes, so no reader sees the call as a write:
+    # only "this command runs inline code" blocks it.
     rc, _, err = r.run(payload("Bash", {
-        "command": "eval \"$(cat <<'EOF'\ninstall n.py %s\nEOF\n)\"" % target.replace("\\", "/")}))
-    check("inline code naming a hook blocks without a known write verb", rc == 2, "rc=%s err=%r" % (rc, err[:200]))
+        "command": "python - <<'EOF'\n# don't stop\nsave('%s')\nEOF" % target.replace("\\", "/")}))
+    check("inline code naming a hook blocks even when it cannot be parsed", rc == 2, "rc=%s err=%r" % (rc, err[:200]))
     # Stdin that is data for a program stays unmatched, whatever its prose mentions.
     for opener in ["python append-event-log.py <<'EOF'", "python -m json.tool <<'EOF'",
                    'python -c "import sys; print(len(sys.stdin.read()))" <<\'EOF\'',
