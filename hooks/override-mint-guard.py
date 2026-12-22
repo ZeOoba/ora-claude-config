@@ -4,7 +4,7 @@
 override_tokens.py: a token "may be created ONLY after Gabriel's explicit in-turn
 confirmation in a live session. Scheduled/headless sessions must NEVER self-create one."
 Until R-06 that rule was prose. In a session lib/session_kind.py classifies as SCHEDULED,
-this guard blocks any Edit/Write/MultiEdit/Bash call whose write target or command text
+this guard blocks any file-write or shell call (tools: see WIRING) whose path or command text
 names hooks/sessions/<id>/overrides/. It covers EVERY tier's tokens, not only
 allow-mcp-delete, and every session id (a scheduled session minting into an interactive
 session's directory is blocked too).
@@ -20,12 +20,14 @@ Bash path, where a fail-closed bug would brick sessions (confidentiality-guard a
 refuses unparseable payloads on that path). It blocks only on a positive path match in a
 positively-SCHEDULED session; UNKNOWN (plain CLI) is not blocked.
 
-PATH MATCHING: text is normalised first (lower-case, slashes collapsed, '/./' removed). A
+PATH MATCHING: text is normalised first (lower-case, slashes collapsed, '/./' removed), and
+is matched both as written and with 'name/../' collapsed. A
 hit is 'hooks/sessions' followed later by 'overrides' or the 8.3 alias 'overri~', or an
 'overrides'/'overri~' token while the payload cwd is under hooks/sessions (covers a
 persistent `cd` made in an earlier call).
 
-HONEST LIMITS: Bash matching is on pre-expansion text (a variable holding the path evades
+HONEST LIMITS: a path split across `cd` / Join-Path, or a copy/move of a prepared directory
+onto hooks/sessions/<id> (no 'overrides' in the destination), is not matched. Shell matching is on pre-expansion text (a variable holding the path evades
 it), the limit config-write-guard.py states for its own Bash layer. Directory junction/
 symlink aliasing of hooks/sessions or an overrides dir cannot be detected from text and
 evades it. The backstop is the consumption side: mcp-delete-guard.py
@@ -35,8 +37,7 @@ SCOPE EXTENSION (R-06 Task 3 review). lib/session_kind.py documents residual (c)
 scheduled session with a shell could move/hide/rename its own session record dir, forge
 store roots, or edit local_*.json, and so reclassify itself. So in a SCHEDULED session
 (same rule as mcp-delete-guard.py: SCHEDULED, or UNKNOWN under a claude-desktop
-entrypoint) this guard also exits 2 when (i) a Write/Edit/MultiEdit path (NotebookEdit once Task 7 wires it)
-contains 'claude-code-sessions' (case-insensitive, either slash style), or (ii) a Bash
+entrypoint) this guard also exits 2 when (i) a file-write tool's path contains 'claude-code-sessions' (case-insensitive, either slash style), or (ii) a shell
 command text contains 'claude-code-sessions', 'ORA_SESSION_STORE_DIRS',
 'CLAUDE_CODE_ENTRYPOINT' or 'CLAUDE_CODE_HOST_SESSION_ID'. Interactive sessions are never affected. This is
 detective-light: obfuscated names (env-var expansion, string concatenation, globbing)
@@ -62,6 +63,19 @@ def _norm(text):
     return t
 
 
+_PARENT_RE = re.compile(r"(?<![^/\s\"'=>])(?!\.\./)[^/\s\"'=>]+/\.\./")
+
+
+def _collapse_dotdot(t):
+    """'a/x/../b' -> 'a/b'. Bounded passes: each one removes the innermost level."""
+    for _ in range(32):
+        new = _PARENT_RE.sub("", t)
+        if new == t:
+            break
+        t = new
+    return t
+
+
 def _has_overrides_token(t):
     return "overrides" in t or "overri~" in t
 
@@ -72,9 +86,10 @@ def names_override_path(text, cwd=None):
     if not isinstance(text, str) or not text:
         return False
     t = _norm(text)
-    i = t.find("hooks/sessions")
-    if i != -1 and _has_overrides_token(t[i:]):
-        return True
+    for form in (t, _collapse_dotdot(t)):
+        i = form.find("hooks/sessions")
+        if i != -1 and _has_overrides_token(form[i:]):
+            return True
     if isinstance(cwd, str) and cwd and "hooks/sessions" in _norm(cwd + "/"):
         return _has_overrides_token(t)
     return False
@@ -98,6 +113,18 @@ def names_session_store(text, bash=False):
 # `destination`; the rest are the spellings the other guards also check (decoy defense).
 _PATH_FIELDS = ("file_path", "path", "notebook_path", "output_path", "outputPath", "source",
                 "src", "destination", "dest", "target", "new_path")
+
+
+def file_call_hits(tcp, tool_input, cwd):
+    """True when a file tool's path fields name a protected path. Raw text is checked for every
+    field BEFORE any is resolved: resolving a path on a dead network host takes ~40 s."""
+    if not isinstance(tool_input, dict):
+        return False
+    raws = [r for r in (tool_input.get(f) for f in _PATH_FIELDS) if isinstance(r, str) and r]
+
+    def named(x):
+        return names_override_path(x, cwd) or names_session_store(x)
+    return any(named(r) for r in raws) or any(named(tcp.resolve_path(r)) for r in raws)
 
 
 def _desktop_entrypoint():
@@ -126,12 +153,7 @@ def _main():
             texts.append(tool_input.get("command"))
         hit = any(names_override_path(x, cwd) or names_session_store(x, bash=True) for x in texts)
     else:
-        texts = []
-        if isinstance(tool_input, dict):
-            for raw in (tool_input.get(f) for f in _PATH_FIELDS):
-                if isinstance(raw, str) and raw:
-                    texts.extend((raw, tcp.resolve_path(raw)))
-        hit = any(names_override_path(x, cwd) or names_session_store(x) for x in texts)
+        hit = file_call_hits(tcp, tool_input, cwd)
     if not hit:
         sys.exit(0)
     import session_kind  # noqa: E402

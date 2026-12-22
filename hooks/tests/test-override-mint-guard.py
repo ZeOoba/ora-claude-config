@@ -243,6 +243,8 @@ def test_mcp_file_and_shell_writers():
         blocked += [
             (server + " PowerShell Set-Content token", shell,
              {"command": BS("Set-Content -Path %s -Value 'scope: x'" % tok)}, None),
+            (server + " PowerShell token through ..", shell,
+             {"command": BS("Set-Content '%s' x" % dotdot)}, None),
             (server + " PowerShell relative token, cwd under sessions", shell,
              {"command": "'x' > overrides/allow-x"}, SDIR),
             (server + " PowerShell entrypoint variable", shell,
@@ -276,6 +278,26 @@ def test_mcp_file_and_shell_writers():
               rc == 2 and "override-mint-guard" in err, "rc=%s %s" % (rc, err[-160:]))
         check("W%d %s allowed when interactive" % (i, name),
               run(env_i, tool, inp, SESSION_A, cwd=cwd)[0] == 0)
+    check("WB Bash token through .. blocked when scheduled",
+          run(env, "Bash", {"command": "echo x > " + dotdot}, SESSION_S)[0] == 2)
+    check("WC .. after the token path does not hide it",
+          run(env, "Bash", {"command": "echo x > %s; ls a/../../../../../../.." % tok},
+              SESSION_S)[0] == 2)
+    # A raw hit must decide before any path is resolved: resolving a dead UNC host takes ~40 s.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_omg_mod", HOOK)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    calls = []
+
+    class Tcp(object):
+        @staticmethod
+        def resolve_path(raw):
+            calls.append(raw)
+            return raw
+    hit = getattr(mod, "file_call_hits", lambda *a: None)(
+        Tcp, {"path": tok, "destination": BS("//dead-host/share/x")}, None)
+    check("WD raw hit decides without resolving any path", hit is True and not calls, repr(calls))
     win = "mcp__Windows-MCP__"
     for name, tool, inp in (
             ("PowerShell ordinary", win + "PowerShell", {"command": "Get-Date"}),
