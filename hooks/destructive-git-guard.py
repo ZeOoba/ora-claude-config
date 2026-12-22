@@ -1874,10 +1874,10 @@ try:
     from tool_call_paths import is_git_shell_tool as _is_shell_tool, shell_text as _shell_text  # noqa: E402
 except Exception:  # noqa: BLE001
     sys.stderr.write("WARNING (%s, DEGRADED): tool_call_paths did not load -- this guard is "
-                     "judging Bash ONLY; PowerShell / Desktop Commander / terminal git is "
+                     "judging Bash and Monitor ONLY; PowerShell / Desktop Commander / terminal git is "
                      "UNGUARDED until the lib is fixed.\n" % os.path.basename(__file__))
     def _is_shell_tool(tool_name):
-        return tool_name == "Bash"
+        return tool_name in ("Bash", "Monitor")
 
     def _shell_text(tool_name, tool_input):
         return tool_input.get("command") if isinstance(tool_input, dict) else None

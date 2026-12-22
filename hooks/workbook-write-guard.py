@@ -476,6 +476,8 @@ def _names_workbook(text):
 
 
 def _is_shell_tool(tool_name):
+    if tool_name == "Monitor":  # exact: "monitor" as a marker would also match set_monitor etc.
+        return True
     lowered = (tool_name or "").lower()
     return any(marker in lowered for marker in SHELL_TOOL_MARKERS)
 
