@@ -109,9 +109,9 @@ def _attempt_spy(run=99):
     real = sk._bounded_attempt
     limits = []
 
-    def spy(session_id, dirs, seconds, wait):
+    def spy(session_id, dirs, seconds, wait, host_id=None):
         limits.append((seconds, wait))
-        return real(session_id, dirs, seconds, wait) if len(limits) <= run else None
+        return real(session_id, dirs, seconds, wait, host_id) if len(limits) <= run else None
     sk._bounded_attempt = spy
     try:
         yield limits
@@ -1832,6 +1832,108 @@ def test_process_exit_with_blocked_worker():
           repr(out))
 
 
+def _desktop(d):
+    """The records of store() directory d, moved into a claude-code-sessions directory."""
+    new = os.path.join(_mkdtemp("sk-desktop-"), "claude-code-sessions")
+    shutil.move(d, new)
+    return new
+
+
+def _host_env(host, entrypoint="claude-desktop"):
+    return {"CLAUDE_CODE_ENTRYPOINT": entrypoint, "CLAUDE_CODE_HOST_SESSION_ID": host}
+
+
+def test_host_record_lookup():
+    # False block of 2026-12-22: "store scan hit the time budget; 1744 of 2201 record files
+    # inspected after 2 attempts". The store outgrew what even the parallel readers can open
+    # in one wall when the on-access scanner's cache is cold. The app names the session's own
+    # record (local_<id>.json) in CLAUDE_CODE_HOST_SESSION_ID, so that one is judged first.
+    n = 400
+    host = "local_%d" % n
+    d = _desktop(_cold_store(n, {"cliSessionId": SID}, 1))
+    ds = _desktop(_cold_store(n, {"cliSessionId": SID, "scheduledTaskId": "ora-cold"}, 1))
+    dold = _desktop(_cold_store(n, {"cliSessionId": SID}, sk.RECENT_SECONDS + 3600))
+    dother = _desktop(_cold_store(n, {"cliSessionId": OTHER}, 1))
+    dcut = _desktop(_cold_store(n, '{"cliSessionId": "%s", "title": "cut' % SID, 1))
+
+    def cold(env, dirs):
+        """(kind, task_id, evidence, opens) on a store whose PARALLEL pass costs 3 walls."""
+        try:
+            with _virtual_clock() as clock:
+                delay, opens = 3.0 * sk.HARD_JOIN_SECONDS / n, []
+
+                def opener(path, *a, **kw):
+                    opens.append(path)
+                    clock.advance(delay)
+                    return open(path, *a, **kw)
+                sk.open = opener
+                return sk.classify(SID, env=env, dirs=dirs) + (len(opens),)
+        finally:
+            try:
+                del sk.open
+            except AttributeError:
+                pass
+
+    r = cold(DESKTOP, [d])
+    check("HL1 control: store too large for the budget, no host id -> SCHEDULED (time budget)",
+          r[0] == sk.SCHEDULED and "time budget" in r[2], repr(r))
+    r = cold(_host_env(host), [d])
+    check("HL2 same store, host id names the own record -> INTERACTIVE",
+          r[0] == sk.INTERACTIVE, repr(r))
+    check("HL2b one record opened, whatever the store size", r[3] == 1, repr(r))
+    r = cold(_host_env(host), [ds])
+    check("HL3 host record is scheduled -> SCHEDULED with its task id, one open",
+          r[0] == sk.SCHEDULED and r[1] == "ora-cold" and r[3] == 1, repr(r))
+    # Anything short of a fresh plain record of THIS session proves nothing: the full scan
+    # decides, and here it cannot finish.
+    for label, h, dd in (("names another session's record", host, dother),
+                         ("record is stale", host, dold),
+                         ("record is truncated", host, dcut),
+                         ("has no such record", "local_absent", d),
+                         ("is empty", "", d),
+                         ("has no local_ prefix", "400", d),
+                         ("carries a path", "local_x/../local_400", d)):
+        r = cold(_host_env(h), [dd])
+        check("HL4 host id %s -> full scan, fail closed" % label,
+              r[0] == sk.SCHEDULED and r[3] > 1, repr(r))
+    check("HL5 headless entrypoint stays SCHEDULED with a plain host record",
+          cold(_host_env(host, "sdk-cli"), [d])[0] == sk.SCHEDULED)
+
+    small = _desktop(store([{"cliSessionId": SID}, {"cliSessionId": OTHER}]))
+    check("HL6 host id of another session, scan completes -> own record found",
+          sk.classify(SID, env=_host_env("local_01"), dirs=[small])[0] == sk.INTERACTIVE)
+    twin = _desktop(store([{"cliSessionId": SID, "scheduledTaskId": "ora-twin"}],
+                          ages=[sk.RECENT_SECONDS + 3600]))
+    for order in ([small, twin], [twin, small]):
+        k, tid, ev = sk.classify(SID, env=_host_env("local_00"), dirs=order)
+        check("HL7 a same-named copy in another directory is scheduled -> SCHEDULED",
+              k == sk.SCHEDULED and tid == "ora-twin", "%s %s" % (k, ev))
+    k, tid, ev = sk.classify(SID, env=_host_env("local_00"), dirs=[small, twin + "."])
+    check("HL8 a store directory cannot be listed -> fail closed, host record or not",
+          k == sk.SCHEDULED and "incomplete" in ev, "%s %s" % (k, ev))
+    # Refute pass 2026-12-22: the real, scheduled record is intact; a forged plain one sits in
+    # the Cowork store, which no guard keeps a scheduled session from writing.
+    real = _desktop(store([{"cliSessionId": OTHER}, {"cliSessionId": SID,
+                                                    "scheduledTaskId": "ora-real"}]))
+    forged = os.path.join(_mkdtemp("sk-lams-"), "local-agent-mode-sessions")
+    shutil.move(store([{"cliSessionId": SID}]), forged)
+    os.replace(os.path.join(forged, "local_00.json"), os.path.join(forged, "local_f.json"))
+    k, tid, ev = sk.classify(SID, env=_host_env("local_f"), dirs=[forged, real])
+    check("HL10 host id names a forged record outside claude-code-sessions -> SCHEDULED",
+          k == sk.SCHEDULED and tid == "ora-real", "%s %s" % (k, ev))
+    # Every same-named copy must be proof, not just one of them: the full scan decides.
+    for label, rec, age in (("stale", {"cliSessionId": SID}, sk.RECENT_SECONDS + 3600),
+                            ("another session's", {"cliSessionId": OTHER}, 5)):
+        other = _desktop(store([rec], ages=[age]))
+        for order in ([small, other, real], [other, small, real]):
+            k, tid, ev = sk.classify(SID, env=_host_env("local_00"), dirs=order)
+            check("HL11 one same-named copy is %s -> full scan" % label,
+                  k == sk.SCHEDULED and tid == "ora-real", "%s %s" % (k, ev))
+    for bad in (None, 7, SID + "x", ""):
+        check("HL9 session_id %r is not vouched for by the host record" % (bad,),
+              sk.classify(bad, env=_host_env("local_00"), dirs=[small])[0] == sk.SCHEDULED)
+
+
 def _run_all():
     test_record_join()
     test_entrypoint()
@@ -1872,6 +1974,7 @@ def _run_all():
     test_still_listed_unit()
     test_notfound_but_listed()
     test_reader_dies_without_outcome()
+    test_host_record_lookup()
 
 
 if __name__ == "__main__":
