@@ -694,8 +694,11 @@ def _reads_code_from_stdin(segment):
             prefixed = True
         elif not (prefixed or "=" in word or name in _SHELL_KEYWORDS):
             return False                      # after a prefix, its flags and operands are skipped
-    if at is None:
-        return False
+    if at is None:                            # `uv run -` runs stdin itself, no interpreter named
+        rest = words[words.index("run") + 1:] if "uv" in words and "run" in words else []
+        operands = [a for i, a in enumerate(rest) if (a == "-" or not a.startswith("-"))
+                    and not (i and rest[i - 1] in ("--with", "--python", "-p"))]
+        return operands[:1] == ["-"]
     args = ["-" if a == "/dev/stdin" else a for a in words[at + 1:]]
     if words[at].startswith("$"):             # `"$PY" -u -`, but not `"$GH" pr create -F -`
         operands = [a for i, a in enumerate(args) if (a == "-" or not a.startswith("-"))
@@ -707,6 +710,8 @@ def _reads_code_from_stdin(segment):
             skip = False
         elif arg == "-":
             return True
+        elif arg == "run" and name.startswith(("deno", "bun")):
+            continue                          # `deno run -`; `bun run build` names its script
         elif _SHELL_NAME_RE.match(name) and re.match(r"^-[a-z]*s$", arg):
             return True
         elif _SHELL_NAME_RE.match(name) and re.match(r"^-[a-z]*c$", arg):
@@ -770,8 +775,8 @@ def _heredoc_body_is_code(text, at):
 def strip_data_heredoc_bodies(text):
     """(text, has_code): strip_heredoc_bodies(), but a body an interpreter runs is kept so its
     paths are matched. has_code=True means the command runs inline code this module cannot
-    resolve. config-write-guard treats that as write-shaped; lint-config-guard and the
-    autonomy gate judge the kept text by its write verbs."""
+    resolve. config-write-guard treats that as write-shaped; lint-config-guard judges the kept
+    text by its write verbs."""
     kept = []
     return _strip_heredocs(text, kept), bool(kept)
 

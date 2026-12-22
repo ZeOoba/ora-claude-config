@@ -197,6 +197,7 @@ GUARD_CHAIN = [
 # Later additions (dispatcher-only, no settings.json entry): worktree-isolation-guard
 # (OI-252) and destructive-git-guard (2026-09-22), both stateless -- order-independent.
 BASH_GUARD_CHAIN = [
+    "ora-autonomy-gate",
     "confidentiality-guard",
     "config-write-guard",
     "lint-config-guard",
@@ -216,8 +217,6 @@ BASH_GUARD_CHAIN = [
     # double-quoted Windows paths (bash silently corrupts both)
     "rewrite-advisory-guard",  # 2026-10-28 -- ADVISORY ONLY (additionalContext, never
     # blocks, never rewrites): nudges sed -i / perl -i / python -c file writes to Edit
-    "ora-autonomy-gate",  # AFTER every guard that can block (merge gate 2026-12-22): it spends
-    # Gabriel's single-use deploy approval, and a later block would waste it
     "pipe-mask-guard",  # 2026-10-23 -- MUST STAY LAST: it emits a command
     # rewrite (updatedInput), and only a chain that reached the end without a
     # block may emit one. test-pipe-mask-guard.py asserts the position.

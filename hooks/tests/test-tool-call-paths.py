@@ -1100,10 +1100,13 @@ def test_strip_data_heredoc_bodies():
     code = ("bash", "bash -e", "bash -euo pipefail", "sh -eo pipefail", "bash -euo pipefail -s",
             "bash -x -", "bash +o history", "sudo -u x bash -e", "python -", "python3 -W ignore -",
             "node -", "timeout 60 bash -e", "ruby", "php", "deno", "bun", "tsx", "ts-node",
-            "poetry run python -", "wsl python3 -", "echo a " + "\\\n" * 61 + "| cat")
+            "poetry run python -", "wsl python3 -", "uv run -", "uv run --with requests -",
+            "deno run -", "deno run --allow-read -", "bun run -", "echo a " + "\\\n" * 61 + "| cat")
     data = ("cat > notes.md", "git commit -F -", "gh issue create --body-file -",
             "timeout 60 gh issue create --title bash --body-file -", "bash tool.sh",
-            "bash -x tool.sh", "bash -c 'cat > x'", "python log.py", "python -m tool")
+            "bash -x tool.sh", "bash -c 'cat > x'", "python log.py", "python -m tool",
+            "uv run tool.py", "uv run tool.py -", "uv pip install -r -", "deno run tool.ts",
+            "bun run build")
     for opener in code + data:
         text, _ = tcp.strip_data_heredoc_bodies("%s <<'EOF'\nMARK\nEOF\necho after" % opener)
         check("heredoc body of `%s` is %s" % (opener[:40].replace("\n", " "), "code" if opener in code else "data"),
