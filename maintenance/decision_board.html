@@ -60,7 +60,7 @@
   <div id="sessions"></div>
   <button id="hiddenToggle" type="button" hidden></button>
   <section id="standing" hidden><h2>Standing items from the open-items tracker</h2><div id="tracker"></div></section>
-  <footer>Reads every Claude Code session that is not archived, and Cowork sessions active in the last 30 days. A question leaves the board when you reply in its session or archive it. This page stays on this computer.</footer>
+  <footer>Reads every Claude Code session that is not archived, and Cowork sessions active in the last 30 days. A question leaves the board when you reply in its session or archive it. A pinned one stays until it is settled or dismissed in that session. This page stays on this computer.</footer>
 </main>
 <script>
 'use strict'
@@ -111,6 +111,7 @@ function item(s, d, isHidden) {
   const foot = el('div', 'foot')
   if (d.blocked) foot.append(el('span', 'wait', 'Stopped until you answer'))
   foot.append(el('span', '', ago(d.at)))
+  if (d.source === 'pinned') foot.append(el('span', '', 'Pinned until settled there'))
   const b = el('button', '', isHidden ? 'Unhide' : 'Hide')
   b.type = 'button'
   b.setAttribute('aria-label', (isHidden ? 'Unhide: ' : 'Hide: ') + d.question)
@@ -151,18 +152,22 @@ function draw(force) {
   $('heading').textContent = shown === 1 ? '1 open decision' : shown + ' open decisions'
   $('status').textContent = 'From ' + from + ' of ' + b.openSessions + ' open sessions · updated ' + ago(b.builtAt)
 
-  // Redraw only on change, so a refresh never moves focus or the scroll position.
+  // Redraw only on change, and put focus back where it was.
   const sig = JSON.stringify([b.sessions, b.tracker, b.warnings, age > STALE_MS, Math.floor(Date.now() / 60000)])
   if (!force && sig === drawn) return
-  if (!force && $('sessions').contains(document.activeElement)) return
   drawn = sig
+  const focused = $('sessions').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null
 
   const notices = []
-  if (age > STALE_MS) notices.push('Not updating. The board refreshes only while a Claude Code session with the Ops pane is open, so newer questions may be missing.')
+  if (age > STALE_MS) notices.push('Not updating since ' + new Date(b.builtAt).toLocaleString() + ', so newer questions may be missing. The board refreshes while a Claude Code session with the Ops pane is open. If one is open, the board builder is failing: ask Claude to run maintenance/decision_board.py.')
   notices.push(...b.warnings)
   if (b.tracker.error) notices.push('Open-items tracker: ' + b.tracker.error + '.')
   $('notices').replaceChildren(...notices.map(t => el('p', 'notice', t)))
   $('sessions').replaceChildren(...(cards.length ? cards : [el('p', 'empty', hiddenCount ? 'Nothing else is waiting on you.' : 'Nothing is waiting on you.')]))
+  if (focused) {
+    const again = [...$('sessions').querySelectorAll('a, button')].find(n => n.getAttribute('aria-label') === focused)
+    if (again) again.focus({ preventScroll: true })
+  }
   const t = $('hiddenToggle')
   t.hidden = !hiddenCount
   t.textContent = showHidden ? 'Stop showing hidden decisions' : 'Show ' + hiddenCount + ' hidden'

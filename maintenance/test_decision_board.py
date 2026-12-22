@@ -82,8 +82,16 @@ class Extract(unittest.TestCase):
     def test_later_wrap_up_without_a_question_keeps_the_unanswered_one(self):
         self.assertEqual(questions(wrap("Merge?"), human("n", origin={"kind": "peer"}), wrap()), ["Merge?"])
 
-    def test_later_question_replaces_the_earlier(self):
-        self.assertEqual(questions(wrap("Merge?"), wrap("Deploy?")), ["Deploy?"])
+    def test_every_unanswered_question_is_kept_once(self):
+        self.assertEqual(questions(wrap("Merge?"), wrap("Deploy?"), wrap("Merge?")), ["Merge?", "Deploy?"])
+        self.assertEqual(questions(wrap("Merge?"), human(), wrap("Deploy?")), ["Deploy?"])
+
+    def test_settings_commands_are_not_replies_but_skills_are(self):
+        def command(name):
+            return human(f"<command-message>{name}</command-message>\n<command-name>/{name}</command-name>")
+        self.assertEqual(questions(wrap("Merge?"), command("model")), ["Merge?"])
+        self.assertEqual(questions(wrap("Merge?"), human("<command-name>/compact</command-name>")), ["Merge?"])
+        self.assertEqual(questions(wrap("Merge?"), command("merge-ready")), [])
 
     def test_dialog_open_until_its_result(self):
         self.assertEqual(questions(dialog()), ["Which one?"])
@@ -111,7 +119,7 @@ class Extract(unittest.TestCase):
 
     def test_subagent_records_and_junk_are_ignored(self):
         self.assertEqual(questions({**wrap("Merge?"), "isSidechain": True}, None, 5, {"type": "user"}), [])
-        self.assertEqual(questions(tool("AskUserQuestion", {"questions": "x"}), tool(db.WRAP_UP, {"ask": 5})), [])
+        self.assertEqual(questions(tool("AskUserQuestion", {"questions": 3}), tool(db.WRAP_UP, {"ask": 5})), [])
 
 
 class Pins(unittest.TestCase):
@@ -131,7 +139,18 @@ class Pins(unittest.TestCase):
         pins = db.read_pins(self.dir, warnings)
         self.assertEqual(list(pins), ["good"])
         self.assertEqual(pins["good"]["decisions"][0]["options"], ["Yes"])
-        self.assertEqual(warnings, ["pin file unreadable: torn.json"])
+        self.assertEqual(warnings, ["pin file unreadable (JSONDecodeError): torn.json"])
+
+    def test_hostile_shapes_never_raise(self):
+        pad = "x" * 200
+        for n, raw in enumerate((f'["{pad}"]', f'{{"decisions": 5, "label": "{pad}"}}',
+                                 f'{{"decisions": [{{"question": "Q{pad}", "options": 5, "postedAt": 1e999}}]}}')):
+            with open(os.path.join(self.dir, f"h{n}.json"), "w") as f:
+                f.write(raw)
+        warnings = []
+        pins = db.read_pins(self.dir, warnings)
+        self.assertEqual([(d["options"], d["at"]) for d in pins["h2"]["decisions"]], [([], 0)])
+        self.assertEqual(len(warnings), 2)
 
     def test_shortest_real_pin_is_not_skipped_by_the_size_filter(self):
         with open(os.path.join(self.dir, "a.json"), "w", encoding="utf-8") as f:
@@ -243,6 +262,41 @@ class Build(unittest.TestCase):
         with open(os.path.join(self.out, "board-cache.json"), "w") as f:
             f.write("{nope")
         self.assertEqual(self.build()["count"], 1)
+
+    def test_cache_of_the_wrong_shape_is_rebuilt(self):
+        self.session(1, [human(), wrap("Merge?")])
+        with open(os.path.join(self.out, "board-cache.json"), "w") as f:
+            json.dump({"version": db.CACHE_VERSION, "metas": [], "transcripts": 7}, f)
+        self.assertEqual(self.build()["count"], 1)
+
+    def test_one_unreadable_transcript_does_not_stop_the_rest(self):
+        self.session(1, [human(), wrap("Merge?")])
+        self.session(2, [human(), wrap("Bad?")])
+        real = db.read_transcript
+        self.addCleanup(setattr, db, "read_transcript", real)
+        db.read_transcript = lambda p: real(p) if "cli1" in p else 1 / 0
+        b = self.build()
+        self.assertEqual((b["count"], b["warnings"]), (1, ["transcript unreadable (ZeroDivisionError): Session 2"]))
+
+    def test_new_transcript_after_clear_is_followed(self):
+        self.session(1, [human(), wrap("Old?")])
+        self.build()
+        path = self.session(2, [human(), wrap("New?")])
+        folder = os.path.join(self.store, "acct", "org")
+        with open(os.path.join(folder, "local_00000002-aaaa.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        os.remove(os.path.join(folder, "local_00000002-aaaa.json"))
+        meta["sessionId"], meta["lastActivityAt"] = "local_00000001-aaaa", 66
+        with open(os.path.join(folder, "local_00000001-aaaa.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f)
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual([d["question"] for g in self.build()["sessions"] for d in g["decisions"]], ["New?"])
+
+    def test_unicode_line_separators_do_not_split_a_record(self):
+        path = self.session(1, [human(), wrap("Merge?")])
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(human("yes\u2028go"), ensure_ascii=False) + "\n")
+        self.assertEqual(self.build()["count"], 0)
 
     def test_missing_store_is_said_on_the_board(self):
         b = db.build(self.out, [(os.path.join(self.root, "gone"), "CODE")])

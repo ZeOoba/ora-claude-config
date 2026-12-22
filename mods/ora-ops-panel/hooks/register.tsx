@@ -76,6 +76,11 @@ export function validDecision(d: any): Decision | null {
   }
 }
 
+/** A pin read back from disk. Its id goes into the submitted prompt but is never shown, so only
+ * the form this mod generates is accepted. */
+export const restoredPin = (d: any): Decision | null =>
+  typeof d?.id === 'string' && /^d[a-z0-9]{1,20}$/.test(d.id) ? validDecision(d) : null
+
 /** The exact text a pane press submits: a fixed template, every model-written part quoted. */
 export const decisionPrompt = (d: Decision, choice: string) =>
   `[Ops pane] Chose ${JSON.stringify(choice)} (option ${d.options.indexOf(choice) + 1} of ${d.options.length}) ` +
@@ -168,7 +173,14 @@ let sessionId = ''
 let label = ''
 const ownFile = () => `${DECISION_DIR}/${sessionId}.json`
 
+/** /clear moves the process to a new session id without a session.start, so ask each time. */
+async function currentId($: any) {
+  sessionId = (await $.session.id()) || sessionId
+  return sessionId
+}
+
 async function persistOwn($: any) {
+  await currentId($)
   if (!sessionId) return
   const mine = await read($, decisions)
   const open = mine.filter(d => !d.outcome)
@@ -251,7 +263,8 @@ async function refreshBoard($: any, now = false) {
   }
   try {
     const board = JSON.parse(await $.fs.read(BOARD_JSON))
-    await update($, peers, () => peersFromBoard(board, sessionId))
+    const own = await currentId($)
+    await update($, peers, () => peersFromBoard(board, own))
   } catch {
     /* mid-write or not built: the next tick reads it */
   }
@@ -262,7 +275,16 @@ async function runBuilder($: any, now: boolean) {
   await $.process.run(argv, { timeoutMs: 170_000 }).catch(() => {})
 }
 
-const boardSoon = ($: any) => void $.clock.after(FLUSH_MS, () => void refreshBoard($, true))
+let isDue = false
+/** One rebuild shortly, however many events ask for it. */
+function boardSoon($: any) {
+  if (isDue) return
+  isDue = true
+  $.clock.after(FLUSH_MS, () => {
+    isDue = false
+    void refreshBoard($, true)
+  })
+}
 
 async function openBoard($: any) {
   await refreshBoard($)
@@ -294,7 +316,7 @@ export const register: Register = on => {
     // A resumed session gets back the pins it had not settled.
     if ((await read($, decisions)).length === 0 && (await $.fs.exists(ownFile()).catch(() => false))) {
       const kept = await $.fs.read(ownFile()).then((t: string) => JSON.parse(t).decisions).catch(() => [])
-      const open = (Array.isArray(kept) ? kept : []).map(validDecision).filter((d): d is Decision => !!d && !d.outcome)
+      const open = (Array.isArray(kept) ? kept : []).map(restoredPin).filter((d): d is Decision => !!d && !d.outcome)
       if (open.length) await update($, decisions, () => open)
     }
 
@@ -343,8 +365,10 @@ export const register: Register = on => {
     // The app stops idle sessions, and a stopped session's question is still open: its pins stay
     // on the board until answered, dismissed or archived. Only /clear abandons them.
     if (sessionId && e.reason === 'clear') {
+      const ended = e.sessionId || sessionId
       await update($, decisions, l => l.map(d => (d.outcome ? d : { ...d, outcome: 'session ended' })))
-      await persistOwn($).catch(() => {})
+      const none = JSON.stringify({ sessionId: ended, label, updatedAt: Date.now(), decisions: [] }, null, 1)
+      await $.fs.write(`${DECISION_DIR}/${ended}.json`, none).catch(() => {})
     }
     return next(e)
   })
@@ -366,7 +390,7 @@ export const register: Register = on => {
   // Each only asks for a rebuild; what is open is decided by the builder, from the transcripts.
 
   on('turn.complete', async ($, e, next) => {
-    boardSoon($)
+    if (!(e as { agentId?: string }).agentId) boardSoon($)
     return next(e)
   })
 

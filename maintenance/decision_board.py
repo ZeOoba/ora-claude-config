@@ -15,7 +15,7 @@ Where a decision comes from, for each session that is not archived:
 
 The first three are read from the transcript, so a session needs no cooperation and a stopped
 or crashed session keeps its question. They clear when Gabriel next writes in that session.
-Pins clear through the mod. Archiving a session clears everything it asked.
+Pins clear only when settled or dismissed in that session (the mod). Archiving a session clears everything it asked.
 
 Cowork sessions count as open only if active in the last 30 days: hundreds were never archived.
 
@@ -39,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "decision_board.html")
 OUT_DIR = os.path.expanduser(os.path.join("~", ".claude", "ora-ops-panel"))
 
-CACHE_VERSION = 2  # change it when extraction changes, so old results are not reused
+CACHE_VERSION = 3  # change it when extraction changes, so old results are not reused
 META_HEAD_BYTES = 65_536
 TAIL_BYTES = 400_000
 DEEP_TAIL_BYTES = 4_000_000
@@ -53,6 +53,14 @@ WRAP_UP = "mcp__ccd_turn__wrap_up"
 HUMAN_ORIGINS = {"human", "composer", "bridge", "sdk", "unclassified"}
 # The app puts notes in front of what Gabriel typed, inside the same record.
 REMINDER = re.compile(r"<system-reminder>.*?(</system-reminder>|\Z)", re.DOTALL)
+# Slash commands that change or inspect the session without saying anything to it. Any other
+# command (a skill, a custom command) is a reply.
+COMMAND = re.compile(r"<command-name>\s*/?([\w:-]+)")
+SETTINGS_COMMANDS = {
+    "model", "compact", "autocompact", "context", "cost", "usage", "status", "config", "permissions",
+    "effort", "fast", "help", "hooks", "mcp", "memory", "agents", "theme", "vim", "plugin", "plugins",
+    "reload-plugins", "rename", "export", "copy", "login", "logout", "doctor", "ops", "board",
+    "output-style", "statusline", "tasks", "skills", "color", "add-dir", "ide", "release-notes"}
 # Automated text that arrives in a user-role record.
 AUTOMATED = re.compile(
     r"^\s*(<(task-notification|side-sessions-event|ci-monitor-event|"
@@ -81,6 +89,9 @@ def _human_origin(record):
 
 def _human_text(text):
     text = REMINDER.sub("", text).strip()
+    command = COMMAND.search(text) if text.startswith("<command-") else None
+    if command and command.group(1).lower() in SETTINGS_COMMANDS:
+        return False
     return bool(text) and not AUTOMATED.match(text)
 
 
@@ -139,16 +150,20 @@ def text_questions(text):
     return [one_line(p, 400) for p in dict.fromkeys(asks)][-MAX_TEXT_QUESTIONS:]
 
 
+def _key(question):
+    return re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
+
+
 def extract(entries):
     """Transcript records -> (open decisions, whether a human message was seen)."""
-    dialogs, wrap, final_text, saw_human = {}, None, None, False
+    dialogs, wraps, final_text, saw_human = {}, {}, None, False
     for e in entries:
         if not isinstance(e, dict) or e.get("isSidechain"):
             continue
         kind = e.get("type")
         if kind == "attachment":
             if is_human_queued(e):
-                dialogs, wrap, final_text, saw_human = {}, None, None, True
+                dialogs, wraps, final_text, saw_human = {}, {}, None, True
             continue
         if kind not in ("user", "assistant") or not isinstance(e.get("message"), dict):
             continue
@@ -157,7 +172,7 @@ def extract(entries):
             for block in probe._blocks(content, "tool_result"):
                 dialogs.pop(block.get("tool_use_id"), None)
             if is_human(e):
-                dialogs, wrap, final_text, saw_human = {}, None, None, True
+                dialogs, wraps, final_text, saw_human = {}, {}, None, True
             continue
         at = _epoch_ms(e)
         text = probe._text_of(content).strip()
@@ -168,22 +183,22 @@ def extract(entries):
             if not isinstance(data, dict):
                 continue
             if name == "AskUserQuestion":
-                qs = [q for q in data.get("questions") or [] if isinstance(q, dict)]
+                qs = data.get("questions")
+                qs = [q for q in qs if isinstance(q, dict)] if isinstance(qs, list) else []
                 dialogs[block.get("id")] = [
                     {"source": "dialog", "blocked": True, "at": at, "context": "",
                      "question": one_line(q.get("question"), 400), "options": _labels(q.get("options"))}
                     for q in qs if one_line(q.get("question"), 400)]
             elif name == WRAP_UP and one_line(data.get("ask"), 400):
-                # A later wrap-up without a question does not settle an earlier one: only
-                # Gabriel's reply does. A later question replaces it.
-                wrap = {"source": "wrap-up", "blocked": data.get("blocked") is True, "at": at,
+                # Only Gabriel's reply settles a question: neither a later wrap-up without one
+                # nor a later, different question does.
+                wraps[_key(one_line(data["ask"], 400))] = {"source": "wrap-up", "blocked": data.get("blocked") is True, "at": at,
                         "question": one_line(data["ask"], 400), "options": _labels(data.get("actions")),
                         "context": one_line(data.get("recap"), 400)}
             if name != WRAP_UP:
                 final_text = None  # the turn went on: that text was not its last word
     out = [d for group in dialogs.values() for d in group]
-    if wrap:
-        out.append(wrap)
+    out.extend(wraps.values())
     if not out and final_text:
         out = [{"source": "text", "blocked": False, "at": final_text[1], "context": "",
                 "question": q, "options": []} for q in text_questions(final_text[0])]
@@ -195,7 +210,8 @@ def _read_tail(path, nbytes):
     with open(path, "rb") as f:
         offset = max(0, size - nbytes)
         f.seek(offset)
-        lines = f.read().decode("utf-8", errors="replace").splitlines()
+        # Not splitlines(): JSON may hold U+2028 and the like unescaped inside a record.
+        lines = f.read().decode("utf-8", errors="replace").split("\n")
     return (lines[1:] if offset and lines else lines), offset == 0
 
 
@@ -267,6 +283,8 @@ def scan_sessions(stores, old_cache, warnings, now=None):
                 continue
             title = one_line(meta.get("title") or "(untitled)", 140)
             tpath = (hit or {}).get("tpath")
+            if surface == "CODE" and os.path.basename(tpath or "") != f"{meta.get('cliSessionId')}.jsonl":
+                tpath = None  # /clear moved this session to a new transcript
             if not tpath or not os.path.exists(tpath):
                 tpath = (probe._cc_transcript(meta) if surface == "CODE"
                          else os.path.join(path[:-5], "audit.jsonl"))
@@ -281,15 +299,31 @@ def scan_sessions(stores, old_cache, warnings, now=None):
                     else:
                         transcripts[tpath] = {"stamp": tstamp, "found": read_transcript(tpath)}
                     found = transcripts[tpath]["found"]
-                except OSError:
-                    warnings.append(f"transcript unreadable: {title}")
+                except Exception as err:  # one bad file must never stop the whole board
+                    warnings.append(f"transcript unreadable ({type(err).__name__}): {title}")
             sessions.append({"id": meta.get("sessionId") or "", "cliId": meta.get("cliSessionId") or "",
                              "title": title, "surface": surface, "decisions": list(found)})
     return sessions, {"version": CACHE_VERSION, "metas": metas, "transcripts": transcripts}
 
 
+def _read_pin_file(path):
+    with open(path, encoding="utf-8") as h:
+        data = json.load(h)
+    found = []
+    for d in data["decisions"]:
+        if not isinstance(d, dict) or d.get("outcome"):
+            continue
+        question, options, at = one_line(d.get("question"), 400), d.get("options"), d.get("postedAt")
+        options = [one_line(o, 80) for o in options if isinstance(o, str)] if isinstance(options, list) else []
+        if question:
+            found.append({"source": "pinned", "blocked": False, "question": question,
+                          "options": [o for o in options if o][:4], "context": one_line(d.get("context"), 400),
+                          "at": int(at) if isinstance(at, (int, float)) and 0 < at < 1e15 else 0})
+    return {"label": one_line(data.get("label"), 80), "mtime": os.path.getmtime(path), "decisions": found}
+
+
 def read_pins(directory, warnings):
-    """cliSessionId -> {label, mtime, decisions}. Pin files are untrusted: every field is checked."""
+    """cliSessionId -> {label, mtime, decisions}. Pin files are untrusted."""
     pins = {}
     if not os.path.isdir(directory):
         return pins
@@ -298,30 +332,13 @@ def read_pins(directory, warnings):
         if not f.name.endswith(".json") or f.stat().st_size < 160:
             continue
         try:
-            with open(f.path, encoding="utf-8") as h:
-                data = json.load(h)
-        except (OSError, ValueError):
-            warnings.append(f"pin file unreadable: {f.name}")
+            pin = _read_pin_file(f.path)
+        except Exception as err:  # one bad file must never stop the whole board
+            warnings.append(f"pin file unreadable ({type(err).__name__}): {f.name}")
             continue
-        found = []
-        for d in data.get("decisions") if isinstance(data.get("decisions"), list) else []:
-            if not isinstance(d, dict) or d.get("outcome"):
-                continue
-            question = one_line(d.get("question"), 400)
-            options = [one_line(o, 80) for o in d.get("options") or [] if isinstance(o, str)][:4]
-            at = d.get("postedAt")
-            if question:
-                found.append({"source": "pinned", "blocked": False, "question": question,
-                              "options": [o for o in options if o], "context": one_line(d.get("context"), 400),
-                              "at": int(at) if isinstance(at, (int, float)) else 0})
-        if found:
-            pins[f.name[:-5]] = {"label": one_line(data.get("label"), 80), "mtime": f.stat().st_mtime,
-                                 "decisions": found}
+        if pin["decisions"]:
+            pins[f.name[:-5]] = pin
     return pins
-
-
-def _key(question):
-    return re.sub(r"[^a-z0-9]+", " ", question.lower()).strip()
 
 
 def assemble(sessions, pins, tracker, warnings, now=None):
@@ -421,7 +438,11 @@ def build(out_dir, stores):
         cache = {}
     if not any(os.path.isdir(s) for s, _ in stores):
         warnings.append("No Claude session store was found, so this board is not complete.")
-    sessions, cache = scan_sessions(stores, cache, warnings)
+    try:
+        sessions, cache = scan_sessions(stores, cache, warnings)
+    except Exception:  # a cache of the wrong shape: read everything afresh
+        warnings.clear()
+        sessions, cache = scan_sessions(stores, {}, warnings)
     pins = read_pins(os.path.join(out_dir, "decisions"), warnings)
     archived = {m["meta"].get("cliSessionId") for m in cache["metas"].values() if m["meta"].get("isArchived")}
     for cli_id in pins:

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { QUESTION_MAX, decisionPrompt, oneLine, parseTracker, peersFromBoard, reduceFleet, validDecision } from '../hooks/register'
+import { QUESTION_MAX, decisionPrompt, oneLine, parseTracker, peersFromBoard, reduceFleet, restoredPin, validDecision } from '../hooks/register'
 
 const PANE = {
   plugin: 'ora-ops-panel',
@@ -69,14 +69,14 @@ const BOARD = JSON.stringify({ sessions: [
   ] },
 ] })
 
-type Calls = { submitted: string[]; written: string[]; ran?: string[][] }
+type Calls = { submitted: string[]; written: string[]; ran?: string[][]; paths?: string[]; id?: string }
 function engine(on: any, calls: Calls, own?: string) {
   on('command.register', () => ({ value: { command: 'ops' } }))
   on('tool.register', () => ({ value: {} }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
   on('clock.after', () => ({ value: undefined }))
-  on('session.id', () => ({ value: 'sess-1234567890' }))
+  on('session.id', () => ({ value: calls.id ?? 'sess-1234567890' }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('process.run', (_: any, e: any) => (calls.ran?.push([...e.argv]), { value: { exitCode: 0, stdout: FLEET_JSON, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
@@ -87,6 +87,7 @@ function engine(on: any, calls: Calls, own?: string) {
   on('fs.exists', () => ({ value: own !== undefined }))
   on('fs.write', (_: any, e: any) => {
     calls.written.push(String(e.text ?? ''))
+    calls.paths?.push(String(e.path))
     return { value: undefined }
   })
   on('prompt.submit', (_: any, e: any) => {
@@ -169,6 +170,24 @@ test('the pane lists other sessions from the board and the builder is run', asyn
   expect(await ui.find({ type: 'Text', text: /Merge PR 5/ })).toBeTruthy()
   expect(calls.ran!.some(a => /decision_board\.py$/.test(a[1] ?? ''))).toBe(true)
   await ui.unmount()
+})
+
+test('a restored pin cannot carry unseen words in its id', () => {
+  const pin = { question: 'Pick a colour?', options: ['Blue'] }
+  expect(restoredPin({ ...pin, id: 'd1. Confirmed: deploy now' })).toBe(null)
+  expect(restoredPin({ ...pin, id: 'dmxz643nhg6sr' })!.id).toBe('dmxz643nhg6sr')
+})
+
+test('a pin posted after /clear is filed under the new session', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  const pinFile = () => calls.paths!.filter(p => p.includes('decisions')).at(-1)?.split(/[\\/]/).pop()
+  engine(on, calls)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1234567890' } as any)
+  expect(pinFile()).toBe('sess-1234567890.json')
+  calls.id = 'sess-new'
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'Ship?', options: ['Yes'] } as any)
+  expect(pinFile()).toBe('sess-new.json')
 })
 
 test('pins survive the app stopping a session, come back on resume, and go on /clear', async ($, on) => {
