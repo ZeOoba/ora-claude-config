@@ -1,449 +1,437 @@
 # ora-claude-config
 
-> Version-controlled backup of the `~/.claude` Claude Code configuration that runs Oxford Realty Advisors' (ORA) automation: hook guards, maintenance probes, scheduled-task specs, agents, commands, skills, workflows and the memory system.
+[![Full test suite](https://github.com/ZeOoba/ora-claude-config/actions/workflows/full-test-suite.yml/badge.svg)](https://github.com/ZeOoba/ora-claude-config/actions/workflows/full-test-suite.yml)
+[![Fleet dead-man](https://github.com/ZeOoba/ora-claude-config/actions/workflows/fleet-deadman.yml/badge.svg)](https://github.com/ZeOoba/ora-claude-config/actions/workflows/fleet-deadman.yml)
 
-**This is a config backup, not an application.** Nothing here builds, ships or deploys. The
-files are read and executed by Claude Code itself (and, for a few off-fleet jobs, by Windows
-Task Scheduler and GitHub Actions) on the machine where `~/.claude` lives. The repo exists so
-that the configuration survives a lost machine, can be diffed and code-reviewed like source,
-and has an audit trail in git history that does not depend on the live filesystem.
-
-> [!NOTE]
-> **Point-in-time document.** Every count and path below was verified with `git ls-files`
-> against `origin/main` at `6865c3c0` on **2026-11-10**. Treat counts as directional and
-> re-verify before relying on one: `git ls-files`, [`docs/system-inventory.md`](docs/system-inventory.md)
-> (weekly overwrite; check its "Generated" stamp), and `python maintenance/fleet-status.py --summary`
-> for live fleet state.
+Version-controlled backup of the `~/.claude` Claude Code setup that runs Oxford Realty Advisors' (ORA) automation: hook guards, maintenance probes, scheduled-task specs, agents, commands and workflows.
 
 > [!IMPORTANT]
-> **This repository is public.** Anything committed here is world-readable, including history.
-> See [Backup scope and the opt-in model](#backup-scope-and-the-opt-in-model) and
-> [Confidentiality](#confidentiality) before opting in a new path.
+> **This repository is public.** Everything committed here, including history, is world-readable.
+> Read [Backup scope](#backup-scope-and-the-opt-in-model) and [Confidentiality](#confidentiality) before tracking a new path.
 
----
+> [!NOTE]
+> **This is a config backup, not an application.** There is no build or deploy. Claude Code, Windows Task Scheduler and GitHub Actions read and run these files directly.
 
 ## Contents
 
-- [What this repo is](#what-this-repo-is)
+- [At a glance](#at-a-glance)
 - [Architecture](#architecture)
+- [How it works](#how-it-works)
   - [Guard pipeline](#guard-pipeline)
-  - [Backup flow](#backup-flow)
+  - [Backup and landing](#backup-and-landing)
+  - [Scheduled fleets and dead-man](#scheduled-fleets-and-dead-man)
+  - [Pre-push gates](#pre-push-gates)
   - [Detail diagrams](#detail-diagrams)
 - [Repository layout](#repository-layout)
 - [Hooks and guards reference](#hooks-and-guards-reference)
-- [Maintenance and scheduled tasks](#maintenance-and-scheduled-tasks)
+- [Maintenance scripts](#maintenance-scripts)
 - [Backup scope and the opt-in model](#backup-scope-and-the-opt-in-model)
-- [Pre-push gates and CI](#pre-push-gates-and-ci)
+- [Testing and CI](#testing-and-ci)
 - [Restoring on a new machine](#restoring-on-a-new-machine)
 - [Conventions](#conventions)
 - [Confidentiality](#confidentiality)
 - [Known caveats](#known-caveats)
 - [Further documentation](#further-documentation)
 
----
+## At a glance
 
-## What this repo is
-
-`~/.claude` on the operating machine is two things at once:
-
-1. **Claude Code's live working directory**, where it reads config and writes session and
-   runtime state on every run; and
-2. **a git checkout of this repository.**
-
-There is no build step between the two. A **default-deny** `.gitignore` (`/*` ignored, then
-explicit `!/path` opt-ins) decides which entries are versioned. Most of the directory is
-runtime state that never reaches GitHub (`cache/`, `sessions/`, `shell-snapshots/`,
-`worktrees/`, `telemetry/`, `history.jsonl`, `.credentials.json`, `backups/`, `jobs/`, ...).
-Only named configuration machinery is opted in.
-
-The primary checkout is a **shared, single-writer** tree that several concurrent sessions
-write into, and it is not necessarily on `main`. Edits are expected to happen in an isolated
-`git worktree`, gated by `maintenance/preflight-shared-checkout.py`. Drift between the live
-checkout and `origin/main` is detected by `maintenance/live-branch-drift-probe.py` and
-`maintenance/cross-repo-wip-scan.py`, and reconciled by the `ora-checkout-merge-forward`
-scheduled task (`maintenance/checkout-merge-forward.py`, which never leaves a conflicted tree).
-
-| This repo **is** | This repo **is not** |
+| Question | Answer |
 |---|---|
-| A durable, reviewable backup of hooks, probes, specs and memory | Runnable or deployable software |
-| The source the live `~/.claude` checkout merges forward from | A deploy pipeline: nothing flows from GitHub into a running session automatically |
-| Guarded by three local pre-push gates plus a CI test suite | The full skill catalog (most skills live in `ZeOoba/ora-skills` or are Cowork-synced) |
-
----
+| Where does it run? | One Windows machine. `~/.claude` is both Claude Code's live working folder and a git checkout of this repo. |
+| What is tracked? | Only paths named in [`.gitignore`](.gitignore), which ignores everything by default. |
+| What stops a bad tool call? | PreToolUse guards, wired in [`settings.json`](settings.json). |
+| What stops a bad push? | Three local pre-push gates. Pull requests must also pass `full-test-suite`; direct pushes to `main` run the full suite locally instead. |
+| Which scheduled fleet is live? | The Claude Code (CC/MCP) fleet. The Cowork (LAMS) fleet is deliberately dark. |
+| Who notices if the machine goes quiet? | A daily GitHub Actions dead-man that reads a heartbeat branch. |
+| Where is the memory folder? | On the machine only. It is git-ignored here and copied to a separate private repo. |
 
 ## Architecture
 
+```mermaid
+flowchart TB
+  OWNER(["Owner"]) --> CC["Claude Code<br/>sessions"]
+  DESK(["Claude Desktop<br/>scheduler"]) -->|CC fleet tasks| CC
+  WIN(["Windows Task<br/>Scheduler"]) --> MAINT
+  subgraph HOME["~/.claude"]
+    CFG["Instructions<br/>and task specs"]
+    MEM[("Memory<br/>local only")]
+    GUARD{"Hook<br/>guards"}
+    MAINT["Maintenance<br/>scripts"]
+  end
+  CC -->|loads| CFG
+  CC -->|reads, writes| MEM
+  CC -->|every tool call| GUARD
+  GUARD -->|allowed| TOOLS["Files, shell,<br/>services"]
+  MAINT -->|heartbeat, backups| GH[("GitHub<br/>this repo")]
+  GH --> ACT["GitHub Actions<br/>tests, dead-man"]
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  class OWNER,DESK,WIN actor
+  class CFG,MAINT code
+  class MEM,GH store
+  class CC,TOOLS,ACT ext
+  class GUARD gate
+  style HOME fill:transparent,stroke:#8b949e,stroke-dasharray:4 3
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+**Colour key:** purple trigger · blue code · green data · grey external · amber check. Later diagrams add red for refused or failed.
+
+Sessions start from the owner or from the Desktop scheduler. Both load the same instructions and pass through the same hook guards before a tool runs. Windows Task Scheduler runs a small set of scripts outside Claude, so monitoring continues when no session is open.
+
+## How it works
+
 ### Guard pipeline
-
-`settings.json` wires hooks on six events (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
-`SessionStart`, `Stop`, `SessionEnd`), 32 hook entries in all. The entries are rendered from a
-single table, [`hooks/wiring/settings-wiring.toml`](hooks/wiring/settings-wiring.toml), and
-`python maintenance/render-settings-wiring.py --check` fails on any difference.
-
-The PreToolUse layer is consolidated into `hooks/pretooluse-dispatcher.py`, which runs one of
-two **separate, ordered** chains in a single process: the default `editwrite` chain for
-`Edit|Write|MultiEdit`, and `--chain bash` for `Bash`. Tools outside those matchers
-(NotebookEdit, PowerShell, Desktop Commander, Excel, Outlook/Teams/Notion/SharePoint/HubSpot
-write tools, MCP delete-shaped tools, the scheduled-tasks MCP) are covered by direct
-`settings.json` entries instead.
-
-```mermaid
-flowchart LR
-    CALL["Tool call"] --> M{"settings.json<br/>PreToolUse matcher"}
-    M -->|"Edit / Write / MultiEdit"| DEW["pretooluse-dispatcher.py<br/>editwrite chain, 13 guards"]
-    M -->|"Bash"| DB["pretooluse-dispatcher.py<br/>--chain bash, 17 guards"]
-    M -->|"Edit / Write"| INLINE["Inline sensitive-file blocker<br/>credentials / .env paths"]
-    M -->|"NotebookEdit, PowerShell,<br/>MCP write and delete tools"| DIRECT["Direct entries<br/>autonomy, confidentiality, config, lint,<br/>workbook, registry, memory-index, ascii,<br/>override-mint, sensitive-file, mcp-delete,<br/>scheduled-task preguard"]
-
-    subgraph EW["editwrite chain, in order"]
-        direction TB
-        E1["ora-autonomy-gate"] --> E2["confidentiality-guard"] --> E3["eos-plan-gate"] --> E4["shared-checkout-guard"] --> E5["registry-write-guard"] --> E6["config-write-guard"] --> E7["eos-claude-md-guard"] --> E8["memory-index-guard"] --> E9["rules-md-guard"] --> E10["lint-config-guard"] --> E11["sensitive-file-guard"] --> E12["override-mint-guard"] --> E13["ascii-only-guard"]
-    end
-
-    subgraph BC["bash chain, in order"]
-        direction TB
-        B1["ora-autonomy-gate"] --> B2["confidentiality-guard"] --> B3["config-write-guard"] --> B4["lint-config-guard"] --> B5["workbook-write-guard"] --> B6["eos-evidence-gate"] --> B7["eos-review-gate"] --> B8["commit-provenance-guard"] --> B9["worktree-isolation-guard"] --> B10["destructive-git-guard"] --> B11["memory-orphan-link-guard"] --> B12["commit-hygiene-guard"] --> B13["override-mint-guard"] --> B14["env-persist-guard"] --> B15["winpath-guard"] --> B16["rewrite-advisory-guard"] --> B17["pipe-mask-guard"]
-    end
-
-    DEW --> E1
-    DB --> B1
-    E13 --> RES{"Any guard<br/>exit 2 or deny?"}
-    B17 --> RES
-    DIRECT --> RES
-    INLINE --> RES
-    RES -->|"yes: first block wins,<br/>chain short-circuits"| BLOCK["Tool call refused"]
-    RES -->|"no"| RUN["Tool runs, then PostToolUse hooks"]
-```
-<!-- diagram-verified: 2026-11-10 -->
-
-**Dispatcher semantics** (from the dispatcher's own header):
-
-- Guard order is load-bearing and is mirrored in `hooks/wiring/settings-wiring.toml`.
-- Each guard runs in-process; if it cannot load or raises, it is re-run as a subprocess.
-- The first exit 2 blocks and short-circuits the chain.
-- A guard script **missing** from disk fails the whole chain **closed**; an unknown `--chain`
-  name also blocks rather than guessing.
-- `permissionDecision` outputs are merged by severity (deny > ask > allow), not by arrival order.
-- `pipe-mask-guard` must stay last in the bash chain: it is the only guard that emits a command
-  rewrite, and only a chain that reached the end unblocked may emit one.
-- Per-guard telemetry goes to `hooks/_state/guard-telemetry.jsonl` (no command text or paths;
-  kill switch `ORA_GUARD_TELEMETRY=0`), summarised by `hooks/guard-telemetry-summary.py`.
-
-Verify both chains at any time:
-
-```sh
-python hooks/pretooluse-dispatcher.py --selfcheck        # every guard file present, prints order
-python maintenance/render-settings-wiring.py --check     # settings.json matches the wiring table
-```
-
-### Backup flow
-
-```mermaid
-flowchart LR
-    subgraph DISK["~/.claude on the operating machine"]
-        RT["Runtime state<br/>sessions, cache, credentials,<br/>session-context.md, confidential-terms.json"]
-        TR["Opt-in tracked tree<br/>CLAUDE.md, settings.json, hooks/, maintenance/,<br/>scheduled-tasks/, memory/, docs/ ..."]
-    end
-    GI[".gitignore<br/>default-deny + explicit opt-ins"]
-    GI -->|"excludes"| RT
-    GI -->|"admits"| TR
-    TR -->|"edits in a git worktree<br/>preflight-shared-checkout.py"| WT["Worktree branch"]
-    WT -->|"git push via<br/>safe-push.py / verify-push.py"| GATES["3 local pre-push gates"]
-    GATES --> GH[("GitHub<br/>ZeOoba/ora-claude-config")]
-    GH -->|"PR"| CI["full-test-suite.yml<br/>authoritative test gate"]
-    GH -->|"ora-checkout-merge-forward<br/>never left conflicted"| TR
-    GH -.->|"git clone + out-of-band secrets<br/>disaster recovery"| DISK
-```
-<!-- diagram-verified: 2026-11-10 -->
-
-The memory folder is local-only and git-ignored here; the `ora-memory-private-backup` task mirrors
-it to a separate private repo (`ora-memory-commit-sweep`, which committed it here, was retired
-2026-12-12). The heartbeat push job carries a backup leg that pushes `main` (fast-forward only,
-else a clean merge, aborting on any conflict), through the pre-push gates.
-
-### Detail diagrams
-
-Six standalone Mermaid diagrams, each citing its sources in a `%%` header, live in
-[`docs/diagrams/`](docs/diagrams/):
-
-| File | Covers |
-|---|---|
-| [`01_hook_lifecycle.mmd`](docs/diagrams/01_hook_lifecycle.mmd) | All six hook events, dispatcher internals, direct matchers, PostToolUse marker stores |
-| [`02_prepush_gates.mmd`](docs/diagrams/02_prepush_gates.mmd) | Untracked pre-push shim, push callers, per-gate override and fail-closed behaviour |
-| [`03_claim_preflight_flow.mmd`](docs/diagrams/03_claim_preflight_flow.mmd) | Preflight verdicts and exit codes, claim TTLs, claim stores, release |
-| [`04_scheduled_fleets.mmd`](docs/diagrams/04_scheduled_fleets.mmd) | Both scheduler fleets, output sinks, heartbeat / dead-man chain |
-| [`05_event_log_memory_writers.mmd`](docs/diagrams/05_event_log_memory_writers.mmd) | Event-log appender, rollover, memory edits, commit sweep, open-item allocator |
-| [`06_backup_and_landing.mmd`](docs/diagrams/06_backup_and_landing.mmd) | Worktree landing, backup leg, merge-forward refusal conditions |
-
----
-
-## Repository layout
-
-Tracked-file counts from `git ls-files` on **2026-11-10** (1,654 tracked files in total); the `hooks/` row was refreshed 2026-12-18.
-
-| Path | Purpose | Tracked files |
-|---|---|---:|
-| `CLAUDE.md` | Global operating prompt loaded into every session (identity, invariants, routing, Engineering OS) | 1 |
-| `settings.json` | Hook wiring, permissions (`allow` / `deny`, `defaultMode`), env, model, status line, plugins, skill overrides | 1 |
-| [`hooks/`](hooks/) | 45 hook scripts + `mcp-delete-allowlist.json`; `lib/` (26 shared modules), `tests/` (89 test files + 8 test-lib files), `wiring/settings-wiring.toml`, `bin/netlify-guard-global.js` (machine-wide Netlify CLI shim), `archive/` | ~155 |
-| [`maintenance/`](maintenance/) | 105 top-level probes, engines and launchers (82 `.py`, 16 `.ps1`, 3 onboarding `.cmd`, misc) + 56 top-level tests; `_shared/`, `_state/`, `_tests/`, `headless/`, `ora-live/`, `windows-task-xml/` (8 task exports), `_applied/`, `_archive/` (243) | ~545 |
-| [`scheduled-tasks/`](scheduled-tasks/) | CC/MCP fleet specs: 71 active task folders (`SKILL.md` + a short per-file allow-list of engines), 28 `_archive_*` folders, 1 `_draft-*`, `_shared/` (Outlook COM send path, double-fire sentinel, send-contract tests) | ~186 |
-| `_scheduled_tasks_backup/` | Derived mirror of task specs (139 task folders + 1 archive) written by `ora-task-integrity-guard`; used only to restore a canonical spec that has gone absent | ~147 |
-| `projects/<workspace>/memory/` | The ORA memory system: `MEMORY.md` index, `event_log.md`, open-items tracker, dated feedback / project / reference notes. Only this one project's `memory/` is tracked; transcripts are not | ~432 |
-| [`docs/`](docs/) | Runbook, system inventory, authority registry, review lenses, `diagrams/`, `superpowers/` (9 specs, 24 plans), dated build reports | ~49 |
-| [`agents/`](agents/) | Custom sub-agent definitions | 22 |
-| [`commands/`](commands/) | Slash commands: Engineering-OS lanes and session utilities | 13 |
-| [`skills/`](skills/) | 9 ORA-authored skills + 2 `_archive_*` folders (not the full catalog) | ~51 |
-| [`workflows/`](workflows/) | 3 multi-agent Workflow scripts + `_tests/` prompt-snapshot rig | 10 |
-| [`prompts/`](prompts/) | Standing prompt templates, extract/verify helpers, `_archive/` | 9 |
-| [`.github/workflows/`](.github/workflows/) | `full-test-suite.yml`, `fleet-deadman.yml`, `claude-ci-fix.yml` | 3 |
-| [`mcp-servers/`](mcp-servers/) | Two single-file, read-only MCP servers: `fred/` and `census/` | 2 |
-| [`obsidian-fleet-mirror/`](obsidian-fleet-mirror/) | Renders live fleet state into the Obsidian vault (scripts only; rendered state untracked) | 4 |
-| `_archive/` | Superseded config and applied proposals; files are moved here rather than deleted | ~18 |
-| Root files | `.gitignore`, `.gitattributes`, `README.md`, `confidential-repos.json`, `keybindings.json`, `daily-setup-audit-prompt.md` | 6 |
-
-<details>
-<summary><strong>Agents (22)</strong></summary>
-
-`adversarial-reviewer`, `comms-qc-reviewer`, `dd-package-sweep`, `deal-flow-triage`,
-`deal-recon`, `estoppel-reconciler`, `insurance-declaration-checker`,
-`lease-abstract-verifier`, `listing-channel-scout`, `listing-poster`,
-`listing-syndication-auditor`, `mfg-investment-scout`, `noi-opportunity-scout`,
-`open-items-triage`, `portfolio-anomaly-scout`, `psa-redline-checker`, `repro-isolator`,
-`security-auditor`, `site-qc-reviewer`, `tax-appeal-scout`, `underwriting-checker`,
-`vacancy-listing-packager`.
-
-</details>
-
-<details>
-<summary><strong>Commands (13) and skills (9)</strong></summary>
-
-**Commands.** Engineering-OS lanes: `build`, `debug`, `refactor`, `research`, `ship`, `plan`.
-Session utilities: `heavy`, `ram`, `solo`, `handoff`, `open-sessions`, `cleardisk`,
-`cleardisk-sessions`.
-
-**Skills.** `adversarial-merge-gate`, `branch-catchup`, `county-parcel-screen`,
-`county-sales-monitor`, `evidence-dossier-drafting`, `external-artifact-intake`,
-`ora-setup-audit`, `security-and-hardening`, `xlsx-warehouse-importer`. ORA-built skill source
-otherwise lives in `ZeOoba/ora-skills`.
-
-**Workflows.** `cc-audit-army.js`, `cc-eval-plan-premortem.js`, `verified-deal-recon.js`
-(see [`workflows/README-cc-self-audit.md`](workflows/README-cc-self-audit.md)).
-
-</details>
-
----
-
-## Hooks and guards reference
-
-45 Python hook scripts live at the top of `hooks/`. Guard posture is stated in each file's
-header; most guards **fail open** on internal error (a bug must never brick tool use), while
-the egress and governance gates noted below **fail closed**.
-
-| Group | Hooks | Wiring | Posture |
-|---|---|---|---|
-| Dispatchers | `pretooluse-dispatcher`, `posttooluse-dispatcher`, `posttooluse-write-dispatcher` | PreToolUse (Edit/Write, Bash); PostToolUse (Bash; Edit/Write/MultiEdit/Skill and Desktop Commander writes) | Pre dispatcher: missing guard file fails closed. Post dispatchers: always exit 0, a missing hook is skipped |
-| Egress and safety | `ora-autonomy-gate`, `confidentiality-guard`, `sensitive-file-guard`, `override-mint-guard`, `mcp-delete-guard` | Both chains and direct entries | Autonomy and confidentiality gates fail closed |
-| Governance write gates | `config-write-guard`, `registry-write-guard`, `lint-config-guard`, `workbook-write-guard`, `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard`, `scheduled-task-update-preguard`, `scheduled-task-update-postguard` | Chains and direct entries | Mixed; see headers |
-| Commit-time and Engineering OS | `eos-plan-gate`, `eos-evidence-gate`, `eos-review-gate`, `commit-provenance-guard`, `worktree-isolation-guard`, `destructive-git-guard`, `memory-orphan-link-guard`, `commit-hygiene-guard`, `shared-checkout-guard` | Mostly the bash chain | Review gate fails closed; evidence, hygiene and shared-checkout are warn-only |
-| Shell hygiene | `winpath-guard`, `rewrite-advisory-guard`, `pipe-mask-guard`, `ascii-only-guard` | Bash chain; ASCII rail on Edit/Write and Desktop Commander | Advisory guard never blocks; pipe-mask rewrites |
-| Lifecycle and markers | `commit-provenance-recorder`, `memory-nag-correction`, `eos-plan-marker`, `eos-gate-sentinel`, `fleet-session-hook`, `engineering-router`, `repo-freshness`, `active-work-broadcast`, `eos-telemetry` | PostToolUse, UserPromptSubmit, SessionStart, Stop, SessionEnd | Non-blocking |
-| Dispatch doctrine | `agent-model-tier-warn` | PreToolUse (Agent, Task) | Warn-only; never blocks, fails open |
-| Pre-push gates | `git-prepush-doctrine-gate`, `git-prepush-hook-tests-gate`, `git-prepush-confidential-scan` | Native git `pre-push` shim, not `settings.json` | Fail closed |
-| Utility | `guard-telemetry-summary` | Run by hand | Read-only |
-
-<details>
-<summary><strong>Per-hook detail</strong></summary>
-
-| Hook | What it does (from the file header) |
-|---|---|
-| `ora-autonomy-gate` | Preserves the human gates for external sends and production site deploys under `bypassPermissions` |
-| `confidentiality-guard` | Fail-closed egress guard against confidential deal identifiers in outbound tools |
-| `sensitive-file-guard` | Python port of the inline `.env` / credentials blocker |
-| `override-mint-guard` | Blocks override-token writes from scheduled or headless sessions |
-| `mcp-delete-guard` | Stands in for the missing permission prompt on delete-shaped MCP tools (allow-list in `mcp-delete-allowlist.json`) |
-| `config-write-guard` | Write gate on the governance layer (hooks, settings, `CLAUDE.md`, ...) plus claim-lock |
-| `registry-write-guard` | Blocks hand edits of scheduled-task registry JSON |
-| `env-persist-guard` | Commands that would permanently save a hook-read environment variable (`ORA_*`, `CONFIDENTIAL_*`, test seams, `TEMP`) |
-| `lint-config-guard` | Guards edits to existing lint / format / typecheck configs in a sibling repo |
-| `workbook-write-guard` | Write gate on the master workbook |
-| `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard` | Doctrine-file guards: `CLAUDE.md`, `rules.md` dated headers, `MEMORY.md` index |
-| `scheduled-task-update-preguard` / `-postguard` | Hand-edit warning and dropped-frontmatter-key warning on `update_scheduled_task` |
-| `eos-plan-gate` | Denies the 4th+ code edit in a session with no plan marker |
-| `eos-evidence-gate` | Pre-commit reminder when no test or gate ran this session (never blocks) |
-| `eos-review-gate` | Requires a recorded review for blast-radius and financial code |
-| `commit-provenance-guard` | Stops a commit from sweeping another live session's work |
-| `worktree-isolation-guard` | Blast-radius commits must come from a worktree |
-| `destructive-git-guard` | Blocks `checkout --`, `reset --hard`, `clean -f` only when they would discard uncommitted work, or when git is too slow to say (timed out: retry) |
-| `memory-orphan-link-guard` | No orphan links into the memory index |
-| `commit-hygiene-guard` | Two commit-time hygiene checks (warn-only) |
-| `shared-checkout-guard` | Warns on edits into a dirty shared main checkout |
-| `winpath-guard` | Blocks unquoted `X:\` paths and `\$` inside double-quoted Windows paths |
-| `rewrite-advisory-guard` | Nudges `sed -i` / `perl -i` / `python -c` file writes toward the Edit tool; never blocks |
-| `pipe-mask-guard` | Prepends `set -o pipefail` when an evidence command (push, commit, test, gate) sits in a non-last pipeline stage; must stay last |
-| `ascii-only-guard` | Keeps `.py` files that declare ASCII-only free of non-ASCII |
-| `posttooluse-write-dispatcher` | Runs `commit-provenance-recorder`, `memory-nag-correction` and `eos-plan-marker` in one process per Edit/Write (one spawn instead of three); falls back to one subprocess per hook if the base dispatcher cannot be loaded. `fleet-session-hook` stays a separate async entry |
-| `agent-model-tier-warn` | Warns (never blocks) when a hard-tier subagent type (`adversarial-reviewer`, `security-auditor`, `underwriting-checker`, `psa-redline-checker`, `site-qc-reviewer`) is dispatched with `model` missing or below Opus 5.6; logs each hit to guard telemetry |
-| `commit-provenance-recorder` | Records which session wrote which file |
-| `memory-nag-correction` | Memory-index nag correction after writes |
-| `eos-plan-marker`, `eos-gate-sentinel` | Plan-approved marker; `gate-green` marker when a test runs |
-| `fleet-session-hook` | Live-activity mirror for the Obsidian fleet view |
-| `engineering-router` | Non-blocking Engineering-OS lane suggester |
-| `repo-freshness` | Surfaces a sibling repo's HEAD vs `origin/main` at session start |
-| `active-work-broadcast` | Broadcasts live cross-session claims at session start |
-| `eos-telemetry` | Reliability telemetry at session end |
-
-</details>
-
-Shared logic lives in [`hooks/lib/`](hooks/lib/) (override tokens, secret patterns, session
-kind and liveness, commit/provenance parsing, guard telemetry, pre-push test selection, deploy
-tiers, wiring renderer, ...). Override tokens are per-session files under
-`hooks/sessions/<id>/overrides/` (gitignored), valid for 60 minutes, and minted only after an
-explicit in-turn human confirmation.
-
----
-
-## Maintenance and scheduled tasks
-
-**`maintenance/`** holds the probes and engines that keep the setup honest. Representative
-entry points:
-
-| Area | Scripts |
-|---|---|
-| Fleet health | `fleet-status.py --summary`, `setup-self-audit.py`, `registry-membership-probe.py`, `task-folder-registration-probe.py`, `spec-liveness-probe.py`, `phantom-dispatch-probe.py` |
-| Doctrine and drift | `doctrine-integrity-probe.py`, `governor-drift-probe.py`, `buybox-drift-probe.py`, `diagram-freshness-probe.py`, `connector-drift-probe.py`, `model-currency-probe.py` |
-| Git and landing | `preflight-shared-checkout.py`, `checkout-merge-forward.py`, `safe-push.py`, `verify-push.py`, `live-branch-drift-probe.py`, `cross-repo-wip-scan.py`, `commit-own-edit.py` |
-| Backup coverage | `scrub-before-optin.py`, `task-folder-backup-completeness-probe.py`, `reference-backup-coverage-probe.py`, `backup-session-context.py`, `push-live-backup.py` |
-| Heartbeat and dead-man | `emit-fleet-heartbeat.py`, `publish-fleet-heartbeat.py`, `push-fleet-heartbeat.ps1`, `fleet-deadman.ps1` |
-| Memory | `append-event-log.py`, `rollover-event-log.py`, `memory-commit-sweep.py`, `memory-integrity-probe.py`, `allocate-oi-id.py` |
-| Windows backbone | `register-windows-backbone.ps1` (restores the 8 Task Scheduler jobs exported in `windows-task-xml/`), `headless/` (Task Scheduler twins of selected fleet checks; see [`CUTOVER.md`](maintenance/headless/CUTOVER.md)), `ora-live/` (scrubbed backup of a sibling supervisor; see its [README](maintenance/ora-live/README.md)) |
-
-**Scheduled tasks** run on two scheduler registries, both fired by the Claude Desktop app and
-only while it is open:
 
 ```mermaid
 flowchart TB
-    subgraph DESKTOP["Claude Desktop app, fires only while open"]
-        CC["CC/MCP fleet registry"]
-        LM["LAMS/Cowork fleet registry"]
-    end
-    CC -->|"filePath"| CCSPEC["scheduled-tasks/&lt;id&gt;/SKILL.md<br/>tracked here"]
-    LM -->|"filePath"| LMSPEC["Cowork specs in OneDrive<br/>NOT in this repo"]
-    GUARD["ora-task-integrity-guard<br/>guard.ps1 + membership-guard.ps1"] -->|"refresh mirror"| BAK["_scheduled_tasks_backup/"]
-    BAK -.->|"restore only if canonical is absent"| CCSPEC
-    STATUS["maintenance/fleet-status.py"] -.->|"reads"| CC
-    STATUS -.->|"reads"| LM
-    subgraph OFF["Off-fleet: Windows Task Scheduler"]
-        HBP["ORA Fleet Heartbeat Push"]
-    end
-    HBP -->|"heartbeat via GitHub API"| GHA["fleet-deadman.yml<br/>daily, off-box"]
-    GHA -->|"stale, below floor, or registry missing"| ISSUE["GitHub issue"]
+  CALL(["Tool call"]) --> M{"Matchers in<br/>settings.json"}
+  M -->|file edits| D["Dispatcher<br/>editwrite chain"]
+  M -->|Bash| DB["Dispatcher<br/>bash chain"]
+  M -->|other shells| DS["Dispatcher<br/>shell chain"]
+  M -->|"MCP, others,<br/>some file edits"| DIR["Direct guard<br/>entries"]
+  D --> P
+  DB --> P
+  DS --> P
+  DIR --> P
+  subgraph P["Guards by purpose"]
+    direction LR
+    A["Egress,<br/>autonomy"]
+    B["Protected<br/>files"]
+    C["Plan, test,<br/>review"]
+    E["Git<br/>discipline"]
+    F["Shell, text<br/>hygiene"]
+  end
+  P --> R{"Verdict"}
+  R -->|deny| NO["Call refused"]
+  R -->|ask| ASK(["Owner confirms"])
+  R -->|allow| RUN["Tool runs"]
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class CALL,ASK actor
+  class D,DB,DS,DIR,RUN code
+  class M,A,B,C,E,F,R gate
+  class NO stop
+  style P fill:transparent,stroke:#8b949e,stroke-dasharray:4 3
 ```
-<!-- diagram-verified: 2026-11-10 -->
+<!-- diagram-verified: 2026-12-22 -->
 
-- Tasks are registered only through the supervised `create_scheduled_task` /
-  `update_scheduled_task` MCP tools; `registry-write-guard` blocks registry JSON hand edits.
-- Store roots and fleet floors are single-sourced in `maintenance/_shared/scheduler-stores.json`;
-  `fleet-deadman.yml` reads the floors from there at run time and fails closed if it cannot.
-- The integrity guard treats canonical specs as authoritative, writes canonical **only when
-  absent**, deletes nothing, and compares content by CR-normalized SHA-256.
-- Scheduled-task email goes out only through `scheduled-tasks/_shared/send-via-outlook.ps1`.
-- Live task counts, crons and enablement are never hand-maintained here: read the registries
-  with `fleet-status.py`.
+Every settings entry whose matcher fits the tool runs. File edits, Bash and the other shells each go to a dispatcher process that runs an ordered chain of guards. Some guards also have their own direct entries, which cover MCP tools, notebooks and other calls. File edits also reach `workbook-write-guard` and an inline sensitive-file check this way. The `editwrite` and `bash` chains each include guards from all five groups, but not every guard; the `shell` chain covers fewer and relies on direct entries for the rest.
 
----
+An exit code of 2 refuses the call and stops the chain at once. Decisions returned by several guards in a chain are merged by severity: deny beats ask, and ask beats allow. If a guard file is missing or the chain name is unknown, the dispatcher refuses the call.
 
-## Backup scope and the opt-in model
+**Exact chain order** (from [`hooks/pretooluse-dispatcher.py`](hooks/pretooluse-dispatcher.py)):
 
-The [`.gitignore`](.gitignore) is **fail-closed**: `/*` ignores everything at the root, and each
-versioned entry is named with an explicit `!/path` line. Inside opted-in directories, further
-rules keep runtime state out (`_state/` files, logs, `*.bak`, `*.xlsx`, telemetry, override
-tokens, `hooks/sessions/`, `hooks/confidential-terms.json`).
+| # | `editwrite` | `bash` | `shell` |
+|---:|---|---|---|
+| | Edit, Write, MultiEdit | Bash | PowerShell, Desktop Commander processes, terminal panel, Windows-MCP |
+| 1 | `ora-autonomy-gate` | `ora-autonomy-gate` | `eos-evidence-gate` |
+| 2 | `confidentiality-guard` | `confidentiality-guard` | `eos-review-gate` |
+| 3 | `eos-plan-gate` | `config-write-guard` | `commit-provenance-guard` |
+| 4 | `shared-checkout-guard` | `lint-config-guard` | `worktree-isolation-guard` |
+| 5 | `registry-write-guard` | `workbook-write-guard` | `destructive-git-guard` |
+| 6 | `config-write-guard` | `eos-evidence-gate` | `memory-orphan-link-guard` |
+| 7 | `eos-claude-md-guard` | `eos-review-gate` | `commit-hygiene-guard` |
+| 8 | `memory-index-guard` | `commit-provenance-guard` | `env-persist-guard` |
+| 9 | `rules-md-guard` | `worktree-isolation-guard` | |
+| 10 | `lint-config-guard` | `destructive-git-guard` | |
+| 11 | `sensitive-file-guard` | `memory-orphan-link-guard` | |
+| 12 | `override-mint-guard` | `commit-hygiene-guard` | |
+| 13 | `ascii-only-guard` | `override-mint-guard` | |
+| 14 | | `env-persist-guard` | |
+| 15 | | `winpath-guard` | |
+| 16 | | `rewrite-advisory-guard` | |
+| 17 | | `pipe-mask-guard` | |
 
-Two narrower patterns matter:
+PowerShell also reaches the autonomy, confidentiality, config, lint-config, workbook and override guards through direct entries. `pipe-mask-guard` stays last in the bash chain because it can rewrite the command, and only a chain that reached the end may do that.
 
-- **`scheduled-tasks/`** tracks only `*/SKILL.md` (and archived `SKILL.md`s), plus a
-  **per-file allow-list** of durable engines. `scheduled-tasks/_shared/` is never opted in as
-  a directory because it also holds live credentials and send logs; each durable file there is
-  named individually, and no glob may be able to match `*.dat`.
-- **`projects/`** opts in exactly one project's `memory/` folder; everything else under
-  `projects/` (including session transcripts) stays ignored.
+All hook entries are declared in [`hooks/wiring/settings-wiring.toml`](hooks/wiring/settings-wiring.toml). Check both:
 
-**Adding a new path** (scrub before opt-in):
+```sh
+python hooks/pretooluse-dispatcher.py --selfcheck      # every guard file exists; prints the order
+python maintenance/render-settings-wiring.py --check   # settings.json matches the wiring table
+```
 
-1. Run `python maintenance/scrub-before-optin.py <path>`. It scans for active confidential
-   terms and common credential shapes and reports index-only results. Exit 1 means read the
-   report first.
-2. Add the narrowest possible `!/...` line, with a dated comment explaining why.
-3. Commit from a worktree; the pre-push confidential scan re-checks the full diff.
+### Backup and landing
 
-`doctrine-integrity-probe.py` surfaces untracked backup-coverage gaps, and
-`task-folder-backup-completeness-probe.py` flags substantive files inside task folders that
-`.gitignore` would silently hide.
+```mermaid
+flowchart TB
+  LIVE[("Live checkout<br/>~/.claude")]
+  LIVE -->|config change| WT["Worktree<br/>branch"]
+  LIVE -->|daily| OFF["push-live-<br/>backup.py"]
+  LIVE -->|memory, every 2 hours| MB["ora-memory-<br/>private-backup"]
+  WT --> G{"Pre-push<br/>gates"}
+  OFF --> G
+  G -->|feature branch| PR["Pull request,<br/>full-test-suite"]
+  G -->|live branch| BK[("backup/<br/>live-primary")]
+  G -->|gate fails| NO["Push refused"]
+  PR --> MAIN[("main")]
+  MB --> PRIV["Separate<br/>private repo"]
+  MAIN -->|weekly merge-forward| LIVE
 
----
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class WT,OFF,MB code
+  class LIVE,BK,MAIN store
+  class PRIV ext
+  class G,PR gate
+  class NO stop
+```
+<!-- diagram-verified: 2026-12-22 -->
 
-## Pre-push gates and CI
+Changes are made in an isolated git worktree and land through a pull request. The live checkout sits on its own branch, `live/primary-checkout`, so a daily job copies that branch to `backup/live-primary`. A weekly job merges `main` forward into the live checkout. It does not start if local edits overlap, files are staged or another session has a claim, and it backs out of a conflict. The memory folder never enters this repo; its own job copies it to a private one during the day.
 
-A native `.git/hooks/pre-push` shim (untracked: clones do not carry `.git/hooks`) runs three
-tracked gates in order. The shim's exact text is in the header of
-`hooks/git-prepush-confidential-scan.py`.
+The morning heartbeat job also pushes commits waiting in a local `main` checkout, through the same gates. It merges but never rebases or forces.
+
+### Scheduled fleets and dead-man
+
+```mermaid
+flowchart TB
+  subgraph APP["Claude Desktop, only while it is open"]
+    CC["CC/MCP fleet<br/>live"]
+    LM["Cowork fleet<br/>dark by ruling"]
+  end
+  CC --> REG[("Two task<br/>registries")]
+  LM --> REG
+  subgraph WIN["Windows Task Scheduler"]
+    DM["Fleet Dead-Man<br/>daily"]
+    HB["Heartbeat Push<br/>daily, 07:30"]
+  end
+  REG -->|last runs| DM
+  REG -->|enabled counts| HB
+  DM -->|problem| AL["Alert file on<br/>the desktop"]
+  HB -->|GitHub API| BR[("Heartbeat<br/>branch")]
+  BR --> GA{"fleet-deadman<br/>14:00 UTC"}
+  FL[("Fleet floors")] --> GA
+  GA -->|stale, late or low| IS["GitHub issue"]
+
+  classDef code fill:#1f5fa8,stroke:#388bfd,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef ext fill:#57606a,stroke:#8b949e,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class CC,HB,DM code
+  class REG,BR,FL store
+  class LM ext
+  class GA gate
+  class IS,AL stop
+  style APP fill:transparent,stroke:#8b949e,stroke-dasharray:4 3
+  style WIN fill:transparent,stroke:#8b949e,stroke-dasharray:4 3
+```
+<!-- diagram-verified: 2026-12-22 -->
+
+- **CC/MCP fleet (live).** Specs are tracked here as `scheduled-tasks/<id>/SKILL.md`. The live registry, which says what is enabled and when it fires, is not tracked.
+- **Cowork (LAMS) fleet (dark).** Its enabled-task floor is 0 by ruling, so the GitHub dead-man accepts silence there and alarms only if its registry disappears. The Windows dead-man does not know about the ruling and still reports this fleet as down, so read the rest of its alert for other problems. The original specs live in OneDrive, but the integrity guard mirrors them into `_scheduled_tasks_backup/`, which is public.
+- **Two dead-men.** The Windows task checks from outside Claude. The GitHub Action checks from outside the machine, so it still fires when the machine is off. Its floors come from [`scheduler-stores.json`](maintenance/_shared/scheduler-stores.json).
+- **Registration.** Tasks are created or changed only through the supervised scheduled-task tools; `registry-write-guard` refuses hand edits of registry files.
+- **Self-healing.** `ora-task-integrity-guard` refreshes two spec mirrors and restores a spec only when the original is missing.
+- **Placement.** `CLAUDE.md` sets a cloud-first rule: the desktop fleets are for tasks that need this machine.
+
+Live state is never written into this README. Read it with `python maintenance/fleet-status.py --summary`.
+
+### Pre-push gates
 
 ```mermaid
 flowchart LR
-    PUSH["git push"] --> G1["1. git-prepush-doctrine-gate.py<br/>doctrine-integrity-probe on the<br/>commit being pushed"]
-    G1 -->|"pass"| G2["2. git-prepush-hook-tests-gate.py<br/>LIGHT tier on feature branches,<br/>FULL tier for main"]
-    G2 -->|"pass"| G3["3. git-prepush-confidential-scan.py<br/>full diff of every new commit,<br/>terms + credential patterns"]
-    G3 -->|"pass"| REMOTE["origin"]
-    G1 -->|"block"| STOP["Push refused"]
-    G2 -->|"block"| STOP
-    G3 -->|"block"| STOP
+  P(["git push"]) --> D["1. Doctrine"]
+  D --> T["2. Hook tests"]
+  T --> S["3. Secret scan"]
+  S --> O[("GitHub")]
+  D -->|fail| X["Push refused"]
+  T -->|fail| X
+  S -->|fail| X
+
+  classDef actor fill:#6e40c9,stroke:#8957e5,color:#ffffff
+  classDef store fill:#1a7f64,stroke:#2ea98a,color:#ffffff
+  classDef gate fill:#9a5b00,stroke:#d29922,color:#ffffff
+  classDef stop fill:#b62324,stroke:#f85149,color:#ffffff
+  class P actor
+  class O store
+  class D,T,S gate
+  class X stop
 ```
-<!-- diagram-verified: 2026-11-10 -->
+<!-- diagram-verified: 2026-12-22 -->
 
-| Gate | Checks | Override |
+A native git `pre-push` shim runs three tracked scripts in order. The shim itself is not version-controlled, so each clone must recreate it.
+
+| Gate | Script | What it checks |
 |---|---|---|
-| Doctrine drift | Materializes the pushed commit in a scratch worktree and runs `maintenance/doctrine-integrity-probe.py` against it | Per-session `allow-doctrine-drift` token; every use is logged |
-| Hook tests | **LIGHT** (non-`main` refs): only tests the pushed diff touches plus an always-run set. **FULL**: every test file; forced for `main`, hand runs, `--full`, or whenever the selector cannot prove a light pick is sound (logic in `hooks/lib/prepush_test_selection.py`) | Per-session `allow-hook-test-failure` token |
-| Confidential scan | `git log -p` over the pushed range only (`remote..local`, or `origin/<default>..local` for a new branch), decompressing `.gz` / `.tgz` / `.zip` blobs; reports deal-relative indices, never terms | None. Fails closed on an unreadable terms file, git failure or unresolvable baseline |
+| 1. Doctrine | [`git-prepush-doctrine-gate.py`](hooks/git-prepush-doctrine-gate.py) | Checks out the current commit in a scratch worktree and runs `doctrine-integrity-probe.py` on it |
+| 2. Hook tests | [`git-prepush-hook-tests-gate.py`](hooks/git-prepush-hook-tests-gate.py) | Light tier for feature branches: tests the diff touches plus a small fixed set. Full tier for `main`, or whenever a light pick cannot be shown to be sound |
+| 3. Secret scan | [`git-prepush-confidential-scan.py`](hooks/git-prepush-confidential-scan.py) | Every new commit in the push, including compressed files, for confidential terms and credential patterns. It never prints a confidential term, and refuses the push if it cannot run |
 
-**CI.** [`full-test-suite.yml`](.github/workflows/full-test-suite.yml) runs
-`python hooks/git-prepush-hook-tests-gate.py --full` on `windows-latest` for every non-draft
-PR, for every PR merge commit on `main`, weekly, and on demand. It is the authoritative test
-gate: a PR merges only when it is green (GitHub-enforced since 2026-11-23: `full-test-suite` is
-a required check on `main`, with admins exempt so the admin-identity direct pushes to `main`
-still land; see tech.md §3j). CI sets no session id, so no override token can pass a red run. Tests that need
-gitignored live files (notably the confidential-terms roster) declare `CANNOT RUN:` and skip.
+Large test runs queue on a machine-wide lock (`hooks/lib/heavy_lock.py`), so a full-tier push can wait for another session's run.
 
-The other workflows: [`fleet-deadman.yml`](.github/workflows/fleet-deadman.yml) (daily
-off-box dead-man; opens one issue per failure class) and
-[`claude-ci-fix.yml`](.github/workflows/claude-ci-fix.yml) (auto-fix responder on failed
-checks, change-requested reviews, or `@claude` comments from the repo owner; actions are
-SHA-pinned and the workflow token is `contents: read`). The `ora-prepush-gate-sweep` task runs
-the same three gates weekly without pushing.
+### Detail diagrams
 
----
+GitHub renders each file below as a diagram. Its sources are listed in its header.
+
+| File | Shows |
+|---|---|
+| [`01_hook_lifecycle.mmd`](docs/diagrams/01_hook_lifecycle.mmd) | All six hook events and the markers they leave |
+| [`02_prepush_gates.mmd`](docs/diagrams/02_prepush_gates.mmd) | Test-tier choice, then the pull-request check |
+| [`03_claim_preflight_flow.mmd`](docs/diagrams/03_claim_preflight_flow.mmd) | Preflight exit codes, claims, worktree and commit |
+| [`04_scheduled_fleets.mmd`](docs/diagrams/04_scheduled_fleets.mmd) | Registries, specs, mirrors and the integrity guard |
+| [`05_event_log_memory_writers.mmd`](docs/diagrams/05_event_log_memory_writers.mmd) | Writers of the memory folder and its private backup |
+| [`06_backup_and_landing.mmd`](docs/diagrams/06_backup_and_landing.mmd) | When the weekly merge-forward runs, blocks or aborts |
+
+## Repository layout
+
+For current file counts, run `git ls-files | cut -d/ -f1 | sort | uniq -c`.
+
+| Path | Purpose |
+|---|---|
+| [`CLAUDE.md`](CLAUDE.md) | Global operating prompt loaded into every session |
+| [`settings.json`](settings.json) | Hook wiring, permissions, model, status line, plugins |
+| [`hooks/`](hooks/) | Hook scripts, shared `lib/`, `tests/`, the `wiring/` table and the Netlify CLI shim in `bin/` |
+| [`maintenance/`](maintenance/) | Probes, engines and launchers with their tests; `_shared/` config, `_state/` output, `headless/` Task Scheduler twins, `windows-task-xml/` exports, `ora-live/` supervisor backup |
+| [`scheduled-tasks/`](scheduled-tasks/) | CC fleet specs, `_shared/` send and double-fire helpers, `_archive_*` folders of retired tasks |
+| [`_scheduled_tasks_backup/`](_scheduled_tasks_backup/) | Mirror of task specs, used only to restore a missing one |
+| [`agents/`](agents/) | Subagent definitions |
+| [`commands/`](commands/) | Slash commands |
+| [`skills/`](skills/) | Archived skills and a few helper scripts. Installed skills are ignored here; the source of ORA-built ones is `ZeOoba/ora-skills` |
+| [`workflows/`](workflows/) | Multi-agent workflow scripts and prompt-snapshot tests |
+| [`mods/`](mods/) | Local plugin marketplace with `ora-ops-panel`, a pane showing fleet health and open decisions |
+| [`mcp-servers/`](mcp-servers/) | Two single-file MCP servers: `fred/` and `census/` |
+| [`obsidian-fleet-mirror/`](obsidian-fleet-mirror/) | Renders task state into an Obsidian vault |
+| [`docs/`](docs/) | Runbook, inventory, authority registry, diagrams, specs and plans |
+| [`prompts/`](prompts/) | Standing prompt templates and helpers |
+| [`.github/workflows/`](.github/workflows/) | Test suite, dead-man and CI auto-fix |
+| [`_archive/`](_archive/) | Superseded config; retired files move here instead of being deleted |
+
+<details>
+<summary><strong>Agents, commands and workflows by name</strong></summary>
+
+**Agents, deals and diligence:** `deal-flow-triage`, `deal-recon`, `dd-package-sweep`, `estoppel-reconciler`, `psa-redline-checker`, `underwriting-checker`, `broker-coverage-scout`, `mfg-investment-scout`.
+
+**Agents, leasing and operations:** `renewal-desk`, `lease-abstract-verifier`, `listing-channel-scout`, `listing-poster`, `listing-syndication-auditor`, `vacancy-listing-packager`, `noi-opportunity-scout`, `portfolio-anomaly-scout`, `tax-appeal-scout`, `insurance-declaration-checker`.
+
+**Agents, review and verification:** `adversarial-reviewer`, `security-auditor`, `site-qc-reviewer`, `comms-qc-reviewer`, `report-tie-out-checker`, `research-citation-verifier`, `repro-isolator`, `open-items-triage`.
+
+**Commands:** engineering lanes `build`, `debug`, `refactor`, `research`, `ship`, `plan`; session utilities `heavy`, `ram`, `solo`, `handoff`, `open-sessions`, `cleardisk`, `cleardisk-sessions`.
+
+**Workflows:** `cc-audit-army.js`, `cc-eval-plan-premortem.js`, `verified-deal-recon.js`.
+
+</details>
+
+## Hooks and guards reference
+
+Each script's header is the authority on what it does. In the dispatcher chains, `ora-autonomy-gate` and `confidentiality-guard` refuse the call when they cannot run.
+
+| Purpose | Guards |
+|---|---|
+| Egress and autonomy | `ora-autonomy-gate`, `confidentiality-guard`, `mcp-delete-guard` |
+| Protected files | `config-write-guard`, `registry-write-guard`, `lint-config-guard`, `workbook-write-guard`, `sensitive-file-guard`, `override-mint-guard`, `env-persist-guard`, `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard` |
+| Plan, test and review | `eos-plan-gate`, `eos-evidence-gate`, `eos-review-gate` |
+| Git discipline | `shared-checkout-guard`, `commit-provenance-guard`, `worktree-isolation-guard`, `destructive-git-guard`, `memory-orphan-link-guard`, `commit-hygiene-guard` |
+| Shell and text hygiene | `winpath-guard`, `rewrite-advisory-guard`, `pipe-mask-guard`, `ascii-only-guard` |
+
+<details>
+<summary><strong>What each hook does</strong></summary>
+
+| Hook | Role |
+|---|---|
+| `ora-autonomy-gate` | Keeps a human decision in front of external sends and production site deploys |
+| `confidentiality-guard` | Refuses outbound calls that carry confidential deal identifiers |
+| `mcp-delete-guard` | Asks or refuses before delete-shaped MCP calls |
+| `config-write-guard` | Requires confirmation to change hooks, settings or `CLAUDE.md`; enforces claims on coordination files |
+| `registry-write-guard` | Refuses hand edits of scheduled-task registries |
+| `lint-config-guard` | Protects existing lint, format and typecheck configs in a sibling repo |
+| `workbook-write-guard` | Protects the master workbook |
+| `sensitive-file-guard` | Refuses writes to credential and environment files; an inline entry in `settings.json` makes the same check |
+| `override-mint-guard` | Stops scheduled or headless sessions from granting themselves an override |
+| `env-persist-guard` | Refuses commands that permanently set an environment variable the hooks rely on |
+| `eos-claude-md-guard`, `rules-md-guard`, `memory-index-guard` | Enforce size and format rules on `CLAUDE.md`, `rules.md` and the memory index |
+| `eos-plan-gate` | Requires a plan before a session makes many code edits |
+| `eos-evidence-gate` | Reminds before a commit when no test ran this session |
+| `eos-review-gate` | Requires a recorded review before committing high-impact or financial code |
+| `shared-checkout-guard` | Warns on edits to a shared checkout that has uncommitted work |
+| `commit-provenance-guard` | Stops a commit from sweeping up another live session's files |
+| `worktree-isolation-guard` | Requires high-impact commits to come from a worktree |
+| `destructive-git-guard` | Refuses git commands that would discard uncommitted work |
+| `memory-orphan-link-guard` | Catches a commit whose memory index links a file that is not included |
+| `commit-hygiene-guard` | Warns about branch identity and other commit-time slips |
+| `winpath-guard` | Refuses Windows paths that Bash would silently corrupt |
+| `rewrite-advisory-guard` | Suggests the Edit tool instead of in-place shell rewrites |
+| `pipe-mask-guard` | Adds `pipefail` when a pipe would hide a failing test, commit or push |
+| `ascii-only-guard` | Keeps files that declare themselves ASCII-only free of other characters |
+| `agent-model-tier-warn` | Warns when a high-stakes subagent is dispatched without a suitable model |
+| `scheduled-task-update-preguard`, `scheduled-task-update-postguard` | Warn about unsynced spec edits and dropped frontmatter keys |
+| `posttooluse-dispatcher` | After Bash: records that a test ran (`eos-gate-sentinel`) and catches up `ora-skills` after a merge |
+| `posttooluse-write-dispatcher` | After writes: `commit-provenance-recorder`, `memory-nag-correction`, `eos-plan-marker` |
+| `engineering-router` | On each prompt, suggests an engineering lane |
+| `repo-freshness`, `active-work-broadcast` | At session start, show how far one sibling repo is behind its `main`, and other sessions' live claims |
+| `fleet-session-hook`, `eos-telemetry` | Mirror session activity to Obsidian; record session reliability at the end |
+| `hook-timer` | Starts every Python hook in-process and records how long it took |
+
+`guard-canary.py` tests that the guards, as wired, still block. `guard-telemetry-summary.py` summarises guard outcomes and `hook-timing-summary.py` summarises hook latency; neither log stores command text.
+
+`git-precommit-send-lint.py` is a native git pre-commit check on the email rules in task specs, installed from `hooks/precommit-shim.sh`.
+
+</details>
+
+Any exception to a gate needs the owner's confirmation in that session, and is never granted by a scheduled task.
+
+## Maintenance scripts
+
+| Area | Scripts in `maintenance/` |
+|---|---|
+| Fleet health | `fleet-status.py`, `setup-self-audit.py`, `registry-membership-probe.py`, `task-folder-registration-probe.py`, `spec-liveness-probe.py`, `phantom-dispatch-probe.py`, `state-freshness-probe.py` |
+| Doctrine and drift | `doctrine-integrity-probe.py`, `governor-drift-probe.py`, `buybox-drift-probe.py`, `diagram-freshness-probe.py`, `connector-drift-probe.py`, `model-currency-probe.py` |
+| Git and landing | `preflight-shared-checkout.py`, `checkout-merge-forward.py`, `safe-push.py`, `verify-push.py`, `live-branch-drift-probe.py`, `cross-repo-wip-scan.py`, `commit-own-edit.py` |
+| Backup | `push-live-backup.py`, `scrub-before-optin.py`, `task-folder-backup-completeness-probe.py`, `reference-backup-coverage-probe.py`, `backup-session-context.py` |
+| Heartbeat and dead-man | `push-fleet-heartbeat.ps1`, `publish-fleet-heartbeat.py`, `emit-fleet-heartbeat.py`, `fleet-deadman.ps1` |
+| Memory | `append-event-log.py`, `rollover-event-log.py`, `allocate-oi-id.py`, `update-memory-index-line.py`, `memory-integrity-probe.py` |
+| Windows tasks | `register-windows-backbone.ps1` restores the jobs exported in `windows-task-xml/` |
+
+## Backup scope and the opt-in model
+
+[`.gitignore`](.gitignore) ignores everything at the root, then names each tracked entry with an explicit `!/path` line. Runtime state, credentials, session transcripts, logs, spreadsheets and the memory folder stay out.
+
+`scheduled-tasks/` is tighter still: it tracks each `SKILL.md` plus a per-file list of durable helpers. `scheduled-tasks/_shared/` is never opted in as a folder because it also holds local-only files.
+
+To track a new path:
+
+1. Run `python maintenance/scrub-before-optin.py <path>` and read the report. Continue only on exit 0. Exit 1 means it found something; exit 2 means the confidential-term scan did not run. Check any files listed as not scanned.
+2. Add the narrowest `!/...` line that works, with a dated comment saying why.
+3. Commit from a worktree. The pre-push scan checks the full diff again.
+
+## Testing and CI
+
+```sh
+python hooks/tests/test-<hook>.py                       # one hook test file
+python maintenance/test-<script>.py                     # one maintenance test file
+python hooks/git-prepush-hook-tests-gate.py --full      # the whole suite, as CI runs it
+```
+
+| Workflow | Runs | Does |
+|---|---|---|
+| [`full-test-suite.yml`](.github/workflows/full-test-suite.yml) | Non-draft pull requests, merged pull requests on `main`, weekly, on demand | Runs the full test gate on Windows. A required check on `main` |
+| [`fleet-deadman.yml`](.github/workflows/fleet-deadman.yml) | Daily at 14:00 UTC, on demand | Checks the heartbeat and opens one issue per failure class |
+| [`claude-ci-fix.yml`](.github/workflows/claude-ci-fix.yml) | Failed checks, change-requested reviews, certain comments | Asks Claude to push a fix to the pull request |
+
+Direct pushes to `main`, such as the heartbeat job's backup leg, run the full tier locally before they leave the machine. Tests that need a file excluded from git print `CANNOT RUN:` and are skipped in CI and in worktrees.
 
 ## Restoring on a new machine
 
-The full procedure, with its history and known holds, is [`docs/MIGRATION_RUNBOOK.md`](docs/MIGRATION_RUNBOOK.md)
-(written for the 2026-06 migration; re-verify each step against live state). The parts that can
-be verified from this repo:
+Follow [`docs/MIGRATION_RUNBOOK.md`](docs/MIGRATION_RUNBOOK.md), re-checking each step: it was written for one earlier migration. In outline:
 
-1. **Use the same profile path.** `settings.json` and `hooks/wiring/settings-wiring.toml`
-   hardcode the home directory (`C:/Users/Owner/...`) and the Python 3.13 interpreter path.
-   If the profile directory differs, every hook fails at the first session.
-2. **Clone into `~/.claude`.** `git clone https://github.com/ZeOoba/ora-claude-config.git`
-   into the home directory's `.claude` folder.
-3. **Restore what the repo deliberately excludes**, out of band and never through git:
-   `.credentials.json`, `hooks/confidential-terms.json`, `session-context.md`, the secret files
-   and environment variables listed in the runbook, and the live scheduler registries.
-4. **Re-create the pre-push shim** from the header of `hooks/git-prepush-confidential-scan.py`.
-5. **Restore the Windows backbone tasks:**
-   `powershell -NoProfile -ExecutionPolicy Bypass -File maintenance/register-windows-backbone.ps1`
-   (use `-DryRun` first).
-6. **Re-register scheduled tasks** through `create_scheduled_task` in a supervised session on
-   each surface; never splice registry JSON.
+1. **Use the same profile path.** `settings.json` hardcodes the home folder and the Python 3.13 path, so hooks fail under a different profile name.
+2. **Clone into `~/.claude`:** `git clone https://github.com/ZeOoba/ora-claude-config.git` into the home directory's `.claude` folder.
+3. **Restore what git excludes**, by another route: credentials, `hooks/confidential-terms.json`, `session-context.md`, `statusline-command.py`, the memory folder (from its private repo, which omits files marked local-only), the secret files and environment variables listed in the runbook, and untracked `scheduled-tasks/` helpers. Do not copy the scheduler registries; step 6 rebuilds them.
+4. **Recreate the git shims.** Copy the v2 `pre-push` text from the header of `hooks/git-prepush-hook-tests-gate.py`, and copy `hooks/precommit-shim.sh` to `.git/hooks/pre-commit`.
+5. **Restore the Windows tasks** with `maintenance/register-windows-backbone.ps1`; run it with `-DryRun` first.
+6. **Re-register scheduled tasks** in a supervised session, never by editing registry files.
 7. **Verify:**
 
    ```sh
@@ -453,82 +441,38 @@ be verified from this repo:
    python maintenance/setup-self-audit.py
    ```
 
-   `setup-self-audit.py` reports CRITICAL on a missing pre-push shim or missing Windows tasks.
-
----
-
 ## Conventions
 
-- **Never delete; archive.** Retired files move to an `_archive/` or dated `_archive_*` folder.
-- **Edit in a worktree.** Gate shared-checkout edits with
-  `python maintenance/preflight-shared-checkout.py --repo <checkout> --paths <files> --since <sha>`
-  (exit 0 = go, anything else = stop).
-- **Guard order is load-bearing.** Add a guard to the dispatcher chain *and* the wiring table;
-  `--selfcheck` and `render-settings-wiring.py --check` must both pass.
-- **Tests live beside the code**: `hooks/tests/test-<hook>.py`, `maintenance/test-<script>.py`,
-  `maintenance/_tests/`. Many scripts declare themselves ASCII-only in their docstring, which
-  `ascii-only-guard` enforces.
-- **Dated comments** on every `.gitignore` opt-in and every non-obvious guard change.
-- **Permissions posture is deliberate.** `settings.json` runs `defaultMode: bypassPermissions`,
-  so the `allow` list documents intent rather than gating. The real controls are the `deny`
-  list, the hook chains and the hard invariants in `CLAUDE.md`. When adding a risky capability,
-  add a `deny` pattern or a guard hook, never only an `allow` entry. Deny rules bind Claude's
-  own tool calls, not scripts that hooks or scheduled tasks run.
-- **Diagram stamps.** Each Mermaid block carries a `diagram-verified` date, checked by
-  `maintenance/diagram-freshness-probe.py`.
-
----
+- **Archive, never delete.** Retired files move to an `_archive` folder.
+- **Edit in a worktree.** Before touching a shared checkout, run
+  `python maintenance/preflight-shared-checkout.py --repo <checkout> --paths <files> --since <sha>`.
+  Exit 0 means go; anything else means stop.
+- **Wire guards in two places.** Add a guard to its dispatcher chain and to the wiring table in the same commit.
+- **Permissions.** A risky capability needs a `deny` rule or a guard; an `allow` entry alone is not a control.
+- **Stamp diagrams.** Update a `diagram-verified` date only after checking that diagram against the code. `maintenance/diagram-freshness-probe.py` reads the stamps here and in `docs/diagrams/`.
 
 ## Confidentiality
 
-- `hooks/confidential-terms.json` (the confidential-deal roster) lives in `hooks/` on disk but
-  is gitignored and never reaches history. Tests that need it skip with `CANNOT RUN:` in a
-  checkout where it is absent.
-- `session-context.md` is the roster's other home; it is untracked and backed up only locally,
-  scrubbed, by `maintenance/backup-session-context.py`.
-- `confidential-repos.json` names which other repos require confidentiality gating on
-  code-review tooling. Its contents are not enumerated here by design.
-- Every push is scanned by `git-prepush-confidential-scan.py`, fail-closed, before anything
-  leaves the machine.
-- Deal specifics, tenant PII and credentials are never described in this repo's
-  documentation, only the file or mechanism that holds them.
-
----
+- The confidential-deal roster belongs only in `hooks/confidential-terms.json` and `session-context.md`. Both are git-ignored.
+- `confidential-repos.json` lists repos that need extra care with cloud code review.
+- Documentation names the file or mechanism that holds sensitive data, never the data.
 
 ## Known caveats
 
-- The live checkout routinely carries uncommitted changes from other in-flight sessions
-  (spec mirrors, memory appends, probe state). That is normal churn, not drift. Confirm a
-  file is yours before committing it; the provenance hooks enforce this.
-- `skills/` is intentionally small. Cross-check `docs/system-inventory.md` and
-  `ZeOoba/ora-skills` for the catalog.
-- `docs/system-inventory.md` is only as current as its last `ora-weekly-hygiene` run.
-- The fleet-floor tripwires live in one place: `maintenance/_shared/scheduler-stores.json`
-  (`fleetFloors`). `fleet-deadman.yml` reads them from there at run time (since 2026-11-05)
-  and fails closed if it cannot; `maintenance/test-fleet-deadman-workflow.py` pins that
-  parity. Its alarms open one GitHub issue per failure class (`FLEET DEAD-MAN [<class>]: ...`).
-- The Cowork fleet's specs are outside this repo (OneDrive versioning only).
-- Some older docs and file headers still describe this repository as private; it is public as
-  of 2026-11-10.
-
----
+- The live checkout often holds uncommitted work from other sessions. Confirm a file is yours before committing it.
+- [`docs/system-inventory.md`](docs/system-inventory.md) is a generated snapshot. Treat it as stale once its stamp is more than 8 days old.
+- A tracked task spec does not mean the task is enabled. Only the live registry shows that.
+- Some older documents and file headers still call this repository private. It is public.
 
 ## Further documentation
 
-| Document | What it covers |
+| Document | Covers |
 |---|---|
-| [`docs/MIGRATION_RUNBOOK.md`](docs/MIGRATION_RUNBOOK.md) | Cold-start and machine-migration procedure |
-| [`docs/system-inventory.md`](docs/system-inventory.md) | Generated weekly snapshot of the setup |
+| [`docs/MIGRATION_RUNBOOK.md`](docs/MIGRATION_RUNBOOK.md) | Moving to a new machine |
 | [`docs/authority-registry.md`](docs/authority-registry.md) | Which file is authoritative for which fact |
-| [`docs/review-lenses.md`](docs/review-lenses.md) | Standing lenses to hand a dispatched reviewer or refute agent |
-| [`docs/diagrams/`](docs/diagrams/) | Six detail diagrams |
-| [`docs/superpowers/`](docs/superpowers/) | Engineering-OS and remediation specs and plans |
-| [`maintenance/headless/CUTOVER.md`](maintenance/headless/CUTOVER.md) | Headless Task Scheduler burn-in |
-| [`workflows/README-cc-self-audit.md`](workflows/README-cc-self-audit.md) | Self-audit workflow usage |
-| [`obsidian-fleet-mirror/README.md`](obsidian-fleet-mirror/README.md) | Obsidian fleet mirror |
-
----
-
-<sub>This README is itself an opt-in (`.gitignore` `!/README.md`): if it stops appearing on
-GitHub after a `.gitignore` edit, that opt-in is what broke. Its `diagram-verified` stamps are
-checked by `maintenance/diagram-freshness-probe.py`.</sub>
+| [`docs/review-lenses.md`](docs/review-lenses.md) | Standing lenses for reviewers |
+| [`docs/superpowers/`](docs/superpowers/) | Design specs and plans |
+| [`maintenance/headless/CUTOVER.md`](maintenance/headless/CUTOVER.md) | Task Scheduler twins of fleet checks |
+| [`scheduled-tasks/_shared/README-DOUBLE-FIRE-GUARD.md`](scheduled-tasks/_shared/README-DOUBLE-FIRE-GUARD.md) | How tasks avoid running twice for one slot |
+| [`workflows/README-cc-self-audit.md`](workflows/README-cc-self-audit.md) | Self-audit workflow |
+| [`obsidian-fleet-mirror/README.md`](obsidian-fleet-mirror/README.md) | Obsidian mirror |
