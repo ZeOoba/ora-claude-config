@@ -225,6 +225,15 @@ test('an unreadable pin file is never overwritten', async ($, on) => {
   expect(calls.paths!.filter(p => p.includes('decisions'))).toEqual([])
 })
 
+test('an unreadable pin file still shows the other sessions, and not this one', async ($, on) => {
+  engine(on, { submitted: [], written: [] }, '{torn')
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Merge PR 5/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Own\?/ })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('pins survive the app stopping a session, come back on resume, and go on /clear', async ($, on) => {
   const calls: Calls = { submitted: [], written: [] }
   engine(on, calls, OWN_PIN)

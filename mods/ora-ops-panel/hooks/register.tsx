@@ -282,7 +282,8 @@ async function refreshBoard($: any, now = false) {
   }
   try {
     const board = JSON.parse(await $.fs.read(BOARD_JSON))
-    const own = await currentId($)
+    // An unreadable pin file rejects currentId; the other sessions still have to show.
+    const own = await currentId($).catch(() => $.session.id())
     await update($, peers, () => peersFromBoard(board, own))
   } catch {
     /* mid-write or not built: the next tick reads it */
