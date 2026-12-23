@@ -107,6 +107,25 @@ class MergeTests(unittest.TestCase):
             self.assertEqual((code, out), (2, ""), kw)
             self.assertIn("MERGE FAILED", err)
 
+    def test_a_table_cut_off_before_its_closing_blank_line_fails(self):
+        cut = REPORT.split("\n\n  context =")[0]
+        for text in (cut, cut + "\n"):
+            code, out, err = self.run_main(report=text)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("cut off", err)
+
+    def test_telemetry_in_an_unexpected_shape_fails_instead_of_counting_zero(self):
+        good = {"usageCount": 1}
+        for rec in ({"uses": 9}, {"usageCount": "9"}, {"usageCount": None},
+                    {"usageCount": True}, {"usageCount": -1}, 9, None, []):
+            code, out, err = self.run_main(usage={"solo": good, "build": rec})
+            self.assertEqual((code, out), (2, ""), rec)
+            self.assertIn("build", err)
+        for raw in ("[]", '{"skillUsage": [1]}', '{"skillUsage": "x"}'):
+            code, out, err = self.run_main(raw_usage=raw)
+            self.assertEqual((code, out), (2, ""), raw)
+            self.assertIn("MERGE FAILED", err)
+
 
 if __name__ == "__main__":
     unittest.main()

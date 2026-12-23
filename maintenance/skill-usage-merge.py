@@ -48,6 +48,8 @@ def parse_report(text):
         if not m:
             raise MergeError(f"unreadable table row: {ln.strip()!r}")
         rows.append({**m.groupdict(), "uses": int(m["uses"])})
+    else:
+        raise MergeError("the skill table is cut off (no blank line after it)")
     if not rows:
         raise MergeError("the skill table has no rows")
     return rows
@@ -57,7 +59,10 @@ def merge_usage(usage):
     """{last segment: {full name: count}}, names with a zero count left out."""
     merged = {}
     for name, rec in usage.items():
-        count = rec.get("usageCount") or 0
+        count = rec.get("usageCount") if isinstance(rec, dict) else None
+        # A renamed or retyped field must not read as zero: that lists used skills as unused.
+        if type(count) is not int or count < 0:
+            raise MergeError(f"no whole-number usageCount in the telemetry for {name!r}")
         if count:
             merged.setdefault(last_segment(name), {})[name] = count
     return merged
@@ -65,10 +70,11 @@ def merge_usage(usage):
 
 def load_usage(path):
     try:
-        usage = json.loads(path.read_text(encoding="utf-8")).get("skillUsage")
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise MergeError(f"cannot read telemetry {path}: {exc}") from exc
-    if not usage:
+    usage = data.get("skillUsage") if isinstance(data, dict) else None
+    if not usage or not isinstance(usage, dict):
         raise MergeError(f"no skillUsage telemetry in {path}")
     return usage
 
