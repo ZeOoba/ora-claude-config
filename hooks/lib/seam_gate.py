@@ -49,7 +49,7 @@ TEMP_VARS = ("TEMP", "TMP", "TMPDIR")
 # Not seams, but values a hook trusts from the environment; persisting them is blocked too.
 # (PYTHONPATH/PYTHONHOME can shadow the modules hooks import; GIT_DIR redirects their git calls.)
 TRUSTED_OS_VARS = ("COMPUTERNAME", "USERDNSDOMAIN", "PYTHONPATH", "PYTHONHOME", "GIT_DIR",
-                   "CLAUDE_CODE_ENTRYPOINT")
+                   "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_HOST_SESSION_ID")
 
 # Every TEST-ONLY seam a hook in hooks/ or hooks/lib/ reads (inventory 2026-12-18). Adding a
 # seam: register it here AND read it through seam_path / seam_path_list / seam_value.

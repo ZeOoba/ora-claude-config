@@ -166,9 +166,16 @@
           and before the SEND-STATE-UNKNOWN append (that span includes the Outlook cold-start wait and
           the send timeout, up to a few minutes) is unrecorded; so is a disk that fills in that span.
           -ForceResend skips the check (human-directed).
+      7 = internal-only send, code 2 or 4 twice: the script's one retry is spent and NOTHING was sent.
+          The log line carries FALLBACK_DRAFT_REQUIRED and stdout gets one line starting
+          "FALLBACK_DRAFT_REQUIRED:". The caller never retries; it creates ONE Outlook DRAFT to the same
+          internal recipients through the M365 connector, never sends it, and flags the failure
+          (EMAIL_DELIVERY.md Step 4). This script only asks for the draft; it cannot make one.
+          A send with any external recipient never returns 7: it keeps 2/4.
     With -DedupTaskId + -DedupPeriodKey ("contract mode") the script itself retries exit 2/4
-    ONCE, so the caller retries nothing. Without them ("legacy mode") the only internal retry
-    is the existing one on RPC_E_CALL_REJECTED, a legacy caller may retry 2/4 once, and the
+    ONCE, so the caller retries nothing. Without them ("legacy mode") the script does the same for an
+    internal-only send, so it reports 7, not 2/4; a legacy send with an external recipient keeps only
+    the RPC_E_CALL_REJECTED retry and its caller may retry 2/4 once. In legacy mode the
     same subject to the same To is refused for 60 minutes after a logged SEND-STATE-UNKNOWN.
     All sends are appended to C:\Users\Owner\.claude\scheduled-tasks\_shared\send-log.txt
 
@@ -768,7 +775,7 @@ foreach ($s in $SimPlan) {
 # Fail-closed by design: a message whose body promises an attachment must never
 # go out without it, so ANY bad entry rejects the whole send before Outlook is
 # touched. Same exit code as the other argument faults above (1) -- attachment
-# faults never widen the exit contract (see .NOTES, codes 0-6): this check reuses exit 1.
+# faults never widen the exit contract (see .NOTES, codes 0-7): this check reuses exit 1.
 $ResolvedAttachments = @()
 if ($PSBoundParameters.ContainsKey('Attachment')) {
     # Under `powershell -File` -- how the whole fleet invokes this script -- a
@@ -925,6 +932,18 @@ function Test-IsInternalRecipient {
 $allRecipients = @($To -split ';') + @($Cc -split ';') |
     ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique
 $externalRecipients = @($allRecipients | Where-Object { -not (Test-IsInternalRecipient $_) })
+
+# D18: what to do after a 2/4 outcome (nothing was sent). Pure, so the external branch can be tested without an
+# authorized external send. InternalOnly sends always get the one retry and then 7 (draft fallback); a send with
+# an external recipient keeps the pre-D18 behaviour, because an unattended draft to a counterparty is not canon.
+function Resolve-FailureAction {
+    param([int]$Code, [int]$Attempt, [bool]$Contract, [bool]$InternalOnly, [bool]$Rejected)
+    if ($Code -ne 2 -and $Code -ne 4) { return @{ Retry = $false; ExitCode = $Code } }
+    $mayRetry = $Contract -or $InternalOnly -or ($Code -eq 2 -and $Rejected)
+    if ($Attempt -eq 1 -and $mayRetry) { return @{ Retry = $true; ExitCode = $Code } }
+    if ($InternalOnly -and $Attempt -gt 1) { return @{ Retry = $false; ExitCode = 7 } }
+    return @{ Retry = $false; ExitCode = $Code }
+}
 
 # R-05 ordering: the early dedup lookup may only skip the stuck verdict for an INTERNAL-only send. An external
 # recipient reaches the outbound check below, which consumes a single-use authorization; a run that is stuck and
@@ -1277,16 +1296,25 @@ while ($true) {
         $hrText = if ($null -ne $o.HResult) { "0x{0:X8}" -f $o.HResult } else { "n/a" }
         $msg = "Outlook COM failed (HRESULT=$hrText): $($o.Message) -- Send() was not invoked (retry-safe)"
     }
-    # Contract mode: the script owns the one retry of 2/4 (Send() never ran, or the callee refused it),
-    # so the caller retries nothing. Legacy mode keeps only the pre-R-05 RPC_E_CALL_REJECTED retry.
-    # Exit 6 returned above and is never retried.
-    $retryable = ($attemptNo -eq 1) -and ($ContractMode -or (($o.Code -eq 2) -and ($o.HResult -eq $RPC_E_CALL_REJECTED)))
-    if ($retryable) {
+    # The script owns the one retry of 2/4 (Send() never ran, or the callee refused it) in contract mode
+    # and for every internal-only send, so those callers retry nothing. A legacy send with an external
+    # recipient keeps only the pre-R-05 RPC_E_CALL_REJECTED retry. Exit 6 returned above, never retried.
+    $act = Resolve-FailureAction -Code $o.Code -Attempt $attemptNo -Contract ([bool]$ContractMode) -InternalOnly ($externalRecipients.Count -eq 0) -Rejected ($o.HResult -eq $RPC_E_CALL_REJECTED)
+    if ($act.Retry) {
         Write-Log "WARN" "$msg -- retrying once in ${RetryDelaySec}s$TagLog"
         Start-Sleep -Seconds $RetryDelaySec
         continue
     }
     $exhausted = if ($attemptNo -gt 1) { " (retry exhausted)" } else { "" }
-    Write-Log "ERROR" "$msg$exhausted$TagLog"
-    exit $o.Code
+    # The marker goes BEFORE $TagLog: Get-DedupState closes a key only on a line that still ends with the tag.
+    $fallback = if ($act.ExitCode -eq 7) { " -- FALLBACK_DRAFT_REQUIRED (exit 7)" } else { "" }
+    Write-Log "ERROR" "$msg$exhausted$fallback$TagLog"
+    if ($act.ExitCode -eq 7) {
+        Write-Output ("FALLBACK_DRAFT_REQUIRED: nothing was sent and the one retry is spent; do not run this send again. " +
+            "Create ONE Outlook draft with the M365 connector (outlook_create_draft) to the same internal recipients, subject and body, " +
+            "unless Drafts already holds it; never call outlook_send_mail or outlook_send_draft. Name any attachment by its local path in the draft body. " +
+            "Then add 'EMAIL DELIVERY FAILED (COM; draft created)' to this task's Notion Automation Health completion row, so a later run can see a draft is waiting. " +
+            "If this task may not use the connector, skip the draft and write 'EMAIL DELIVERY FAILED (COM; NO draft)' there instead.")
+    }
+    exit $act.ExitCode
 }

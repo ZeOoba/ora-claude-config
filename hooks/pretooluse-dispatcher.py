@@ -80,7 +80,7 @@ The same technique was then applied to the Bash token, so this file now serves
 TWO chains, selected by `--chain`:
 
   GUARD_CHAIN      (default, no argument)  <- settings.json matcher Edit|Write|MultiEdit
-  BASH_GUARD_CHAIN (--chain bash)          <- settings.json matcher Bash
+  BASH_GUARD_CHAIN (--chain bash)          <- settings.json matcher Bash|Monitor
 
 They are SEPARATE constants and must stay that way: only 4 of the 10 Bash
 guards are also in GUARD_CHAIN. Collapsing them into one list would run

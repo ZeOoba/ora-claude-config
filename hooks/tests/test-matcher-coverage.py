@@ -162,6 +162,7 @@ def expectations(chains):
         "Write": ew | {"inline:sensitive-file-blocker", "workbook-write-guard"},
         "MultiEdit": ew | {"workbook-write-guard"},
         "Bash": bash,
+        "Monitor": bash,  # same Git Bash as Bash (2026-12-22); it may lose no guard Bash has
         "NotebookEdit": {"ora-autonomy-gate", "confidentiality-guard",
                          "config-write-guard", "lint-config-guard",
                          "workbook-write-guard"},
@@ -219,6 +220,12 @@ def expectations(chains):
         exp[p + "interact_with_process"] = dc_shell | egress
         exp[p + "write_pdf"] = dc_shell | egress
         exp[p + "read_file"] = set()
+    # 2026-12-22: the other local shell / file writers, under both server spellings.
+    for p in ("mcp__Windows-MCP__", "mcp__local_Windows-MCP__"):
+        exp[p + "PowerShell"] = set(egress)
+        exp[p + "FileSystem"] = set(egress)
+    for p in ("mcp__Filesystem__", "mcp__local_Filesystem__"):
+        exp[p + "edit_file"] = set(egress)
     return exp
 
 

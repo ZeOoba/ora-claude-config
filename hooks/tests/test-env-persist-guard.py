@@ -194,6 +194,7 @@ BLOCK = [
     ("setx PYTHONPATH", "setx PYTHONPATH C:/evil", "Bash"),
     ("setx GIT_DIR", "setx GIT_DIR C:/evil", "Bash"),
     ("setx entrypoint", "setx CLAUDE_CODE_ENTRYPOINT sdk", PS),
+    ("setx host session id", "setx CLAUDE_CODE_HOST_SESSION_ID local_x", PS),
     ("padding does not hide it", "\n" * 4000 + "-" * 4000 + "\nsetx ORA_X 1", "Bash"),
     # --- adversarial review round 2, C1
     ("SP -Verb before args", "Start-Process setx -Verb RunAs -ArgumentList 'ORA_X 1 /M'", PS),
