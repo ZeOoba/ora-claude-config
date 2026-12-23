@@ -23,11 +23,28 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Overridable for the runner's own tests (ORA_PS_SUITE_TIMEOUT). A timeout is always a FAIL.
 PER_SUITE_TIMEOUT = int(os.environ.get("ORA_PS_SUITE_TIMEOUT", "200"))
+# Suites that need longer on a loaded machine, in seconds FROM LAUNCH. The heartbeat suite builds
+# real git repos: it passed 77/77 in 422s on 2026-12-22 with the CPU at 100%.
+SLOW_SUITE_TIMEOUTS = {"test-push-fleet-heartbeat-ps1.ps1": 450}
+# No wait runs past this many seconds from launch. It stays under 480, the pre-push gate's doubled
+# budget for this whole runner, so a hung suite is named here instead of the gate killing us first.
+OVERALL_DEADLINE = 460
 ENV_SKIP_SENTINEL = "CANNOT RUN:"
+
+
+def suite_wait(name, elapsed):
+    """Seconds to wait for a suite launched `elapsed` seconds ago. ORA_PS_SUITE_TIMEOUT wins."""
+    if "ORA_PS_SUITE_TIMEOUT" in os.environ:
+        return PER_SUITE_TIMEOUT
+    left = max(1, int(OVERALL_DEADLINE - elapsed))
+    if name in SLOW_SUITE_TIMEOUTS:
+        return max(1, min(left, int(SLOW_SUITE_TIMEOUTS[name] - elapsed)))
+    return min(left, PER_SUITE_TIMEOUT)
 
 
 def kill_tree(p):
@@ -65,6 +82,7 @@ def main():
         return 1
 
     procs = []
+    launched = time.monotonic()
     for s in suites:
         p = subprocess.Popen([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", s],
                              cwd=args.dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -74,8 +92,9 @@ def main():
     failed = 0
     for s, p in procs:
         name = os.path.basename(s)
+        wait = suite_wait(name, time.monotonic() - launched)
         try:
-            out, _ = p.communicate(timeout=PER_SUITE_TIMEOUT)
+            out, _ = p.communicate(timeout=wait)
             rc = p.returncode
         except subprocess.TimeoutExpired:
             kill_tree(p)
@@ -83,7 +102,7 @@ def main():
                 out, _ = p.communicate(timeout=10)   # bounded: never wait on a straggler's pipe
             except subprocess.TimeoutExpired:
                 out = ""
-            rc = "timeout(%ss)" % PER_SUITE_TIMEOUT
+            rc = "timeout(%ss)" % wait
         if rc == 0:
             print("PASS %s" % name)
         else:

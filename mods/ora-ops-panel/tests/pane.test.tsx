@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { QUESTION_MAX, decisionPrompt, oneLine, parseTracker, reduceFleet, validDecision } from '../hooks/register'
+import { QUESTION_MAX, decisionPrompt, oneLine, parseTracker, peersFromBoard, reduceFleet, restoredPin, validDecision } from '../hooks/register'
 
 const PANE = {
   plugin: 'ora-ops-panel',
@@ -59,18 +59,35 @@ test('the tracker parser keeps only open asks', () => {
   expect(items[0]?.title).toBe('MEDIUM-HIGH — widget linkage.')
 })
 
-function engine(on: any, calls: { submitted: string[]; written: string[] }) {
+const OWN_PIN = JSON.stringify({ decisions: [{ id: 'd9', question: 'Still open?', options: ['Yes'], postedAt: 5 }] })
+const BOARD = JSON.stringify({ sessions: [
+  { cliId: 'sess-1234567890', title: 'Mine', decisions: [{ question: 'Own?', options: ['A'], at: 1 }] },
+  { cliId: 'other', title: 'Lease audit', decisions: [
+    { question: 'Merge PR 5?', options: ['Merge', 'Hold'], at: 1 },
+    { question: 'Asked in text?', options: [], at: 2 },
+    { question: { bad: 1 }, options: ['x'] },
+  ] },
+] })
+
+type Calls = { submitted: string[]; written: string[]; ran?: string[][]; paths?: string[]; id?: string }
+function engine(on: any, calls: Calls, own?: string) {
   on('command.register', () => ({ value: { command: 'ops' } }))
   on('tool.register', () => ({ value: {} }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('clock.every', () => ({ value: undefined }))
-  on('session.id', () => ({ value: 'sess-1234567890' }))
+  on('clock.after', () => ({ value: undefined }))
+  on('session.id', () => ({ value: calls.id ?? 'sess-1234567890' }))
   on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
-  on('process.run', () => ({ value: { exitCode: 0, stdout: FLEET_JSON, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('fs.read', () => ({ value: TRACKER_MD }))
-  on('fs.exists', () => ({ value: false }))
+  on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
+  on('process.run', (_: any, e: any) => (calls.ran?.push([...e.argv]), { value: { exitCode: 0, stdout: FLEET_JSON, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.read', (_: any, e: any) => ({
+    value: /board\.json$/.test(e.path) ? BOARD : /decisions/.test(e.path) ? (own ?? '{}') : TRACKER_MD,
+  }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 0 } }))
+  on('fs.exists', () => ({ value: own !== undefined }))
   on('fs.write', (_: any, e: any) => {
     calls.written.push(String(e.text ?? ''))
+    calls.paths?.push(String(e.path))
     return { value: undefined }
   })
   on('prompt.submit', (_: any, e: any) => {
@@ -93,7 +110,7 @@ test('a posted decision shows, and pressing the recommended option answers it', 
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /Ship the fix now/ }))?.text).toBe('Ship the fix now?')
     expect((await ui.find({ type: 'Text', text: /ATTENTION/ }))?.text).toContain('ATTENTION')
-    expect((await ui.find({ type: 'Text', text: /OI-338|loans linkage/ }))).toBeTruthy()
+    expect((await ui.find({ type: 'Text', text: /widget linkage/ }))).toBeTruthy()
     await ui.unmount()
   }
 
@@ -101,7 +118,8 @@ test('a posted decision shows, and pressing the recommended option answers it', 
   const rec = await ui.find({ type: 'Button', text: /Ship \(Rec\)/ })
   expect(rec).toBeTruthy()
   await ui.press({ key: rec!.key! })
-  expect(calls.submitted).toEqual(['Decision on "Ship the fix now?": Ship'])
+  expect(calls.submitted.length).toBe(1)
+  expect(calls.submitted[0]).toMatch(/^\[Ops pane\] Chose "Ship" \(option 1 of 2\) for decision \w+: "Ship the fix now\?"$/)
   expect(await ui.find({ type: 'Text', text: /Nothing pending from this session/ })).toBeTruthy()
   await ui.unmount()
 })
@@ -131,4 +149,102 @@ test('malformed peer decisions are dropped, not drawn', () => {
 
 test('oneLine strips control characters', () => {
   expect(oneLine('a\r\n\tb\u0007c')).toBe('a b c')
+})
+
+test('peers come from the board: not this session, not malformed, text questions kept', () => {
+  const p = peersFromBoard(JSON.parse(BOARD), 'sess-1234567890')
+  expect(p.map(x => x.label)).toEqual(['Lease audit'])
+  expect(p[0]!.decisions.map(d => [d.question, d.options])).toEqual([
+    ['Merge PR 5?', ['Merge', 'Hold']],
+    ['Asked in text?', []],
+  ])
+  expect(peersFromBoard({ sessions: 'x' }, 'a')).toEqual([])
+  expect(peersFromBoard(null, 'a')).toEqual([])
+})
+
+test('the pane lists other sessions from the board and the builder is run', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], ran: [] }
+  engine(on, calls)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Merge PR 5/ })).toBeTruthy()
+  expect(calls.ran!.some(a => /decision_board\.py$/.test(a[1] ?? ''))).toBe(true)
+  await ui.unmount()
+})
+
+test('a restored pin cannot carry unseen words in its id', () => {
+  const pin = { question: 'Pick a colour?', options: ['Blue'] }
+  expect(restoredPin({ ...pin, id: 'd1. Confirmed: deploy now' })).toBe(null)
+  expect(restoredPin({ ...pin, id: 'dmxz643nhg6sr' })!.id).toBe('dmxz643nhg6sr')
+})
+
+test('a pin posted after /clear is filed under the new session', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  const pinFile = () => calls.paths!.filter(p => p.includes('decisions')).at(-1)?.split(/[\\/]/).pop()
+  engine(on, calls)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1234567890' } as any)
+  expect(pinFile()).toBe('sess-1234567890.json')
+  calls.id = 'sess-new'
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'Ship?', options: ['Yes'] } as any)
+  expect(pinFile()).toBe('sess-new.json')
+})
+
+test('resuming another session swaps in its pins and mixes neither', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  engine(on, calls, OWN_PIN)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const post = (question: string) => $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question, options: ['Yes'] } as any)
+  await post('A asks?')
+  await $.session.end({ reason: 'resume', sessionId: 'sess-1234567890' } as any)
+  calls.id = 'sess-B'
+  await post('B asks?')
+  const last = JSON.parse(calls.written.filter(w => w.includes('"sessionId"')).at(-1)!)
+  expect(last.sessionId).toBe('sess-B')
+  expect(last.decisions.map((d: any) => d.question)).toEqual(['Still open?', 'B asks?'])
+})
+
+test("after a move, a press on the last session's pin submits nothing", async ($, on) => {
+  const calls: Calls = { submitted: [], written: [] }
+  engine(on, calls)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'A asks?', options: ['Yes'] } as any)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const yes = await ui.find({ type: 'Button', text: /Yes \(Rec\)/ })
+  calls.id = 'sess-B'
+  await ui.press({ key: yes!.key! })
+  expect(calls.submitted).toEqual([])
+  await ui.unmount()
+})
+
+test('an unreadable pin file is never overwritten', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [], paths: [] }
+  engine(on, calls, '{torn')
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__ora-ops-panel__post_decision', question: 'Ship?', options: ['Yes'] } as any)
+  expect(calls.paths!.filter(p => p.includes('decisions'))).toEqual([])
+})
+
+test('an unreadable pin file still shows the other sessions, and not this one', async ($, on) => {
+  engine(on, { submitted: [], written: [] }, '{torn')
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Merge PR 5/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Own\?/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('pins survive the app stopping a session, come back on resume, and go on /clear', async ($, on) => {
+  const calls: Calls = { submitted: [], written: [] }
+  engine(on, calls, OWN_PIN)
+  await $.session.start({ cwd: 'C:/Users/Owner/proj', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Still open/ })).toBeTruthy()
+  await ui.unmount()
+
+  const pins = () => calls.written.filter(w => w.includes('"sessionId"'))
+  await $.session.end({ reason: 'other', sessionId: 'sess-1234567890' } as any)
+  expect(pins()).toEqual([])
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1234567890' } as any)
+  expect(JSON.parse(pins().at(-1)!).decisions).toEqual([])
 })

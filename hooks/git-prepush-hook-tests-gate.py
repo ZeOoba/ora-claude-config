@@ -350,6 +350,7 @@ NOT_RUN = {
     "maintenance/test-fleet-deadman-ps1.ps1": _PS_MAINT,
     "maintenance/test-guard-integrity-engine.ps1": _PS_MAINT,
     "maintenance/test-push-fleet-heartbeat-ps1.ps1": _PS_MAINT,
+    "maintenance/test-run-native-audit.ps1": _PS_MAINT,
     "maintenance/test-stuck-session-watchdog.ps1": _PS_MAINT,
     "maintenance/test-sweep-override-tokens.ps1": _PS_MAINT,
     "maintenance/test-task-integrity-lib.ps1": _PS_MAINT,

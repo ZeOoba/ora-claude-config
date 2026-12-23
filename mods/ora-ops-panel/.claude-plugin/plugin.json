@@ -1,6 +1,6 @@
 {
   "name": "ora-ops-panel",
-  "version": "0.1.0",
-  "description": "Pinned pane beside every Code session: dual-fleet scheduled-task health plus the open decisions waiting on Gabriel (this session, other sessions, and the open-items tracker).",
+  "version": "0.2.1",
+  "description": "Pinned pane beside every Code session: dual-fleet scheduled-task health plus the open decisions waiting on Gabriel (this session, other sessions, and the open-items tracker). Keeps the one-page board of every session's open decisions current (/board).",
   "types": "./types/index.d.ts"
 }

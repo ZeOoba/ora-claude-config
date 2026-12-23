@@ -558,7 +558,7 @@ def _fallback_tokenize_lines(lines, lo, hi, segs):
 
 def shell_dialects(tool_name):
     """Dialects to read `tool_name`'s command line in; a guard acts on EITHER reading.
-    Bash -> bash only (unchanged). EVERY other shell tool -> powershell AND bash.
+    Bash and Monitor (same Git Bash) -> bash only. EVERY other shell tool -> powershell AND bash.
 
     WHY BOTH, even for the native PowerShell tool (REFUTE rounds 5-6): before this change
     every tool's command was read with the bash rules alone. Each round that let a new
@@ -568,7 +568,7 @@ def shell_dialects(tool_name):
     the guard a superset of the old one BY CONSTRUCTION; the PowerShell reading only ADDS
     what bash rules cannot see (backtick escapes, `git -C C:\\path`, Set-Location). Cost:
     the bash reading's old false blocks on PowerShell syntax stay, exactly as before."""
-    if tool_name == "Bash":
+    if tool_name in ("Bash", "Monitor"):
         return ("bash",)
     return ("powershell", "bash")
 

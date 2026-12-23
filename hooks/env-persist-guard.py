@@ -88,7 +88,7 @@ except Exception:  # noqa: BLE001
 
     def _is_shell_tool(tool_name):
         return isinstance(tool_name, str) and (
-            tool_name in ("Bash", "PowerShell") or tool_name.endswith(
+            tool_name in ("Bash", "Monitor", "PowerShell") or tool_name.endswith(
                 ("__start_process", "__interact_with_process", "__run_in_terminal",
                  "Windows-MCP__PowerShell")))
 
@@ -826,9 +826,9 @@ def findings(text, dialects, depth=0):
 
 
 def _dialects(tool):
-    """Bash -> bash. The Desktop Commander process tools can start any shell -> both. The other
+    """Bash and Monitor -> bash. The Desktop Commander process tools can start any shell -> both. The other
     tools always run PowerShell."""
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):
         return ("bash",)
     if tool.endswith(("__start_process", "__interact_with_process")):
         return ("powershell", "bash")

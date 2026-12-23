@@ -18,7 +18,7 @@ async function runWorkflow(scriptPath, args, canned) {
   const phases = [];
   const agent = async (prompt, opts = {}) => {
     const label = opts.label || '?';
-    calls.push({ label, agentType: opts.agentType || null, prompt });
+    calls.push({ label, agentType: opts.agentType || null, model: opts.model || null, prompt });
     const resp = canned(label);
     if (resp === undefined) throw new Error('no canned response for label: ' + label);
     return resp;
@@ -60,6 +60,8 @@ function standardCanned(overrides = {}) {
   };
   return (label) => (label in overrides ? overrides[label] : base[label]);
 }
+
+const LIVE_DEMAND = { lens: 'demand-leaseup', claimsChecked: [], independentFindings: 'ok', flipsRecommendation: false, lensVerdict: 'holds' };
 
 // --- Test 1: happy path — full 3-phase dispatch shape ---
 console.log('Test 1: happy path dispatch shape (Recon -> 3 Verify -> Synthesize)');
@@ -139,8 +141,9 @@ console.log('Test 1b: PURSUE without a cleared vintage-ramp floor is capped at N
     check(tag + ': cap opens an item to re-test basis against the floor', result.brief && result.brief.openItems.some((i) => /floor/i.test(i)));
   }
   {
-    const { result } = await runWorkflow(SCRIPT, PROPERTY, synthWith('PURSUE', 'YES'));
-    check('basisClearsFloor=YES: PURSUE stands', result.brief && result.brief.verdict === 'PURSUE');
+    const live = { 'verify:demand-leaseup': LIVE_DEMAND, synthesis: synthWith('PURSUE', 'YES')('synthesis') };
+    const { result } = await runWorkflow(SCRIPT, PROPERTY, standardCanned(live));
+    check('basisClearsFloor=YES, all 3 verifiers returned: PURSUE stands', result.brief && result.brief.verdict === 'PURSUE');
     check('basisClearsFloor=YES: no cap recorded', result.verdictCap === null);
   }
   for (const v of ['pursue', ' Pursue ']) {
@@ -180,6 +183,51 @@ console.log('Test 1b: PURSUE without a cleared vintage-ramp floor is capped at N
     const { result } = await runWorkflow(SCRIPT, PROPERTY, standardCanned({ synthesis: raw }));
     check('raw synthesis object not mutated by the cap', raw.verdict === 'PURSUE' && raw.openItems.length === 0 && result.brief !== raw);
   }
+}
+
+// --- Test 1c: verifier quorum ---
+// "Adversarially verified" means all three lenses. A PURSUE with a lens missing is capped in code.
+console.log('Test 1c: PURSUE with a missing verifier is capped at NEEDS_MORE');
+{
+  const LENSES = ['comps-basis', 'functional-environmental', 'demand-leaseup'];
+  const synthesis = (verdict, basisClearsFloor = 'YES') => ({
+    verdict, basisClearsFloor, oneLineThesis: 't', snapshot: 'S', basisRead: 'b',
+    killRisks: [], preMortem: 'p', openItems: ['rent comps'], confidence: 'medium',
+  });
+  const run = (dead, synth) => runWorkflow(SCRIPT, PROPERTY, standardCanned({
+    'verify:demand-leaseup': LIVE_DEMAND, synthesis: synth,
+    ...Object.fromEntries(dead.map((k) => ['verify:' + k, null])),
+  }));
+  for (const dead of [...LENSES.map((k) => [k]), LENSES]) {
+    const { result } = await run(dead, synthesis('PURSUE'));
+    const tag = 'dead ' + dead.join('+');
+    check(tag + ': PURSUE capped, ledger row too', result.brief.verdict === 'NEEDS_MORE' && result.ledgerRowDraft.includes('| NEEDS_MORE |'));
+    check(tag + ': every missing lens named in the reason and an open item', !!result.verdictCap
+      && dead.every((k) => result.verdictCap.reason.includes(k) && result.brief.openItems.some((i) => i.includes(k))));
+    check(tag + ': missingLenses returned', JSON.stringify(result.missingLenses) === JSON.stringify(dead));
+  }
+  {
+    const { result } = await run(['comps-basis'], synthesis('PURSUE', 'NO'));
+    check('floor miss and dead lens: both reasons kept', !!result.verdictCap && /floor/.test(result.verdictCap.reason) && /comps-basis/.test(result.verdictCap.reason));
+  }
+  for (const v of ['PASS', 'NEEDS_MORE']) {
+    const { result } = await run(['comps-basis'], synthesis(v));
+    check(v + ' with a dead lens is left untouched', result.brief.verdict === v && result.verdictCap === null);
+  }
+  for (const v of ['PURSUE.', '**PURSUE**', 'PURSUE (conditional)', '']) {
+    const { result } = await run(['comps-basis'], synthesis(v));
+    check('verdict ' + JSON.stringify(v) + ' cannot escape the quorum cap', result.brief.verdict === 'NEEDS_MORE');
+    const floor = await run([], synthesis(v, 'NO'));
+    check('verdict ' + JSON.stringify(v) + ' cannot escape the floor cap', floor.result.brief.verdict === 'NEEDS_MORE');
+  }
+  for (const partial of [{}, { lensVerdict: ' ', flipsRecommendation: true }]) {
+    const { result } = await runWorkflow(SCRIPT, PROPERTY, standardCanned({
+      'verify:demand-leaseup': partial, synthesis: synthesis('PURSUE') }));
+    check('verifier without a lens verdict counts as missing: ' + JSON.stringify(partial),
+      result.brief.verdict === 'NEEDS_MORE' && result.verifierCount === 2 && result.missingLenses[0] === 'demand-leaseup');
+  }
+  const { calls } = await run([], synthesis('PURSUE'));
+  check('verifier and synthesis calls pin the model', calls.filter((c) => c.label !== 'deal-recon').every((c) => c.model === 'opus'));
 }
 
 // --- Test 2: args as {property: "..."} object form ---

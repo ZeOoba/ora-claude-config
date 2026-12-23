@@ -99,6 +99,20 @@ def home_cells(rows):
     return out
 
 
+# The whole label, so a changed threshold or definition fails rather than passing unnoticed.
+GOVERNOR_LABEL = ("PORTFOLIO AGGREGATE LTV \u2014 40% GOVERNOR TEST "
+                  "(GROSS BORROWER DEBT \u00f7 TOTAL PORTFOLIO VALUE)")
+
+
+def summary_gross_ltv(rows):
+    """External Loans Summary's gross-LTV governor cell (column C of the one row carrying
+    GOVERNOR_LABEL). None if that row is missing, reworded, duplicated or not a number."""
+    hits = [row for row in rows
+            if row and " ".join(str(row[0]).upper().split()) == GOVERNOR_LABEL]
+    v = hits[0][2] if len(hits) == 1 and len(hits[0]) > 2 else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
 def master_to_records(rows):
     """Records (EXPORT_RentRoll column names) from the SOURCE tab 'Master Tenant Rent
     Roll', which is what Property NOI's SUMIFS actually reads. Header row = first row
@@ -168,6 +182,7 @@ def main(argv):
         ins = table(wb, "EXPORT_InsuranceRenewals")
         chk = table(wb, "EXPORT_MonthlyChecklist")
         home = list(wb["00_Home"].iter_rows(values_only=True))
+        summary = list(wb["External Loans Summary"].iter_rows(values_only=True))
         wb.close()
         if tmpdir:
             import shutil
@@ -231,11 +246,13 @@ def main(argv):
                              and abs(int_total - overlap - home_internal) <= internal_tol}
     gross_ltv = borrower / value if value else None
     home_ltv = hv.get("LOAN-TO-VALUE")
+    summary_ltv = summary_gross_ltv(summary)
     ties["T3_ltv"] = {"gross_external": gross_ltv,
                       "net_external": (borrower + lender) / value if value else None,
-                      "home": home_ltv,
+                      "home": home_ltv, "summary": summary_ltv,
                       "pass": gross_ltv is not None and home_ltv is not None
-                      and abs(gross_ltv - home_ltv) <= 1e-9}
+                      and abs(gross_ltv - home_ltv) <= 1e-9 and summary_ltv is not None
+                      and abs(gross_ltv - summary_ltv) <= 1e-9}
     ties["T4_dscr_cap"] = {"dscr": noi_adj / ds if ds else None,
                            "cap": noi_adj / value if value else None, "pass": bool(ds and value)}
 
