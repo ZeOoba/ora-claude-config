@@ -11,6 +11,7 @@ exists_fn (find_orphaned_registrations) so nothing here touches the live
 Run: python test-task-folder-registration-probe.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import sys

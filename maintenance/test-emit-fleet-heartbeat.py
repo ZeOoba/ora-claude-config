@@ -10,6 +10,7 @@ break on a heartbeat problem). Mirrors test-registry-membership-probe.py convent
 Run: python test-emit-fleet-heartbeat.py   (exit 0 = all pass)
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import hashlib
 import importlib.util
 import json

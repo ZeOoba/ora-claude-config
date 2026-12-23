@@ -10,6 +10,7 @@ dir) -- the rig must never touch the live session-context.md or the live
 backup rotation.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import shutil
 import subprocess
 import sys

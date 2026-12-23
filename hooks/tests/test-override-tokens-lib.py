@@ -18,6 +18,7 @@ through its own gate, which leaves two things untested:
      WITHOUT being burned. Through a gate this is invisible; here it is observable.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 import tempfile

@@ -16,9 +16,10 @@ Contract under test:
     False and never raises, so the append's own exit code is untouched;
   - ORA_EVENT_LOG_NO_AUTO_ROLLOVER=1 turns it off.
 
-Run: python -m unittest maintenance/_tests/test_append_event_log_auto_rollover.py
+Run: python maintenance/_tests/test_append_event_log_auto_rollover.py
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import datetime
 import importlib.util
 import io

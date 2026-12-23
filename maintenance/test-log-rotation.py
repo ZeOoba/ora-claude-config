@@ -39,6 +39,7 @@ Run: python test-log-rotation.py   (exit 0 = all pass; prints CANNOT RUN and exi
 1 without Windows PowerShell, the gate's ENV-SKIP contract)
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

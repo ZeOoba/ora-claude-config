@@ -6,6 +6,7 @@ _tests/test_push_live_backup.py). By hand:
     python maintenance/_tests/integration/test_push_live_backup_git.py
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

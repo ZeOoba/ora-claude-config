@@ -5,6 +5,7 @@ House style matches the other maintenance test rigs: plain python, no pytest.
 Run: python test-ground-truth-run-index.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

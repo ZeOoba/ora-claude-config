@@ -6,6 +6,7 @@ plus a membership check of ALWAYS_RUN against the REAL discovered suite.
 Run: python hooks/tests/test-prepush-test-selection.py (exit 0 = pass)
 """
 import glob
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 

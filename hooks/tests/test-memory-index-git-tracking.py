@@ -21,6 +21,7 @@ it yet is normal, and failing on that would make the probe cry wolf on every new
 Working-tree-only state is fine; a COMMITTED pointer to an UNCOMMITTED file is not.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 

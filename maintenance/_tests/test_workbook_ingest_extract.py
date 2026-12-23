@@ -2,6 +2,7 @@
 (built in a temp dir; the real master is never touched). stdlib unittest + __main__.
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

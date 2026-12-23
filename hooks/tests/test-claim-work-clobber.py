@@ -39,6 +39,7 @@ Drives the claim_work.py CLI as a subprocess (exit codes are half the contract),
 matching test-claim-work-lib.py's convention.
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

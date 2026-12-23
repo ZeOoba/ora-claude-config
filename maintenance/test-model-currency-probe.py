@@ -10,6 +10,7 @@ Run: python test-model-currency-probe.py
 Pure stdlib. ASCII-only output.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import sys
 import tempfile
 import subprocess

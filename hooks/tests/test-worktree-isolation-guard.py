@@ -20,6 +20,7 @@ SystemExit -- a returned value is silently discarded, so a `return 2` guard prin
 rather than spawning the script, because spawning is exactly how that escaped review.
 """
 import json, os, subprocess, sys, tempfile, shutil
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 _GIT_LEAK_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")

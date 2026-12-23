@@ -6,6 +6,7 @@ REFUTE rounds 1-3)
 Run: python _tests/test_cross_repo_wip_scan_snapshot.py   (exit 0 = pass). Real git fixtures, no mocked git
 (two seams monkeypatch wipscan internals to force a git failure / spy on a call)."""
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

@@ -6,6 +6,7 @@ Warn-only / fail-open: the hook NEVER denies; it emits a systemMessage warning.
 """
 
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

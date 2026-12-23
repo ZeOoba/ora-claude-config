@@ -6,6 +6,7 @@ scan the FULL HISTORY being pushed (git log -p over each pushed range), not the 
 Run: python test-git-prepush-scan.py   (exit 0 = all pass)
 """
 import atexit
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

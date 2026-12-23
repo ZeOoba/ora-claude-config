@@ -6,6 +6,7 @@ module-level path constants to a tempdir per test, mirroring test_fleet_contract
 approach of exercising the pure logic directly rather than the real filesystem.
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import shutil

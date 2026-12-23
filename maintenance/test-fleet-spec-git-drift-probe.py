@@ -20,6 +20,7 @@ Run: python test-fleet-spec-git-drift-probe.py
 Stdlib only (plus gitfixture, itself stdlib-only). ASCII-only.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

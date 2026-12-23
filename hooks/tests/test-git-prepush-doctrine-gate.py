@@ -14,6 +14,7 @@ adversarial cases in test-ora-autonomy-gate-core.py: both gates share one contra
 hooks/lib/override_tokens.py, so both must refuse the same malformed tokens.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 import tempfile

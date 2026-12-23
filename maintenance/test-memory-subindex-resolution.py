@@ -12,6 +12,7 @@ Everything here runs over a real tempdir, so the live memory tree is untouched.
 Run: python test-memory-subindex-resolution.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 import tempfile

@@ -5,6 +5,7 @@ Stdlib only. ASCII-only. Self-contained (creates its own temp dirs/files).
 """
 
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

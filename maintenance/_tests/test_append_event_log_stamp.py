@@ -18,6 +18,7 @@ function -- the same property insert_newest() documents about itself. The
 callers supply the clock.
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import tempfile

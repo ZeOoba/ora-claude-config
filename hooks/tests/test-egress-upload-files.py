@@ -9,6 +9,7 @@ Run: python test-egress-upload-files.py   (exit 0 = all pass; exit 1 = any fail)
 Stdlib only. ASCII-only.
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

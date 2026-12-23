@@ -4,6 +4,7 @@ Run: python test-session-liveness.py
 Stdlib only. ASCII-only. Self-contained (creates its own temp state files/dirs).
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import sys

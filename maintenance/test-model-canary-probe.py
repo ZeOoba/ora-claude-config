@@ -20,6 +20,7 @@ invented ones:
 Run: python test-model-canary-probe.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 import tempfile

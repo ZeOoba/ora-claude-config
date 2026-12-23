@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for fleet-contract-check.py's pure staleness logic."""
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import sys

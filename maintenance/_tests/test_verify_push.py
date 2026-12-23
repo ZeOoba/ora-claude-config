@@ -24,6 +24,7 @@ Pure stdlib. ASCII-only output (Windows cp1252 console). Temp repos only --
 never touches a real repo.
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

@@ -13,6 +13,7 @@ referenced agent file was DELETED -- i.e. the gate checked presence and nothing
 else. These tests pin each of those five mutation classes.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import sys

@@ -13,6 +13,7 @@ SAFETY: the guard is warn-only. Every test asserts exit 0 and a non-"deny" decis
 a regression that makes this thing block must fail loudly here.
 """
 import json, os, subprocess, sys, tempfile, shutil
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 # Same env-leak defence as the sibling tests: when run inside the real pre-push hook
 # chain, git exports GIT_DIR/GIT_INDEX_FILE etc. into this process, and they would

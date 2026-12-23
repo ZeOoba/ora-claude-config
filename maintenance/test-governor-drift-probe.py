@@ -22,6 +22,7 @@ Run: python test-governor-drift-probe.py
 Pure stdlib. ASCII-only output (Windows cp1252 console).
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import re
 import sys
 import shutil
@@ -1876,7 +1877,8 @@ def test_e2e_outcome_independent_of_ambient_home_e2e():
                 and "SKILL.md@refs/" in r.stdout and "worktrees" not in r.stdout), (
             "control: drift committed on the poisoned ora-skills main must be visible to a "
             "probe that scans the poisoned home; got %d\n%s" % (r.returncode, r.stdout))
-        code = ("import importlib.util, sys\n"
+        code = ("import importlib.util, os, sys\n"
+                "sys.path.insert(0, os.path.dirname(sys.argv[1]))  # this file imports private_temp\n"
                 "spec = importlib.util.spec_from_file_location('gdp_tests', sys.argv[1])\n"
                 "t = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(t)\n"
