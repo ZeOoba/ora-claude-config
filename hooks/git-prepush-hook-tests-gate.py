@@ -30,6 +30,13 @@ hooks/lib/prepush_test_selection.py, tests in hooks/tests/test-prepush-test-sele
           (GitHub-enforced required check; see MERGE ENFORCEMENT below). CI carries no
           CLAUDE_CODE_SESSION_ID, so no override token can ever pass a red CI run.
 
+BACKUP-ONLY PUSH (2026-12-23, Gabriel-approved): a real pre-push whose EVERY ref line
+targets refs/heads/backup/live-primary runs no tests at all. That ref is the off-box copy of
+the live branch (maintenance/push-live-backup.py) and is never merged from, and testing it
+overran the backup's push limit on a busy or standby laptop, leaving the work on one disk.
+Gates #1 and #3 are unchanged. Any other ref in the same push, a malformed line, `--full`,
+ORA_PREPUSH_TIER=full or a hand run still tests. Cost: the backup may hold failing commits.
+
 WHAT THE LIGHT TIER GIVES UP, stated so nobody mistakes it for the full gate: a test
 whose dependency on the changed file is not visible in text (directory globbing, a
 computed path) is not run locally; CI's full run catches it before merge. There is no
@@ -1022,6 +1029,9 @@ def multi_session_claim_hint(sessions, own_session_id):
 ZERO_SHA = "0" * 40
 # A push that updates any of these runs FULL locally: there is no later merge gate.
 FULL_TIER_TARGET_REFS = ("refs/heads/main",)
+# A push whose every ref line updates one of these runs NO tests (see "BACKUP-ONLY PUSH").
+# Exact full ref names, never a prefix.
+NO_TEST_TARGET_REFS = ("refs/heads/backup/live-primary",)
 REMOTE_DEFAULT_BRANCH = "main"
 # Test seam only: git operations run against THIS checkout instead of CLAUDE_DIR.
 REPO_ROOT_OVERRIDE = None
@@ -1052,11 +1062,14 @@ def parse_ref_lines(text):
     """git pre-push stdin: `<local ref> <local sha> <remote ref> <remote sha>` per line.
     Malformed lines are returned as None entries so the caller can fail toward FULL."""
     out = []
-    for line in (text or "").splitlines():
-        if not line.strip():
+    # git separates lines with LF and fields with one space, and a ref name may contain any
+    # Unicode space or separator. Bare split()/splitlines() would eat those and turn a
+    # DIFFERENT ref into an exact match (review, 2026-12-23).
+    for line in (text or "").split("\n"):
+        if line in ("", "\r"):
             continue
-        parts = line.split()
-        out.append(tuple(parts) if len(parts) == 4 else None)
+        parts = line.rstrip("\r").split(" ")
+        out.append(tuple(parts) if len(parts) == 4 and all(parts) else None)
     return out
 
 
@@ -1130,7 +1143,8 @@ def choose_tier(argv, stdin_text):
     """-> dict(mode, selected (display names, LIGHT only), reasons, why_full, changed).
 
     FULL unless this is a real pre-push (remote name in argv[1]) WITH git's ref lines on
-    stdin (shim v2), none of which updates main, and whose diff the selector can map.
+    stdin (shim v2), none of which updates main, and whose diff the selector can map --
+    or all of which target NO_TEST_TARGET_REFS (mode "skip").
     Any exception anywhere in tier selection degrades to FULL. See "TWO TIERS"."""
     try:
         return _choose_tier(argv, stdin_text)
@@ -1145,10 +1159,13 @@ def _choose_tier(argv, stdin_text):
     positional = positional_args(argv)
     if not positional:
         return full("not invoked as a git pre-push hook (no remote argument)")
-    if selection is None:
-        return full("test-selection module failed to import")
     remote = positional[0]
     lines = parse_ref_lines(stdin_text)
+    if lines and all(e is not None and e[2] in NO_TEST_TARGET_REFS for e in lines):
+        return {"mode": "skip", "selected": [], "reasons": {}, "why_full": None,
+                "changed": None}
+    if selection is None:
+        return full("test-selection module failed to import")
     if not lines:
         # NO HEAD-based fallback (independent review, 2026-11-06): under shim v1 the gate
         # cannot see the destination ref, so `git push origin HEAD:main` from a feature
@@ -1202,6 +1219,11 @@ def main(argv=None, stdin_text=None):
     if stdin_text is None:
         stdin_text = _read_stdin_if_piped() if has_remote else ""
     tier = choose_tier(argv, stdin_text)
+    if tier["mode"] == "skip":
+        sys.stdout.write("hook-tests-gate: SKIPPED -- this push updates only %s, an off-box "
+                         "backup that is never merged. No tests run; the confidentiality "
+                         "scan still does.\n" % ", ".join(NO_TEST_TARGET_REFS))
+        return 0
     total = len(discover_test_files())
     sys.stdout.write(format_tier_banner(tier, total) + "\n")
     results = run_suite_queued(tier, total)

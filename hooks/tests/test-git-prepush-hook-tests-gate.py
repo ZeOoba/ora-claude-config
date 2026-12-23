@@ -1501,6 +1501,50 @@ try:
                 "refs/heads/feat %s refs/heads/main %s\n" % (feat_sha, base_sha))
     expect("main: main-target push runs FULL (run_suite called without only=)",
            calls[-1] is None and "FULL tier" in buf.getvalue(), repr(calls[-1:]))
+
+    # --- backup-only push (2026-12-23): no tests for refs/heads/backup/live-primary ---
+    # An off-box backup is never merged, and testing it overran push-live-backup.py's limit.
+    B = "refs/heads/backup/live-primary"
+    bline = "refs/heads/x %s %s %s\n" % (feat_sha, B, base_sha)
+
+    def _mode(stdin, *flags, remote=("origin", "u")):
+        return gt.choose_tier(["gate"] + list(remote) + list(flags), stdin)["mode"]
+
+    expect("backup: a push updating only the live backup ref skips the tests",
+           _mode(bline) == "skip", _mode(bline))
+    # lib_sha touches hooks/lib/, which forces FULL anywhere else
+    expect("backup: skips even when the diff touches gate/library paths",
+           _mode("refs/heads/x %s %s %s\n" % (lib_sha, B, Z)) == "skip")
+    for label, stdin in (
+            ("plus main", bline + "refs/heads/x %s refs/heads/main %s\n" % (feat_sha, base_sha)),
+            ("plus a feature branch", bline + "refs/heads/x %s refs/heads/feat %s\n" % (feat_sha, Z)),
+            ("plus a malformed line", bline + "junk\n"),
+            ("a lookalike ref (suffix)", "refs/heads/x %s %s-2 %s\n" % (feat_sha, B, Z)),
+            ("another backup/ ref", "refs/heads/x %s refs/heads/backup/other %s\n" % (feat_sha, Z)),
+            ("a tag of the same name", "refs/heads/x %s refs/tags/backup/live-primary %s\n" % (feat_sha, Z)),
+            ("the backup name as the LOCAL ref only", "%s %s refs/heads/main %s\n" % (B, feat_sha, base_sha)),
+            ("no ref lines", ""),
+            # git allows these characters in a ref name; str.split()/splitlines() would eat
+            # them and read a DIFFERENT ref as the backup ref (review, 2026-12-23)
+            ("a trailing no-break space", "refs/heads/x %s %s\u00a0 %s\n" % (feat_sha, B, Z)),
+            ("a trailing ideographic space", "refs/heads/x %s %s\u3000 %s\n" % (feat_sha, B, Z)),
+            ("a U+2028 inside the ref", "refs/heads/x %s %s\u2028 %s\n" % (feat_sha, B, Z))):
+        expect("backup: %s does not skip" % label, _mode(stdin) != "skip", _mode(stdin))
+    expect("backup: --full still runs everything", _mode(bline, "--full") == "full")
+    os.environ["ORA_PREPUSH_TIER"] = "full"
+    expect("backup: ORA_PREPUSH_TIER=full still runs everything", _mode(bline) == "full")
+    os.environ.pop("ORA_PREPUSH_TIER", None)
+    expect("backup: a hand run (no remote) is still FULL", _mode(bline, remote=()) == "full")
+
+    calls[:] = []
+    gt.run_suite = _rec
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = gt.main(["gate", "origin", "u"], bline)
+    expect("backup: main() exits 0 without running any test and says so",
+           rc == 0 and calls == [] and "SKIPPED" in buf.getvalue() and B in buf.getvalue(),
+           "rc=%r calls=%r %r" % (rc, calls, buf.getvalue()))
+
     gt.run_suite = saved_run_suite
     expect("build_override_entry: LIGHT tier note is recorded",
            "LIGHT-tier subset" in gt.build_override_entry(
