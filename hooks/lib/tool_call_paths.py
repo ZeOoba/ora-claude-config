@@ -750,7 +750,9 @@ def _heredoc_body_is_code(text, at):
         return True                       # too long to judge: keep the body, so it is still checked
     line = text[start:end if end != -1 else len(text)].lower()
     # Same-length blanks (offsets stay true): `2>&1` and a continued line do not end a command.
-    line = re.sub(r"(?:(?<!\d)\d+)?>&\d*|&>{1,2}|\\\n", lambda m: " " * len(m.group(0)), line)
+    # `&> log` and `>& log` keep their `>`, so the log is not read as a script argument.
+    line = re.sub(r"(?:(?<!\d)\d+)?>&\d+|\\\n", lambda m: " " * len(m.group(0)), line)
+    line = re.sub(r"&>|>&", lambda m: m.group(0).replace("&", " "), line)
     rel = at - start
     # A separator inside a quoted or substituted argument does not end the command either.
     line = _CLOSED_RE.sub(lambda m: m.group(0) if m.start() <= rel < m.end()

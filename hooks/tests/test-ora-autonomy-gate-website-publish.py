@@ -40,7 +40,23 @@ MSYS_SITE = "/tmp/" + os.path.relpath(SITE, tempfile.gettempdir()).replace("\\",
 DRIVE_SITE = "/" + SITE[0].lower() + SITE[2:]
 API = "https://api.github.com/repos/ZeOoba/Website/pulls/12/merge"
 
+GQL = "gh api graphql -f query='mutation{%s(input:{x:1}){clientMutationId}}'"
 GATED = [
+    # Each of these fails if one piece of the check is taken out (round 3 test review).
+    (SITE, "gh pr merge 12 --squash && gh pr view 3 -R ZeOoba/ora-pm"),
+    (SITE, "gh pr merge 12; gh pr list --repo ZeOoba/ora-pm"),
+    (SITE, "gh pr merge -r fix/footer"),
+    (OTHER, "gh pr --repo ZeOoba/Website --squash merge 12"),
+    (OTHER, "gh pr merge 12 -R ZeOoba/Website -R ZeOoba/ora-pm"),
+    (OTHER, "gh pr merge 12 -R ZeOoba/Website.git"),
+    (OTHER, "gh pr merge 12 \\\n  -R ZeOoba/Website"),
+    (OTHER, "cd $HOME/website-canonical && gh pr merge 12"),
+    ("C:/x/website-canonical/gone", "gh pr merge 12"),
+    (OTHER, 'git -C "%s" status; gh pr merge 12' % SPACED),
+    (OTHER, "python x.py --cwd '%s' -- gh pr merge 12" % SPACED),
+    (OTHER, GQL % "enqueuePullRequest"),
+    (OTHER, GQL % "mergeBranch"),
+    (OTHER, "gh pr merge 12; echo " + " ".join("no/f%d" % i for i in range(401))),
     (SITE, "gh pr merge 12 --squash"),
     (SITE, "gh pr merge"),
     (SUB, "gh pr merge 12"),
@@ -115,6 +131,10 @@ GATED = [
     (OTHER, "gh api graphql -f query='mutation{enablePullRequestAutoMerge(input:{pullRequestId:\"x\"}){clientMutationId}}'"),
 ]
 ALLOWED = [
+    (OTHER, "node -e \"mergePullRequest(12)\""),
+    (SITE, "gh pr merge 5 --squash \\\n  -R ZeOoba/ora-pm"),
+    (SITE, "my-gh pr merge 12"),
+    (SITE, "gh pr merge-status 12"),
     (OTHER, "gh pr merge 12 --squash"),
     (LOOKALIKE, "gh pr merge 12"),
     (OTHER, "gh pr merge 12 -R ZeOoba/Website-tools"),
@@ -265,6 +285,15 @@ def test_a_git_that_fails_or_hangs_still_gates():
         assert bool(got) == gated, (label, got)
         assert time.time() - start < 11, (label, time.time() - start)
     print("PASS test_a_git_that_fails_or_hangs_still_gates")
+
+
+def test_a_git_variable_in_the_environment_does_not_hide_the_repo():
+    os.environ["GIT_DIR"] = OTHER + "/.git"
+    try:
+        assert GATE._site_merges("gh pr merge 1", SITE)
+    finally:
+        del os.environ["GIT_DIR"]
+    print("PASS test_a_git_variable_in_the_environment_does_not_hide_the_repo")
 
 
 def test_a_search_does_not_use_up_the_approval():
