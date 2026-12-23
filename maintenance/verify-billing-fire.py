@@ -9,7 +9,9 @@ its durable replacement.
 PASS needs all of:
   1. claim   -- the task's month claim (block-sentinel state, block "main") is COMPLETE for --month.
   2. email   -- an [OK] send-log line in --month whose subject starts "ora-pm monthly billing",
-                reports "N charges posted, remaining=0", and no "[ACTION] ora-pm monthly billing"
+                reports "N charges posted, remaining=0" with N > 0 (or N = 0 and "skipped=K", K > 0:
+                another run had already posted the month; once autopay is live (OI-068) its
+                leases count as skipped too, so re-check this rule then), and no "[ACTION] ora-pm monthly billing"
                 email went out in the same month.
   3. run     -- a run record in the scheduler's Runs list. Only the scheduled-tasks MCP tool can
                 read it, so this script prints the call to make; it is not scored here.
@@ -37,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SENTINEL = os.path.join(os.path.dirname(HERE), "scheduled-tasks", "_shared", "block-sentinel.py")
 DEFAULT_SEND_LOG = os.path.join(HOME, ".claude", "scheduled-tasks", "_shared", "send-log.txt")
 SUBJECT_RE = re.compile(r'subject="([^"]*)"')
-COUNT_RE = re.compile(r"(\d+)\s+charges posted,\s*remaining=(\d+)")
+COUNT_RE = re.compile(r"(\d+)\s+charges posted,\s*remaining=(\d+)(?:,\s*skipped=(\d+))?")
 # Only a real send counts. send-via-outlook.ps1 also writes "[OK] DRY RUN: would send ..." (a -WhatIf
 # run) and "[OK] DEDUP-SKIP: ..." to the same log; neither proves this month's summary went out.
 SENT_RE = re.compile(r"^\d{4}-\d\d-\d\dT\S+ \[OK\] Sent ")
@@ -94,20 +96,26 @@ def check_email(lines, month):
             c = COUNT_RE.search(subject)
             ok_hits.append({"ts": line.split(" ", 1)[0], "subject": subject,
                             "charges": int(c.group(1)) if c else None,
-                            "remaining": int(c.group(2)) if c else None})
+                            "remaining": int(c.group(2)) if c else None,
+                            "skipped": int(c.group(3)) if c and c.group(3) else None})
     last = ok_hits[-1] if ok_hits else None
-    ok = bool(last) and last["remaining"] == 0 and action == 0
+    # remaining=0 with nothing posted and nothing already there means no lease was billed (audit 2026-12-21).
+    nothing = bool(last) and not last["charges"] and not last["skipped"]
+    ok = bool(last) and last["remaining"] == 0 and action == 0 and not nothing
     if not last:
         reason = "no [OK] billing email in %s" % month
     elif last["remaining"] != 0:
         reason = "last billing email reports remaining=%s" % last["remaining"]
+    elif nothing:
+        reason = "last billing email reports 0 charges posted and does not show any already posted (skipped=)"
     elif action:
         reason = "%d [ACTION] billing email(s) in %s" % (action, month)
     else:
         reason = None
     return {"ok": ok, "reason": reason, "actionEmails": action, "okEmails": len(ok_hits),
             "ts": last and last["ts"], "subject": last and last["subject"],
-            "charges": last and last["charges"], "remaining": last and last["remaining"]}
+            "charges": last and last["charges"], "remaining": last and last["remaining"],
+            "skipped": last and last["skipped"]}
 
 
 def main(argv=None):

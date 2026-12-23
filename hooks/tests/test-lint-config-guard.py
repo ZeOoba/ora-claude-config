@@ -229,6 +229,39 @@ def main():
     check("heredoc body mention allowed (not a real write target)", rc == 0,
           "rc=%d err=%s" % (rc, err))
 
+    # ---- a heredoc body an interpreter runs is code, whatever flags the shell has ----
+    for opener, line in [(o, "cp a.json %s") for o in (
+            "bash", "bash -euo pipefail", "sh -e", "bash -eo pipefail -s")] + [
+            ("python \\\n  -", "from pathlib import Path\nPath('%s').write_text('{}')"),
+            ("python -", "from pathlib import Path\nPath('%s').write_text('{}')")]:
+        r = Rig()
+        r.touch("tsconfig.json")
+        rc, out, err = r.run(payload("Bash", {
+            "command": "%s <<'EOF'\n%s\nEOF" % (
+                opener, line % "oxford-command-center/tsconfig.json")}))
+        check("write inside a `%s` heredoc blocked" % opener, rc == 2, "rc=%d err=%s" % (rc, err))
+
+    # ---- hooks/lib not updated yet: the guard still blocks -----------------
+    import shutil
+    lib = os.path.join(tempfile.mkdtemp(prefix="skew-"), "hooks")
+    shutil.copytree(os.path.join(HOOKS_DIR, "lib"), os.path.join(lib, "lib"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(HOOK, lib)
+    path = os.path.join(lib, "lib", "tool_call_paths.py")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    assert "def strip_data_heredoc_bodies(" in text
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("def strip_data_heredoc_bodies(", "def not_landed_yet("))
+    r = Rig()
+    r.touch("tsconfig.json")
+    p = subprocess.run([sys.executable, os.path.join(lib, "lint-config-guard.py")],
+                       input=json.dumps(payload("Bash", {
+                           "command": "sed -i 's/x/y/' oxford-command-center/tsconfig.json"})),
+                       capture_output=True, text=True, env=r.env())
+    shutil.rmtree(os.path.dirname(lib), ignore_errors=True)
+    check("older hooks/lib: a config write still blocks", p.returncode == 2, p.stderr)
+
     # ---- shell worktree exemption: allowed even without token --------------
     r = Rig()
     rc, out, err = r.run(payload("Bash", {
