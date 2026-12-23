@@ -23,11 +23,11 @@ here instead (hooks run in every mode, including scheduled/headless sessions):
            It is the website's merge when the merge names that repo, or names none and the command
            or its folder points at a website checkout. A merge whose repo it cannot tell is refused
            without using an approval: git failed or listed no remote, the command names more than
-           12 folders, or it is GraphQL, which names a PR by id only. `-R owner/repo` on the merge
-           settles which repo it is.
+           12 folders, or it is GraphQL, which names a PR by id only. `-R owner/repo` on the merge,
+           or the repo written out in a REST path, settles which repo it is.
            Text that only quotes the merge words is therefore blocked too, and with an approval
            present can use it up. The exception is a grep, findstr or Select-String on its own (or
-           cut down by head, tail or wc), with no `|` in its pattern and no `cd` before it.
+           cut down by head, tail or wc) with none of ; & | < > $ ` ( ) { } in it.
            One approval covers one merge: it must name its PR by number or link (so no loop
            variable, GraphQL or REST `/merges`), with no commit, push or second publish beside it.
            Not covered by (d): `git push` or an API ref update to main (GitHub refuses it unless
@@ -545,7 +545,9 @@ _GQL_MERGE_RE = re.compile(
 # runs, so it stays, except the usual "$(cat <<'EOF' ... EOF)", whose quoted word makes it plain text.
 _MESSAGE_RE = re.compile(
     r"(\s(?:--subject|--body|-t|-b)[\s=])(\"(?:\\[\s\S]|[^\"\\$`]|\$(?!\())*\"|'[^']*'|"
-    r"\"\$\(cat <<-?\s?(?P<q>['\"])(?P<word>\w{1,40})(?P=q)\n(?:[\s\S]*?\n)??\s*(?P=word)\s*\)\")", re.IGNORECASE)
+    r"\"\$\(cat <<-?\s?(?P<q>['\"])(?P<word>\w{1,40})(?P=q)\n"
+    # Lines up to the first one that closes it: what follows that line is a command again.
+    r"(?:(?![ \t]*(?P=word)[ \t]*\n)[^\n]*\n){0,400}[ \t]*(?P=word)\s*\)\")", re.IGNORECASE)
 _VALUE_FLAGS = frozenset(("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email",
                           "--match-head-commit", "-R", "--repo"))
 _PR_RE = re.compile(r"^(?:#?\d{1,9}|https?://github\.com/[\w.-]{1,100}/[\w.-]{1,100}/pull/\d{1,9})$", re.IGNORECASE)
@@ -659,7 +661,7 @@ def _names_one_pr(rest):
         if skip or word.startswith("-"):
             skip = not skip and word in _VALUE_FLAGS
         else:                                     # `1"$n"` is one word: a number and a variable
-            return bool(_PR_RE.match(word.rstrip("}"))) and not re.match(r"[\"'`]+\s*[\w$({+]", rest[m.end():])
+            return bool(_PR_RE.match(word.rstrip("}"))) and not re.match(r"[\"'`]+(?:[\w$({]|\s*\+)", rest[m.end():])
     return False
 
 
@@ -702,7 +704,12 @@ def _not_alone(text):
     numbered += [bool(_PR_RE.match(m.group(2) or "")) for m in _REST_MERGE_RE.finditer(text)]
     if not numbered or not all(numbered) or _GQL_MERGE_RE.search(text):
         return "the merge does not name one PR by its number or link"
-    if _GIT_STEP_RE.search(_MESSAGE_RE.sub(r"\1_", text)):
+
+    def blank(m):
+        # Inside an open quote, a message's own quote closes it, so its later lines are commands.
+        nested = "\n" in m.group(0) and text.count('"', 0, m.start()) % 2
+        return m.group(0) if nested else m.group(1) + "_"
+    if _GIT_STEP_RE.search(_MESSAGE_RE.sub(blank, text)):
         return "it also commits or pushes"
     return None
 
@@ -944,8 +951,9 @@ def check_bash(command, session_id, cwd=None):
         why = "it merges more than once" if len(merges) > 1 else _not_alone(normalized)
         if NETLIFY_INVOKE_RE.search(normalized) and "deploy" in lowered and _has_prod_flag(lowered):
             why = "it also deploys with the netlify CLI"
-        hint = ("  If this merges a PR in another repo, add -R owner/repo to the merge. If it only\n"
-                "  quotes the words, use the Read/Grep/Write tools, or put the text in a file.\n")
+        hint = ("  If this merges a PR in another repo, add -R owner/repo to the merge, or write the repo in\n"
+                "  the API path. If it only quotes the words, use the Read/Grep/Write tools, or put the\n"
+                "  text in a file.\n")
         if _GQL in merges:
             block(what, None, session_id,
                   extra="  No approval lets this through: run `gh pr merge <number> -R owner/repo` instead. If it\n"
@@ -957,8 +965,8 @@ def check_bash(command, session_id, cwd=None):
         if _UNKNOWN in merges:                    # an approval spent here could be another repo's merge
             block(what, None, session_id,
                   extra="  Git did not say which repo this folder is, or the command names too many folders to\n"
-                        "  check. Add -R owner/repo to the merge. If it only quotes the words, use the\n"
-                        "  Read/Grep/Write tools, or put the text in a file.\n")
+                        "  check. Add -R owner/repo to the merge, or write the repo in the API path. If it only\n"
+                        "  quotes the words, use the Read/Grep/Write tools, or put the text in a file.\n")
         if not override_active(session_id, WEBSITE_DEPLOY):
             block(what, WEBSITE_DEPLOY, session_id, extra=hint)
 

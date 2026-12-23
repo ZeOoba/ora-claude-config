@@ -653,6 +653,8 @@ def _heredoc_closer_index(text):
 # stdin: no script argument, or `-` (`-s` for a shell). `python tool.py <<EOF` and `git commit
 # -F - <<EOF` still pass data. Judged per opening line, each line once, so this stays linear.
 _LINE_SEGMENT_RE = re.compile(r"[^|;&()`]+")
+_REDIRECT_RE = re.compile(
+    r"\"[^\"]*\"|'[^']*'|(?:(?<!\d)\d+)?(?:<<-?|<|>{1,2})\s*(?:\"[^\"]*\"|'[^']*'|\S)*")
 _SEGMENT_WORD_RE = re.compile(r"(?:\"[^\"]*\"|'[^']*'|[^\s\"'])+")
 _INTERPRETER_RE = re.compile(
     r"^(?:python[\d.]*w?|pypy[\d.]*|py|node|deno|bun|tsx|ts-node|perl|ruby|php|pwsh|powershell|cmd|"
@@ -676,9 +678,10 @@ _INLINE_CODE_FLAGS = frozenset(("-c", "-m", "-e", "-p", "--eval", "--print", "-c
 def _reads_code_from_stdin(segment):
     """True when `segment` (one simple command, lowercased) starts an interpreter whose program
     comes from stdin. A command word that is only a variable (`"$PY" -`) counts as one."""
-    # Redirects and the heredoc operator are not arguments.
+    # Redirects and the heredoc operator are not arguments. A quoted word is matched first, so a `>`
+    # inside it is not a redirect.
     words = [w.strip("\"'") for w in _SEGMENT_WORD_RE.findall(
-        re.sub(r"(?:(?<!\d)\d+)?(?:<<-?|<|>{1,2})\s*(?:\"[^\"]*\"|'[^']*'|\S)*", " ", segment))]
+        _REDIRECT_RE.sub(lambda m: m.group(0) if m.group(0)[0] in "\"'" else " ", segment))]
     at, name, prefixed = None, "", False
     for i, word in enumerate(words):
         name = word.replace("\\", "/").rsplit("/", 1)[-1]
@@ -727,7 +730,7 @@ def _reads_code_from_stdin(segment):
             skip = True
         elif arg in _INLINE_CODE_FLAGS and not (name.startswith("py") and arg not in ("-c", "-m")):
             # `powershell -Command -` reads stdin; any other inline form already carries its program.
-            return args[i + 1:i + 2] == ["-"]
+            return "-" in args                # `cmd /c python -` too
         elif name.startswith("py") and re.match(r"^-[cm].", arg):
             return False                      # `-mjson.tool`: its program is named
         elif not (arg.startswith("-") or (name.startswith("cmd") and arg.startswith("/"))):

@@ -241,6 +241,11 @@ def test_one_approval_covers_one_merge():
                 'for n in 2 3; do gh pr merge "1"$n --squash; done',
                 "for n in 2 3; do gh pr merge '1'${n}; done",
                 "gh pr merge 12 --body \"$(cat <<'EOF'\nhi\nEOF\n)\" && git push origin main",
+                # Between two messages, and inside one, a command still runs.
+                "gh pr merge 12 --body \"$(cat <<'EOF'\nhi\nEOF\ngit push origin main\ncat <<'EOF'\nx\nEOF\n)\"",
+                'gh pr merge 12 --body "$(git push origin main)"',
+                'bash -c "gh pr merge 12 --body "a\ngit push origin main" "',      # the inner quote closes the outer
+                'gh pr merge 12 --body "one\n$(git push origin main)"',
                 "12,13 | ForEach-Object { gh pr merge $_ }",
                 "12,13 | % { gh pr merge $_ --squash }",
                 "for ($i=12; $i -le 13; $i++) { gh pr merge --squash $i }",
@@ -268,6 +273,8 @@ def test_one_approval_covers_one_merge():
                 "gh pr merge 12 --squash --body \"$(cat <<'EOF'\nThe git hook now runs on commit\nEOF\n)\"",
                 'gh pr merge --subject "Fix footer" --body "One\ntwo" --squash 12',
                 "gh pr merge '12' --squash",
+                'gh pr merge "12" 2>&1', 'bash -c "gh pr merge 12" 2>&1', 'gh pr merge "12" $FLAGS',
+                'gh pr merge "https://github.com/ZeOoba/Website/pull/12" 2>&1 | tail -3',
                 "gh pr merge -R ZeOoba/Website 12 --squash", 'gh pr merge -t "x" -b "y" 12',
                 "gh pr merge --body-file b.md -A a@b.c 12", "gh pr merge -F b.md --author-email a@b.c 12",
                 "gh pr merge --squash --match-head-commit $H 12 -R ZeOoba/Website 2>&1 | tail -2",
@@ -346,6 +353,11 @@ def test_an_unknown_repo_asks_for_its_name_and_keeps_the_approval():
         assert "override token" not in err, ("no approval helps here", cmd, err)
     assert "Website" not in run(GQL % "mergePullRequest", cwd=OTHER, sessions=s)[2].split("\n")[0]
     assert run("gh pr merge 12 -R ZeOoba/ora-pm", cwd=broken, sessions=s)[0] == 0
+    # The advice for a REST merge works too.
+    rest = "gh api -X PUT repos/%s/pulls/5/merge"
+    rc, _, err = run(rest % "{owner}/{repo}", cwd=broken, sessions=s)
+    assert rc == 2 and "API path" in err, err
+    assert run(rest % "ZeOoba/ora-pm", cwd=broken, sessions=s)[0] == 0
     # The website folder is known even beside many others.
     assert run(many, cwd=SITE, sessions=s)[0] == 0, "the approval was still unused"
     rc, _, err = run("gh pr merge 12 -R ZeOoba/Website", cwd=broken, sessions=s)
@@ -381,7 +393,9 @@ def test_cost_is_bounded():
         assert len(calls) <= GATE._MAX_FOLDERS and got, (len(calls), "too many folders to check is a gate")
         del calls[:]
         assert not GATE._site_merges("ls %s" % many, SITE) and not calls, "no merge, no git"
-        for shape in ("gh -a " * 11000, "gh pr -R " * 7000, "gh pr -a -b " * 5000, "gh " * 21000,
+        for shape in ("gh pr merge 12" + " --body \"$(cat <<'E'\n" * 4 + "\n" * 16000,
+                      "gh pr merge 12" + " --body \"$(cat <<'E'\n" * 1000 + "\n" * 16000,
+                      "gh -a " * 11000, "gh pr -R " * 7000, "gh pr -a -b " * 5000, "gh " * 21000,
                       "gh pr merge " * 5000, "cd a " * 13000, "a/b " * 16000, '"' * 64000, "'\"" * 32000,
                       "\\\n" * 32000, "gh" + " " * 64000, "gh pr" + "\\" * 64000, "gh pr merge" + " -a" * 21000,
                       "gh pr merge --body \"$(cat <<'E'\n" * 2000, " -b '" * 12001,
