@@ -10,6 +10,7 @@ Run: python test-tool-call-paths.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import sys
 import unicodedata
 

@@ -17,6 +17,7 @@ production failure mode and not a stand-in.
 Run: python test-rollover-event-log.py   (exit 0 = all pass)
 """
 import ctypes
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import shutil

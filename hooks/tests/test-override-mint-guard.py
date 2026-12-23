@@ -4,6 +4,7 @@ Run: python test-override-mint-guard.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import concurrent.futures
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

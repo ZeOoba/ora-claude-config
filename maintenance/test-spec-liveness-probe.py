@@ -16,6 +16,7 @@ pre-fix spec text and PASS against the post-fix text.
 Run: python test-spec-liveness-probe.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

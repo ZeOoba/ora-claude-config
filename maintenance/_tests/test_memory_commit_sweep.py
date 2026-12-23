@@ -9,6 +9,7 @@ clean tree is a true no-op, and the commit that does land only contains what was
 Run: python _tests/test_memory_commit_sweep.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

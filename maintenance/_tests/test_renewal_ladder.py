@@ -6,6 +6,7 @@ reconcile/read_rent_roll.py) and an optional HubSpot deals export into an
 agent never does arithmetic. stdlib unittest + __main__.
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

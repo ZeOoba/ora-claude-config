@@ -10,6 +10,7 @@ included. The tests point the module at temp files through its env overrides, so
 the same on the dev box (where the real private file exists) and in CI (where it does not).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

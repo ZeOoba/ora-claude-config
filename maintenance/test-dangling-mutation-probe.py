@@ -14,6 +14,7 @@ historical distribution -- see the docstring in dangling-mutation-probe.py.
 Run: python test-dangling-mutation-probe.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 

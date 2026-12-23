@@ -37,8 +37,8 @@ test-mutation-lib.py). It does not run suites, interpret results, or decide what
 function; do not add flags to these.
 
 CONTRACT: the source is NEVER modified. Every returned path is a fresh temp file or
-directory the caller owns; callers leak into %TEMP% and let the OS reap it, exactly
-as the suites using gitfixture already do.
+directory the caller owns. Nothing here deletes it: the calling test script imports
+private_temp, which removes what the run left in its temp folder when the script exits.
 """
 import importlib.util
 import os

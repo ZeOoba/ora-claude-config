@@ -17,6 +17,7 @@ without the network. Notion stays as the cross-fleet surface.
 Run: python _tests/test_health_guard_beacon.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import sys

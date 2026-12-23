@@ -4,6 +4,7 @@ Real throwaway git repos, same convention as test_checkout_merge_forward.py.
 Run: python _tests/test_merge_forward_staged_race.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

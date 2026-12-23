@@ -11,6 +11,7 @@ from test-worktree-isolation-guard.py: a guard that `return`s 2 instead of
 sys.exit(2) prints BLOCKED and allows).
 """
 import json, os, subprocess, sys, tempfile, shutil, time
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 for _v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"):

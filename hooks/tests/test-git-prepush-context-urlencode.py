@@ -23,6 +23,7 @@ tools/prepush_confidential_scan.py -- REFUTE 2026-11-23):
 Synthetic terms only -- this repo is PUBLIC. Run: python test-git-prepush-context-urlencode.py
 """
 import gzip
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

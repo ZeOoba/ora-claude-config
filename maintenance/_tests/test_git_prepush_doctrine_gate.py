@@ -20,6 +20,7 @@ Covers:
     seam (never the canonical event_log.md), when log_override_use() is invoked.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

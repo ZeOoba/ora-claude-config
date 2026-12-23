@@ -14,6 +14,7 @@ Builds throwaway git repos in temp dirs; the live memory tree is never touched.
 Run: python test-memory-subindex-guards.py   (exit 0 = all pass)
 """
 import importlib.util, json, os, subprocess, sys, tempfile
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 _GIT_LEAK_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                   "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX")

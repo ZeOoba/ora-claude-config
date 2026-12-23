@@ -10,6 +10,7 @@ Shape follows hooks/tests/test-eos-plan-gate.py.
 """
 
 import concurrent.futures
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import json
 import os

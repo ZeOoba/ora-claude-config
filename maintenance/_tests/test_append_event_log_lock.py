@@ -20,6 +20,7 @@ Run: python maintenance/_tests/test_append_event_log_lock.py
 Pure stdlib. ASCII-only output (Windows cp1252 console).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

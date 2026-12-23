@@ -15,6 +15,7 @@ than no gate.
 Run: python maintenance/_tests/test_oi_id_enforcement.py
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import os
 import subprocess

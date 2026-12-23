@@ -9,6 +9,7 @@ Never touches the live registries or %APPDATA%\\Claude\\logs -- both are
 mutating state on this machine and would make the suite time-dependent.
 """
 import datetime as dt
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

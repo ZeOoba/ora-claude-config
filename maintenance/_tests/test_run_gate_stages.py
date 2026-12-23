@@ -8,6 +8,7 @@ log was lost; and a gate longer than the 30-minute claim TTL let a second fire r
 Run: python _tests/test_run_gate_stages.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

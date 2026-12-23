@@ -6,6 +6,7 @@ variables, so the guard must probe what git receives and not only the text as ty
 helpers it uses, so that neither file runs close to the gate's per-file time limit.
 """
 import importlib.util, os, shutil, sys, tempfile, time
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 _spec = importlib.util.spec_from_file_location("dgg_base", os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "test-destructive-git-guard.py"))

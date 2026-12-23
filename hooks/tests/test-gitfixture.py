@@ -7,6 +7,7 @@ exercising what they claim. Every property they rely on is asserted here explici
 including the one that is the whole point: spawn count must NOT scale with call count.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

@@ -8,6 +8,7 @@ Pure-function tests against check() -- no file I/O needed for the core logic;
 main()'s file-read path is covered separately via TRACKER_PATH_OVERRIDE.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 import tempfile

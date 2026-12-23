@@ -32,6 +32,7 @@ Pure stdlib. ASCII-only output (Windows cp1252 console). Temp repos and temp
 claim dirs only -- never touches a real checkout or the live claims directory.
 """
 import atexit
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

@@ -7,6 +7,7 @@ plan() is the whole decision.
 Run: python _tests/test_land_live_commits.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

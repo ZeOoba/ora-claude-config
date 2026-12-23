@@ -10,6 +10,7 @@ Run: python test-connector-drift-probe.py
 Pure stdlib. ASCII-only output.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import sys
 import json
 import tempfile

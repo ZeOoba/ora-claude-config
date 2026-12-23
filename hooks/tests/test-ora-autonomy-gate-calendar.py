@@ -12,6 +12,7 @@ budget); tests moved verbatim.
 """
 
 import ast
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import inspect
 import json

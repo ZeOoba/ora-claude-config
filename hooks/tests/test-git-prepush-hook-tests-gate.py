@@ -15,6 +15,7 @@ manually running the suite would ever have caught it. Run: python
 test-git-prepush-hook-tests-gate.py (exit 0 = pass)
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import glob
 import importlib.util
 import io

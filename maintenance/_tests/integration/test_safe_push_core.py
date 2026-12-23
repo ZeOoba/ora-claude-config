@@ -5,6 +5,7 @@ past the pre-push hook-tests gate's 240s per-file budget (480s on its one retry)
 live in _tests/integration/, which the gate runs in CI only.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import sys
 import unittest
 

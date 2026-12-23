@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for skill-usage-merge.py. Synthetic reports and telemetry only."""
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import json
 import pathlib

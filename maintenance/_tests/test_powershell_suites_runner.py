@@ -6,6 +6,7 @@ which only runs `python <file>`. Follow-up from PR #260 (2026-09-23): the dead-m
 Run: python _tests/test_powershell_suites_runner.py   (exit 0 = pass)
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

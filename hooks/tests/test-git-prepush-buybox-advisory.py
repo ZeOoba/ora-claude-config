@@ -8,6 +8,7 @@ hang) is advisory. These tests stub the probe with tiny scripts in a temp "workt
 Run: python test-git-prepush-buybox-advisory.py  (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import os
 import shutil

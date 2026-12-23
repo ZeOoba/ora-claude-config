@@ -24,6 +24,7 @@ Run: python test-host-availability-report.py
 Stdlib only. Self-contained (creates its own temp dirs).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

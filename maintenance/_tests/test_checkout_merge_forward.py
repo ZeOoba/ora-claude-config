@@ -8,6 +8,7 @@ test_check_branch_point.py and test_cross_repo_wip_scan.py.
 Run: python _tests/test_checkout_merge_forward.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

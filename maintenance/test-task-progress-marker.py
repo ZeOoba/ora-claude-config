@@ -10,6 +10,7 @@
 Run: python test-task-progress-marker.py
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import sys

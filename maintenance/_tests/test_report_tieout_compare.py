@@ -4,6 +4,7 @@ the workbook extract; this script does every comparison, so no model does arithm
 stdlib unittest + __main__.
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

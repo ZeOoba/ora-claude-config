@@ -5,6 +5,7 @@ Parity with the inline settings.json blocker on Edit/Write, plus the shapes it m
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

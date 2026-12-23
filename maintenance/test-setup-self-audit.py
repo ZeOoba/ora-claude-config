@@ -10,6 +10,7 @@ tests only — no registry, disk-store, or SoR I/O.
 Run: python test-setup-self-audit.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 

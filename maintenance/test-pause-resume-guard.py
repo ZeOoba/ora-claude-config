@@ -12,6 +12,7 @@
 Run: python test-pause-resume-guard.py
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

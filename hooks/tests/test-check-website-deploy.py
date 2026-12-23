@@ -7,6 +7,7 @@ Stdlib only. ASCII-only. Self-contained. Every call isolates
 ORA_OVERRIDE_SESSIONS_DIR so the suite never depends on a real live token.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile
