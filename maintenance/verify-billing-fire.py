@@ -10,7 +10,8 @@ PASS needs all of:
   1. claim   -- the task's month claim (block-sentinel state, block "main") is COMPLETE for --month.
   2. email   -- an [OK] send-log line in --month whose subject starts "ora-pm monthly billing",
                 reports "N charges posted, remaining=0" with N > 0 (or N = 0 and "skipped=K", K > 0:
-                another run had already posted the month), and no "[ACTION] ora-pm monthly billing"
+                another run had already posted the month; once autopay is live (OI-068) its
+                leases count as skipped too, so re-check this rule then), and no "[ACTION] ora-pm monthly billing"
                 email went out in the same month.
   3. run     -- a run record in the scheduler's Runs list. Only the scheduled-tasks MCP tool can
                 read it, so this script prints the call to make; it is not scored here.

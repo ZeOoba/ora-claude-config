@@ -98,6 +98,8 @@ GATED = [
     (SITE, 'gh pr merge 12 --body "see -R ZeOoba/ora-pm"'),
     (SITE, "gh pr merge 5 -R ZeOoba/ora-pm; gh pr merge 12"),
     (SITE, 'gh pr merge 12 --body "undo the --disable-auto from before"'),
+    (SITE, "gh pr merge 12 # not --disable-auto"),
+    (SITE, 'gh pr merge 5 --body "$(gh pr merge 12)" -R ZeOoba/ora-pm'),
     (OTHER, "gh pr merge 12 -R ZeOoba/ora-pm -R ZeOoba/Website"),
     # GitHub's API.
     (OTHER, "REPO=ZeOoba/Website; gh api -X PUT repos/$REPO/pulls/12/merge"),
@@ -105,6 +107,7 @@ GATED = [
     (OTHER, "gh api repos/ZeOoba/Website/pulls/12/merge --method=PUT"),
     (OTHER, "gh api -XPUT /repos/zeooba/website/pulls/12/merge"),
     (SITE, "gh api --method PUT repos/{owner}/{repo}/pulls/12/merge"),
+    (SITE, "gh api -X PUT repos/:owner/:repo/pulls/12/merge"),
     (OTHER, "gh api repos/ZeOoba/Website/merges -f base=main -f head=x"),
     (OTHER, "curl -X PUT " + API),
     (None, "Invoke-RestMethod -Method Put -Uri " + API),
@@ -125,6 +128,10 @@ ALLOWED = [
     (SITE, "gh api -X PUT repos/ZeOoba/ora-pm/pulls/5/merge"),
     (SITE, "gh pr merge 12 --disable-auto"),
     (SITE, "gh pr merge --help"),
+    (SITE, "gh pr merge 12 --help"),
+    # Its own message does not hide the repo it names (review 2026-12-22).
+    (SITE, 'gh pr merge 5 --squash --subject "it\'s done" -R ZeOoba/ora-pm'),
+    (SITE, 'gh pr merge 5 --subject "Fix a; fix b & c" --body \'x | y\' -R ZeOoba/ora-pm'),
     (SITE, "gh api repos/ZeOoba/Website/pulls/12/merge"),          # GET: was it merged?
     (SITE, "gh api repos/ZeOoba/Website/pulls/12 --jq .merged"),
     (SITE, "gh pr view 12 --json mergeable,mergeStateStatus"),
@@ -187,8 +194,21 @@ def test_one_approval_covers_one_merge():
     mint(s, "allow-website-deploy", "website-deploy")
     # Refused whatever the approval, and without using it up.
     for cmd in ("gh pr merge 12; gh pr merge 13",
+                # A merge that does not name one PR by number could merge several.
                 "for n in 12 13; do gh pr merge $n; done",
                 "12,13 | ForEach-Object { gh pr merge $_ }",
+                "12,13 | % { gh pr merge $_ --squash }",
+                "for ($i=12; $i -le 13; $i++) { gh pr merge --squash $i }",
+                "python - <<'EOF'\nimport subprocess\nfor n in ('12','13'):\n"
+                "    subprocess.run(['gh','pr','merge',n,'--squash'])\nEOF",
+                "python -c \"import os; [os.system(f'gh pr merge {n}') for n in (12, 13)]\"",
+                "m() { gh pr merge $1; }; m 12; m 13",
+                "for b in a b; do git switch $b; gh pr merge --squash; done",
+                "gh pr merge $(cat n.txt)",
+                "gh pr merge --subject 12 $n",
+                "gh api -X PUT repos/ZeOoba/Website/pulls/$n/merge",
+                "gh api repos/ZeOoba/Website/merges -f base=main -f head=x",
+                "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\"}){clientMutationId}}'",
                 "cat prs.txt | xargs -n1 gh pr merge",
                 "gh pr merge 12 && netlify deploy --prod",
                 "git commit -m x && gh pr merge 12",
@@ -197,6 +217,18 @@ def test_one_approval_covers_one_merge():
         assert run(cmd, sessions=s)[0] == 2, cmd
     assert run("gh pr merge 12 --subject 'wait for checks'", sessions=s)[0] == 0, "approval still unused"
     assert run("gh pr merge 13", sessions=s)[0] == 2, "one approval, one merge"
+    # Every ordinary way to write one merge works with an approval.
+    for cmd in ("gh pr merge 12 --squash --subject 'Fix git hook on commit'",
+                "gh pr merge --squash --match-head-commit $H 12 -R ZeOoba/Website 2>&1 | tail -2",
+                "gh pr merge https://github.com/ZeOoba/Website/pull/12 --squash",
+                "Start-Process gh -ArgumentList @('pr','merge','12') -Wait",
+                "for i in 1 2 3; do gh pr checks 12 && break; sleep 5; done; gh pr merge 12",
+                "gh api -X PUT repos/ZeOoba/Website/pulls/12/merge"):
+        mint(s, "allow-website-deploy", "website-deploy")
+        rc, _, err = run(cmd, sessions=s)
+        assert rc == 0, (cmd, err)
+    # A refusal says what to do when the words are only quoted.
+    assert "only" in run("git commit -m 'docs: gh pr merge needs approval'")[2]
     print("PASS test_one_approval_covers_one_merge")
 
 

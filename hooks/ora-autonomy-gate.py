@@ -18,19 +18,20 @@ here instead (hooks run in every mode, including scheduled/headless sessions):
                  and GitHub's REST and GraphQL merges), and
              (e) any Netlify MCP *-updater tool (prod deploy / project / CSP+headers).
            Reads and preview deploys pass untouched.
-           GraphQL names a PR by id only, so its merges are gated for every repo.
            (d) looks for the merge words anywhere in the command and never parses the shell around
            them: two parsers that tried kept missing wordings (merge gate on #576, 2026-12-22).
            It is the website's merge when the merge names that repo, or names none and the command
-           or its folder points at a website checkout. So text that only quotes `gh pr merge` from
-           a website folder is blocked too (and with an approval present, uses it up), except in a
-           plain grep or Select-String; `-R owner/repo` on the merge settles which repo it is.
-           The merge must be alone: one approval covers one merge, with no commit, push or second
-           publish beside it.
+           or its folder points at a website checkout. GraphQL names a PR by id only, so its merges
+           are gated for every repo. Text that only quotes the merge words is therefore blocked
+           too, and with an approval present can use it up, except in a plain grep or
+           Select-String. `-R owner/repo` on the merge settles which repo it is.
+           One approval covers one merge: it must name its PR by number or link (so no loop
+           variable, GraphQL or REST `/merges`), with no commit, push or second publish beside it.
            Not covered by (d): `git push` or an API ref update to main (GitHub refuses it unless
-           that commit already passed the required checks, admins included), a merge typed into a terminal or REPL that
-           is already in a website folder, a merge or repo built from variables or run by a script
-           file or gh alias, `gh repo sync`, and the desktop app's own auto-merge switch
+           that commit already passed the required checks, admins included), a merge typed into a
+           terminal or REPL that is already in a website folder, a merge or repo built from
+           variables or run by a script file or gh alias, `gh repo sync`, a click on github.com in
+           a browser tool, and the desktop app's own auto-merge switch
            (mcp__ccd_pr__set_auto_merge). A guard that runs later and refuses the same command
            leaves the approval used up.
            Overrides: allow-website-write   (scope website-write,  60 min, multi-use) -> b, c
@@ -518,11 +519,6 @@ SITE_WRITE_INDICATORS = (
     "copy-item", "move-item", "rename-item", "[io.file]", "[system.io.file]",
     "robocopy", "xcopy", "expand-archive", "writealltext", "writeallbytes", "writealllines",
 )
-# Domain group is `*` (zero-or-more dot segments), not `+`: a `+` required at least one
-# dot, so a dotless recipient like `attacker@evilhost` was INVISIBLE to this regex --
-# findall() returned nothing, `external` was empty, and Gate 1 never fired at all: exit 0,
-# zero override needed. Proven live 2026-07-17 (adversarial review): attacker@evilhost ->
-# exit 0 unblocked; attacker@evilhost.com -> exit 2 blocked, as a control. `*` matches both.
 # ---- Gate 2d: a PR merge on the website repo ----
 _SITE_REPO = "zeooba/website"
 _SITE_REPO_RE = re.compile(r"zeooba/website(?:\.git)?(?![\w-]|\.\w)", re.IGNORECASE)
@@ -536,13 +532,18 @@ _REPO_FLAG_RE = re.compile(      # -R is case-sensitive: -r is --rebase
     r"(?:^|\s)(?:-R|--repo)[\s=]*[\"']?(?:https?://)?(?:github\.com/)?([\w.-]{1,100}/[\w.-]{1,100})")
 _REPO_URL_RE = re.compile(
     r"^(?:\s+--?[a-z-]{1,30}){0,4}\s+[\"']?https?://github\.com/([\w.-]{1,100}/[\w.-]{1,100})/pull/", re.IGNORECASE)
-_NO_MERGE_RE = re.compile(r"^\s+(?:--help|-h)\b|\s--disable-auto(?![\w-])")
+_NO_MERGE_RE = re.compile(r"^\s+(?:\d+\s+)?(?:--help|-h)\b|\s--disable-auto(?![\w-])")
 _REST_MERGE_RE = re.compile(
-    r"\brepos/([^\s\"'/]{1,100}(?:/[^\s\"'/]{1,100})?)/(?:(pulls)/[^\s\"'/]{1,60}/merge|merges)(?![\w-])", re.IGNORECASE)
+    r"\brepos/([^\s\"'/]{1,100}(?:/[^\s\"'/]{1,100})?)/(?:pulls/([^\s\"'/]{1,60})/merge|merges)(?![\w-])", re.IGNORECASE)
 _PUT_RE = re.compile(r"(?:\b|-x)put\b", re.IGNORECASE)
 _GQL_MERGE_RE = re.compile(
     r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\s{0,20}\(", re.IGNORECASE)
-_LOOP_RE = re.compile(r"\bforeach\b|\bforeach-object\b|\bxargs\b|[;\n]\s{0,40}do\s", re.IGNORECASE)
+# The merge's own message: its text says nothing about the command. "$(...)" runs, so it stays.
+_MESSAGE_RE = re.compile(
+    r"(\s(?:--subject|--body|-t|-b)[\s=])(\"(?:\\.|[^\"\\\n$`])*\"|'[^'\n]*')", re.IGNORECASE)
+_VALUE_FLAGS = frozenset(("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email",
+                          "--match-head-commit", "-R", "--repo"))
+_PR_RE = re.compile(r"^(?:#?\d{1,9}|https?://github\.com/[\w.-]{1,100}/[\w.-]{1,100}/pull/\d{1,9})$", re.IGNORECASE)
 _GIT_STEP_RE = re.compile(r"\bgit\b[^;|&\n]{0,200}\s(?:commit|push)\b", re.IGNORECASE)
 _FOLDER_STEP_RE = re.compile(
     r"(?<![\w-])(?:cd|pushd|chdir|sl|set-location|push-location|-C)\s{1,20}(?:-{1,2}[a-z]{0,20}\s{1,20})?"
@@ -634,6 +635,23 @@ def _named_repo(match, rest):
     return _SITE_REPO if _SITE_REPO in names else names[-1] if names else None
 
 
+def _own_args(text, merge):
+    """The arguments of one `gh pr merge`, up to the next command, with its message blanked."""
+    rest = _MESSAGE_RE.sub(lambda m: m.group(1) + "_" * len(m.group(2)), text[merge.end():merge.end() + 4000])
+    return re.split(r"[;|&\n]|\s#(?!\d)", rest, maxsplit=1)[0]
+
+
+def _names_one_pr(rest):
+    """True when the first argument that is not a flag is a PR number or link."""
+    skip = False
+    for word in re.findall(r"[^\s\"'`,\\()@\[\]]+", rest):
+        if skip or word.startswith("-"):
+            skip = not skip and word in _VALUE_FLAGS
+        else:
+            return bool(_PR_RE.match(word.rstrip("}")))
+    return False
+
+
 def _site_merges(command, cwd):
     """What in `command` merges a PR on the website repo: a list of short descriptions. If this
     check itself fails, a command that mentions a merge is gated."""
@@ -643,13 +661,13 @@ def _site_merges(command, cwd):
         text = re.sub(r"[\\`]\r?\n", " ", command)
         named = []                                # (description, repo it names or None)
         for m in _GH_MERGE_RE.finditer(text):
-            rest = re.split(r"[;|&\n]", text[m.end():m.end() + 4000], maxsplit=1)[0]
+            rest = _own_args(text, m)
             if not _unquoted(_NO_MERGE_RE, rest):
                 named.append(("gh pr merge", _named_repo(m.group(0), rest)))
         for m in _REST_MERGE_RE.finditer(text):
             if m.group(2) is None or _PUT_RE.search(text):       # GET .../merge only asks
                 repo = m.group(1).lower()
-                named.append(("GitHub API merge", None if re.search(r"[{$]", repo) else repo))
+                named.append(("GitHub API merge", None if re.search(r"[{$]|(?:^|/):", repo) else repo))
         found = [what for what, repo in named if repo == _SITE_REPO]
         unnamed = [what for what, repo in named if repo is None]
         if unnamed and _points_at_site(text, cwd):
@@ -662,14 +680,24 @@ def _site_merges(command, cwd):
 
 
 def _not_alone(text):
-    """Why one approval cannot cover this command, or None."""
-    if _LOOP_RE.search(text):
-        return "it runs the merge in a loop"
-    if _GIT_STEP_RE.search(text):
+    """Why one approval cannot cover this command, or None. A merge must name its PR by number or
+    link: a loop, function or script that merges several has to put a variable there."""
+    text = re.sub(r"[\\`]\r?\n", " ", text)
+    merges = [(m, _own_args(text, m)) for m in itertools.islice(_GH_MERGE_RE.finditer(text), 20)]
+    numbered = [_names_one_pr(rest) for _, rest in merges if not _unquoted(_NO_MERGE_RE, rest)]
+    numbered += [bool(_PR_RE.match(m.group(2) or "")) for m in _REST_MERGE_RE.finditer(text)]
+    if not numbered or not all(numbered) or _GQL_MERGE_RE.search(text):
+        return "the merge does not name one PR by its number or link"
+    if _GIT_STEP_RE.search(_MESSAGE_RE.sub(r"\1_", text)):
         return "it also commits or pushes"
     return None
 
 
+# Domain group is `*` (zero-or-more dot segments), not `+`: a `+` required at least one
+# dot, so a dotless recipient like `attacker@evilhost` was INVISIBLE to this regex --
+# findall() returned nothing, `external` was empty, and Gate 1 never fired at all: exit 0,
+# zero override needed. Proven live 2026-07-17 (adversarial review): attacker@evilhost ->
+# exit 0 unblocked; attacker@evilhost.com -> exit 2 blocked, as a control. `*` matches both.
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*", re.IGNORECASE)
 # Matches fd-duplication redirects (2>&1, >&2, &>, &>>) so they don't get mistaken for a
 # write redirect by the bare ">" in SITE_WRITE_INDICATORS (2026-07-09 — false-blocked a
@@ -896,14 +924,14 @@ def check_bash(command, session_id, cwd=None):
         why = "it merges more than once" if len(merges) > 1 else _not_alone(normalized)
         if NETLIFY_INVOKE_RE.search(normalized) and "deploy" in lowered and _has_prod_flag(lowered):
             why = "it also deploys with the netlify CLI"
+        hint = ("  If this merges a PR in another repo, add -R owner/repo to the merge. If it only\n"
+                "  quotes the words, use the Read/Grep/Write tools, or put the text in a file.\n")
         if why:
             block(what, WEBSITE_DEPLOY, session_id,
                   extra="  One approval covers one merge, and here %s. No approval lets this\n"
-                        "  through: run the merge as a command of its own.\n" % why)
+                        "  through: run `gh pr merge <number>` as a command of its own.\n%s" % (why, hint))
         if not override_active(session_id, WEBSITE_DEPLOY):
-            block(what, WEBSITE_DEPLOY, session_id,
-                  extra="  If this merges a PR in another repo, add -R owner/repo to the merge. If it only\n"
-                        "  quotes the words, use the Read/Grep/Write tools instead.\n")
+            block(what, WEBSITE_DEPLOY, session_id, extra=hint)
 
 
 def _exemption_anchor(path):

@@ -1101,7 +1101,8 @@ def test_strip_data_heredoc_bodies():
             "bash -x -", "bash +o history", "sudo -u x bash -e", "python -", "python3 -W ignore -",
             "node -", "timeout 60 bash -e", "ruby", "php", "deno", "bun", "tsx", "ts-node",
             "poetry run python -", "wsl python3 -", "uv run -", "uv run --with requests -",
-            "deno run -", "deno run --allow-read -", "bun run -", "echo a " + "\\\n" * 61 + "| cat")
+            "deno run -", "deno run --allow-read -", "bun run -", "python -E", "python3 -E -s",
+            "node --env-file .env -", "echo a " + "\\\n" * 61 + "| cat")
     data = ("cat > notes.md", "git commit -F -", "gh issue create --body-file -",
             "timeout 60 gh issue create --title bash --body-file -", "bash tool.sh",
             "bash -x tool.sh", "bash -c 'cat > x'", "python log.py", "python -m tool",

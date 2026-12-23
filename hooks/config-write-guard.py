@@ -124,7 +124,7 @@ try:
     from tool_call_paths import (  # noqa: E402
         GIT_MUTATE_RE, _FD_DUP_RE, _NULL_REDIRECT_RE, is_shell_tool,
         normalize_text, recursive_delete, resolve_path, shell_analysis,
-        strip_heredoc_bodies, write_targets)
+        write_targets)
     TOOL_PATHS_LOADED = True
 except Exception:
     TOOL_PATHS_LOADED = False
@@ -531,22 +531,6 @@ def _marker_matches(text, marker):
         if pos >= 0 and idx < spans[1][pos]:
             continue  # handled by _shell_absolute_hits instead
         return True
-
-
-# BUG (2026-07-21, same session): classify_shell scanned an ENTIRE heredoc body
-# for markers, even though a heredoc body is DATA being written into a file
-# (e.g. a commit message authored via `cat <<'EOF' > msg.txt`), not a path any
-# command argument names. A commit message that merely MENTIONED hooks/** in
-# prose tripped the governance marker. The body is blanked before marker
-# scanning; the opening line (which carries any real `> target` redirect) and
-# everything after the closing delimiter are left untouched, so a heredoc
-# actually used to write INTO a governance path is still caught via its
-# redirect target.
-# The scanner lives in hooks/lib/tool_call_paths.py (shared with lint-config-guard.py):
-# the regex this used to be was O(markers * n) on unclosed `<<WORD` markers -- see
-# the TIME BOUND note there. Output is byte-identical to the old regex.
-def _strip_heredoc_bodies(text):
-    return strip_heredoc_bodies(text)
 
 
 # --- quoting/escaping normalization (2026-08-05) -----------------------------
@@ -1144,8 +1128,10 @@ def _classify_shell_impl(command, may_write=True, undecidable=False):
     outranks a claim hit anywhere."""
     if not TOOL_PATHS_LOADED:
         return None
-    # A heredoc an interpreter runs (`python - <<EOF`) is code, not data: its body stays in the
-    # text and, like `python -c`, counts as write-shaped (audit 2026-12-21).
+    # A data heredoc body (a commit message, a note) only mentions paths, so it is blanked; the
+    # opening line keeps any `> target` redirect (2026-07-21). A body an interpreter runs
+    # (`python - <<EOF`) is code: it stays and, like `python -c`, counts as write-shaped
+    # (audit 2026-12-21). The scanner and its time bound: hooks/lib/tool_call_paths.py.
     stripped, runs_code = strip_data_heredoc_bodies(normalize_text(command))
     normalized = _normalize_unc(stripped)
     undecidable = undecidable or runs_code

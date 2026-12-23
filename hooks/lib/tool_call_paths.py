@@ -666,7 +666,7 @@ _SHELL_KEYWORDS = frozenset(("then", "do", "else", "elif", "if", "while", "until
 _EVAL_WORDS = frozenset(("eval", "iex", "invoke-expression"))
 _CLOSED_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\$\([^()]*\)|`[^`]*`")
 _VALUE_FLAGS = frozenset(("-w", "-x", "-o", "--rcfile", "--init-file", "--input-type", "-r",
-                          "--require", "--import", "-executionpolicy", "-ep"))
+                          "--require", "--import", "--env-file", "-executionpolicy", "-ep"))
 # A shell option that takes the next word: `-o pipefail`, also bundled as in `bash -euo pipefail`.
 _SHELL_VALUE_FLAG_RE = re.compile(r"^(?:[-+][a-z]*o|--rcfile|--init-file)$")
 _INLINE_CODE_FLAGS = frozenset(("-c", "-m", "-e", "-p", "--eval", "--print", "-command", "-file",
@@ -725,7 +725,7 @@ def _reads_code_from_stdin(segment):
             skip = bool(_SHELL_VALUE_FLAG_RE.match(arg))
         elif arg in _VALUE_FLAGS:
             skip = True
-        elif arg in _INLINE_CODE_FLAGS:
+        elif arg in _INLINE_CODE_FLAGS and not (name.startswith("py") and arg not in ("-c", "-m")):
             # `powershell -Command -` reads stdin; any other inline form already carries its program.
             return "-" in args
         elif name.startswith("py") and re.match(r"^-[cm].", arg):
