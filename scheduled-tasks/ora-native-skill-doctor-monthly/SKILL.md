@@ -30,12 +30,12 @@ STEPS
 
 2. Run it headless in ONE Bash call, with a 10-minute tool timeout, exactly as written:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/_shared/run-native-audit.ps1 -Audit skill-doctor -Date <DATE>`
-   Replace <DATE> with DATE. It saves C:\Users\Owner\ora-native-audits\<DATE>_skill-doctor.txt and prints `EXIT <code>` and the file size. On exit 3 (NO_TOKEN) or 4 (NO_CLI) it writes no file. Never print the token.
+   Replace <DATE> with DATE. It saves C:\Users\Owner\ora-native-audits\<DATE>_skill-doctor.txt and prints `EXIT <code>` and the file size. On exit 3 (NO_TOKEN), 4 (NO_CLI) or 5 with BAD_OUTDIR it writes no file. Exit 5 with NO_REPORT means the audit did not start or finished without a report. Never print the token.
 
 3. Classify the result:
    - EXIT 0 and the output contains "Skills loaded this session" → OK.
-   - Output contains "NO_TOKEN" or "Failed to authenticate" → AUTH. The token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run it and store the token again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
-   - Anything else → FAILED, quoting the last 20 lines.
+   - The runner printed "NO_TOKEN", or the output file contains "Failed to authenticate" (the runner then prints NO_REPORT or a failure code) → AUTH. The token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run it and store the token again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
+   - Anything else → FAILED, quoting what the runner printed and the last 20 lines of the output file, if this run wrote one.
 
 3b. Only when step 3 is OK, merge the counts across name prefixes, in Bash, exactly as written with no redirect (it is read-only and prints the summary):
    `C:/Users/Owner/AppData/Local/Programs/Python/Python313/python.exe C:/Users/Owner/.claude/maintenance/skill-usage-merge.py --report C:/Users/Owner/ora-native-audits/<DATE>_skill-doctor.txt`
