@@ -1104,17 +1104,27 @@ def test_strip_data_heredoc_bodies():
             "deno run -", "deno run --allow-read -", "bun run -", "python -E", "python3 -E -s",
             "node --env-file .env -", "bash > run.log 2>&1", "bash &> run.log", "bash &>> run.log",
             "bash >& run.log", "python - &> run.log", "cmd /q", "source <(cat", ". <(cat",
-            "python -c \"`cat", '"$PY" -X utf8 -', "echo a " + "\\\n" * 61 + "| cat")
+            'python > "my out.txt"', 'bash > "$OUT/run log.txt" 2>&1', "bash > 'a b.log' -s",
+            "uvx python -", "powershell -Command -", "python -c \"`cat", '"$PY" -X utf8 -', "echo a " + "\\\n" * 61 + "| cat")
     data = ("cat > notes.md", "git commit -F -", "gh issue create --body-file -",
             "timeout 60 gh issue create --title bash --body-file -", "bash tool.sh",
             "bash -x tool.sh", "bash -c 'cat > x'", "python log.py", "python -m tool",
             "uv run tool.py", "uv run tool.py -", "uv pip install -r -", "deno run tool.ts",
             "bun run build", '"$GH" pr create -F -', '"$PY" -c "import sys"', '"$PY" -c -',
-            "bash tool.sh &> run.log", "echo x | python -; cat > n.md", "bash -s; git commit -F -")
+            "python -m tool -", "python -c 'x' -", 'python tool.py > "my out.txt"',
+            "uvx ruff format -", "bash tool.sh &> run.log", "echo x | python -; cat > n.md", "bash -s; git commit -F -")
     for opener in code + data:
         text, _ = tcp.strip_data_heredoc_bodies("%s <<'EOF'\nMARK\nEOF\necho after" % opener)
         check("heredoc body of `%s` is %s" % (opener[:40].replace("\n", " "), "code" if opener in code else "data"),
               ("MARK" in text) == (opener in code) and "echo after" in text, repr(text))
+    # Each heredoc is judged on its own, whatever came before it.
+    note, script = "cat > n.txt <<'EOF'\nNOTE\nEOF\n", "python - <<'EOF'\nMARK\nEOF\n"
+    for label, cmd in (("data then code", note + script), ("code then data", script + note),
+                       ("code between data", note + script + note), ("two scripts", script + script),
+                       ("a tab-stripped script", note + "bash <<-EOF\n\tMARK\n\tEOF\n")):
+        text, has_code = tcp.strip_data_heredoc_bodies(cmd)
+        check("heredocs in one command: %s" % label,
+              text.count("MARK") == cmd.count("MARK") and "NOTE" not in text and has_code, repr(text))
 
 
 if __name__ == "__main__":

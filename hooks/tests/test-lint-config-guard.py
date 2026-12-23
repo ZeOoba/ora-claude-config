@@ -226,6 +226,7 @@ def main():
     # ---- a heredoc body an interpreter runs is code, whatever flags the shell has ----
     for opener, line in [(o, "cp a.json %s") for o in (
             "bash", "bash -euo pipefail", "sh -e", "bash -eo pipefail -s")] + [
+            ("python \\\n  -", "from pathlib import Path\nPath('%s').write_text('{}')"),
             ("python -", "from pathlib import Path\nPath('%s').write_text('{}')")]:
         r = Rig()
         r.touch("tsconfig.json")
@@ -252,6 +253,7 @@ def main():
                        input=json.dumps(payload("Bash", {
                            "command": "sed -i 's/x/y/' oxford-command-center/tsconfig.json"})),
                        capture_output=True, text=True, env=r.env())
+    shutil.rmtree(os.path.dirname(lib), ignore_errors=True)
     check("older hooks/lib: a config write still blocks", p.returncode == 2, p.stderr)
 
     # ---- shell worktree exemption: allowed even without token --------------

@@ -45,6 +45,12 @@ GATED = [
     # Each of these fails if one piece of the check is taken out (round 3 test review).
     (SITE, "gh pr merge 12 --squash && gh pr view 3 -R ZeOoba/ora-pm"),
     (SITE, "gh pr merge 12; gh pr list --repo ZeOoba/ora-pm"),
+    (SITE, "gh pr merge 12 --squash\ngh pr view 3 -R ZeOoba/ora-pm"),
+    (SITE, "gh pr merge 12 --squash || gh pr view 3 -R ZeOoba/ora-pm"),
+    (OTHER, "gh pr merge 5 -R ZeOoba/ora-pm; gh pr merge 12 -R ZeOoba/Website"),
+    (SITE, "grep -n footer notes.md | head -5; gh pr merge 12 --squash"),
+    (SITE, "grep -n footer notes.md | head -5 && gh pr merge 12 --squash"),
+    (OTHER, "gh pr merge 5 -R ZeOoba/ora-pm; " * 60 + "gh pr merge 12 -R ZeOoba/Website"),
     (SITE, "gh pr merge -r fix/footer"),
     (OTHER, "gh pr --repo ZeOoba/Website --squash merge 12"),
     (OTHER, "gh pr merge 12 -R ZeOoba/Website -R ZeOoba/ora-pm"),
@@ -56,6 +62,10 @@ GATED = [
     (OTHER, "python x.py --cwd '%s' -- gh pr merge 12" % SPACED),
     (OTHER, GQL % "enqueuePullRequest"),
     (OTHER, GQL % "mergeBranch"),
+    (OTHER, "gh pr merge 12 -R GitHub.com/ZeOoba/Website"),
+    (OTHER, "gh pr merge 12 -R HTTPS://GitHub.com/ZeOoba/Website"),
+    # "$(...)" in a message runs, so it is not blanked.
+    (SITE, 'gh pr merge 5 --body "one\n$(gh pr merge 12)" -R ZeOoba/ora-pm'),
     (OTHER, "gh pr merge 12; echo " + " ".join("no/f%d" % i for i in range(401))),
     (SITE, "gh pr merge 12 --squash"),
     (SITE, "gh pr merge"),
@@ -134,6 +144,11 @@ ALLOWED = [
     (OTHER, "node -e \"mergePullRequest(12)\""),
     (SITE, "gh pr merge 5 --squash \\\n  -R ZeOoba/ora-pm"),
     (SITE, "my-gh pr merge 12"),
+    # A message of several lines, or with a price in it, does not hide the repo after it.
+    (SITE, 'gh pr merge 5 --squash --subject "x" --body "one\ntwo; three" --repo ZeOoba/ora-pm'),
+    (SITE, "gh pr merge 5 --body 'one\ntwo' -R ZeOoba/ora-pm"),
+    (SITE, 'gh pr merge 5 --body "saves $5, don\'t worry" -R ZeOoba/ora-pm'),
+    (SITE, 'gh pr merge 5 --body "$(cat <<\'EOF\'\nIt\'s done; see #4\nEOF\n)" -R ZeOoba/ora-pm'),
     (SITE, "gh pr merge-status 12"),
     (OTHER, "gh pr merge 12 --squash"),
     (LOOKALIKE, "gh pr merge 12"),
@@ -177,9 +192,13 @@ def test_decisions():
     print("PASS test_decisions (%d gated, %d allowed)" % (len(GATED), len(ALLOWED)))
 
 
+def fresh_sessions_dir():                         # under TMP, so it is removed with it
+    return tempfile.mkdtemp(prefix="sess-", dir=TMP)
+
+
 def run(cmd, cwd=SITE, sessions=None, tool="Bash", own=None):
     p = {"tool_name": tool, "tool_input": dict({"command": cmd}, **({"cwd": own} if own else {})), "cwd": cwd}
-    return run_hook(p, sessions_dir=sessions)
+    return run_hook(p, sessions_dir=sessions or fresh_sessions_dir())
 
 
 def test_reads_of_site_files_still_pass():
@@ -214,8 +233,14 @@ def test_one_approval_covers_one_merge():
     mint(s, "allow-website-deploy", "website-deploy")
     # Refused whatever the approval, and without using it up.
     for cmd in ("gh pr merge 12; gh pr merge 13",
+                "gh pr merge 12 -R ZeOoba/Website; gh pr merge 13 -R ZeOoba/Website",
+                "gh pr merge 5 -R ZeOoba/ora-pm; for n in 12 13; do gh pr merge $n -R ZeOoba/Website; done",
                 # A merge that does not name one PR by number could merge several.
                 "for n in 12 13; do gh pr merge $n; done",
+                'for n in 2 3; do gh pr merge 1"$n"; done',
+                'for n in 2 3; do gh pr merge "1"$n --squash; done',
+                "for n in 2 3; do gh pr merge '1'${n}; done",
+                "gh pr merge 12 --body \"$(cat <<'EOF'\nhi\nEOF\n)\" && git push origin main",
                 "12,13 | ForEach-Object { gh pr merge $_ }",
                 "12,13 | % { gh pr merge $_ --squash }",
                 "for ($i=12; $i -le 13; $i++) { gh pr merge --squash $i }",
@@ -239,6 +264,12 @@ def test_one_approval_covers_one_merge():
     assert run("gh pr merge 13", sessions=s)[0] == 2, "one approval, one merge"
     # Every ordinary way to write one merge works with an approval.
     for cmd in ("gh pr merge 12 --squash --subject 'Fix git hook on commit'",
+                'gh pr merge 12 --squash --body "Line one\nThe git hook runs on push now"',
+                "gh pr merge 12 --squash --body \"$(cat <<'EOF'\nThe git hook now runs on commit\nEOF\n)\"",
+                'gh pr merge --subject "Fix footer" --body "One\ntwo" --squash 12',
+                "gh pr merge '12' --squash",
+                "gh pr merge -R ZeOoba/Website 12 --squash", 'gh pr merge -t "x" -b "y" 12',
+                "gh pr merge --body-file b.md -A a@b.c 12", "gh pr merge -F b.md --author-email a@b.c 12",
                 "gh pr merge --squash --match-head-commit $H 12 -R ZeOoba/Website 2>&1 | tail -2",
                 "gh pr merge https://github.com/ZeOoba/Website/pull/12 --squash",
                 "Start-Process gh -ArgumentList @('pr','merge','12') -Wait",
@@ -296,6 +327,32 @@ def test_a_git_variable_in_the_environment_does_not_hide_the_repo():
     print("PASS test_a_git_variable_in_the_environment_does_not_hide_the_repo")
 
 
+def test_an_unknown_repo_asks_for_its_name_and_keeps_the_approval():
+    """Review 2026-12-22: a merge elsewhere spent the website approval when git did not answer, and
+    the message offered an approval that could not help."""
+    broken = repo("broken", "https://github.com/ZeOoba/ora-pm.git")
+    with open(broken + "/.git/config", "w") as f:
+        f.write("[core\n")
+    many = "ls %s; gh pr merge 12" % " ".join("%s/d%d" % (OTHER, i) for i in range(14))
+    for i in range(14):
+        os.makedirs("%s/d%d" % (OTHER, i))
+    s = fresh_sessions_dir()
+    mint(s, "allow-website-deploy", "website-deploy")
+    for cwd, cmd, wanted in ((broken, "gh pr merge 12", "-R owner/repo"), (OTHER, many, "-R owner/repo"),
+                             (OTHER, GQL % "mergePullRequest", "gh pr merge <number> -R owner/repo"),
+                             (SITE, "gh pr merge 12; gh pr merge 13", "gh pr merge <number>")):
+        rc, _, err = run(cmd, cwd=cwd, sessions=s)
+        assert rc == 2 and wanted in err, (cmd, err)
+        assert "override token" not in err, ("no approval helps here", cmd, err)
+    assert "Website" not in run(GQL % "mergePullRequest", cwd=OTHER, sessions=s)[2].split("\n")[0]
+    assert run("gh pr merge 12 -R ZeOoba/ora-pm", cwd=broken, sessions=s)[0] == 0
+    # The website folder is known even beside many others.
+    assert run(many, cwd=SITE, sessions=s)[0] == 0, "the approval was still unused"
+    rc, _, err = run("gh pr merge 12 -R ZeOoba/Website", cwd=broken, sessions=s)
+    assert rc == 2 and "override token" in err, err
+    print("PASS test_an_unknown_repo_asks_for_its_name_and_keeps_the_approval")
+
+
 def test_a_search_does_not_use_up_the_approval():
     s = fresh_sessions_dir()
     mint(s, "allow-website-deploy", "website-deploy")
@@ -327,6 +384,7 @@ def test_cost_is_bounded():
         for shape in ("gh -a " * 11000, "gh pr -R " * 7000, "gh pr -a -b " * 5000, "gh " * 21000,
                       "gh pr merge " * 5000, "cd a " * 13000, "a/b " * 16000, '"' * 64000, "'\"" * 32000,
                       "\\\n" * 32000, "gh" + " " * 64000, "gh pr" + "\\" * 64000, "gh pr merge" + " -a" * 21000,
+                      "gh pr merge --body \"$(cat <<'E'\n" * 2000, " -b '" * 12001,
                       "repos/a/b/pulls/1/" * 3500, "x" * 64000, "for " * 16000, "git " * 16000):
             start = time.process_time()
             GATE._site_merges(shape + " gh pr merge 1", OTHER)

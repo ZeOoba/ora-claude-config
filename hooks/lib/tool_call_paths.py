@@ -661,7 +661,7 @@ _SHELL_NAME_RE = re.compile(r"^(?:bash|sh|zsh|dash|ksh|fish)(?:\.exe)?$")
 # Words that may precede the real command word.
 _COMMAND_PREFIXES = frozenset((
     "env", "sudo", "exec", "command", "time", "nohup", "nice", "timeout", "stdbuf", "winpty",
-    "xargs", "uv", "poetry", "pipenv", "conda", "npx", "wsl", "ssh", "docker"))
+    "xargs", "uv", "uvx", "poetry", "pipenv", "conda", "npx", "wsl", "ssh", "docker"))
 _SHELL_KEYWORDS = frozenset(("then", "do", "else", "elif", "if", "while", "until", "!", "{"))
 _EVAL_WORDS = frozenset(("eval", "iex", "invoke-expression"))
 _CLOSED_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\$\([^()]*\)|`[^`]*`")
@@ -678,7 +678,7 @@ def _reads_code_from_stdin(segment):
     comes from stdin. A command word that is only a variable (`"$PY" -`) counts as one."""
     # Redirects and the heredoc operator are not arguments.
     words = [w.strip("\"'") for w in _SEGMENT_WORD_RE.findall(
-        re.sub(r"(?:(?<!\d)\d+)?(?:<<-?|<|>{1,2})\s*\S*", " ", segment))]
+        re.sub(r"(?:(?<!\d)\d+)?(?:<<-?|<|>{1,2})\s*(?:\"[^\"]*\"|'[^']*'|\S)*", " ", segment))]
     at, name, prefixed = None, "", False
     for i, word in enumerate(words):
         name = word.replace("\\", "/").rsplit("/", 1)[-1]
@@ -727,7 +727,7 @@ def _reads_code_from_stdin(segment):
             skip = True
         elif arg in _INLINE_CODE_FLAGS and not (name.startswith("py") and arg not in ("-c", "-m")):
             # `powershell -Command -` reads stdin; any other inline form already carries its program.
-            return "-" in args
+            return args[i + 1:i + 2] == ["-"]
         elif name.startswith("py") and re.match(r"^-[cm].", arg):
             return False                      # `-mjson.tool`: its program is named
         elif not (arg.startswith("-") or (name.startswith("cmd") and arg.startswith("/"))):
@@ -787,7 +787,9 @@ def strip_data_heredoc_bodies(text):
 
 
 def strip_heredoc_bodies(text):
-    """Replace each heredoc body with ' <heredoc-body> ' (see the block comment)."""
+    """Replace each heredoc body with ' <heredoc-body> ' (see the block comment). The guards call
+    strip_data_heredoc_bodies(); this stays for its tests and for a guard older than this file,
+    which imports it."""
     return _strip_heredocs(text, None)
 
 

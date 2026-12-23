@@ -281,9 +281,10 @@ def classify_shell_text(command):
     copy is inert until merged regardless."""
     if not isinstance(command, str):
         return None
-    base = normalize_text(command).lower().replace("\\", "/")
-    base = _blank_exempt(base, ".claude/worktrees")
-    base, _runs_code = strip_data_heredoc_bodies(base)  # keeps a body that is code
+    # Before the slashes change: a line joined with a backslash is still one command. Keeps a body
+    # that is code.
+    base, _runs_code = strip_data_heredoc_bodies(normalize_text(command).lower())
+    base = _blank_exempt(base.replace("\\", "/"), ".claude/worktrees")
     for variant in _shell_variants(base):
         if REPO_MARKER not in variant:
             continue

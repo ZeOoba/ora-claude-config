@@ -783,6 +783,7 @@ def test_older_shared_lib_does_not_disarm_the_guard():
                        input=json.dumps(payload("Bash", {
                            "command": "cp /tmp/x.py %s/hooks/x.py" % r.root.replace("\\", "/")})),
                        capture_output=True, text=True, env=r.env())
+    shutil.rmtree(os.path.dirname(lib), ignore_errors=True)
     check("older hooks/lib: a hook write still blocks", p.returncode == 2, p.stderr)
 
 
@@ -800,6 +801,7 @@ def test_shell_heredoc_body_an_interpreter_runs_is_matched():
         "bash <<'EOF'", "bash -s arg <<'EOF'", 'bash -lc "python -" <<\'EOF\'',
         "pwsh -NoProfile -Command - <<'EOF'", "perl <<'EOF'", "out=$(python - <<'EOF'",
         "python \\\n  - <<'EOF'",
+        "cat > note.txt <<'EOF'\nhello\nEOF\npython - <<'EOF'",
         # An argument that holds a separator, and bodies the outer command runs (review 2026-12-21).
         "python - \"$(pwd)\" <<'EOF'", "python - \"$(date +%F)\" <<'EOF'", "python - `pwd` <<'EOF'",
         "python - 'a|b' <<'EOF'", 'python - "https://x/?a=1&b=2" <<\'EOF\'',
