@@ -181,10 +181,34 @@ SHA_B = "b" * 40
 TERMS = ["zephyr corp", "9999 example ave"]  # synthetic — never real deal terms here
 
 # --- parse_pushrefs ---------------------------------------------------------------
-refs = pps.parse_pushrefs(
-    "refs/heads/main %s refs/heads/main %s\nnot a ref line\n" % (SHA_A, SHA_B))
-expect("parse: one valid line", len(refs) == 1 and refs[0][1] == SHA_A and refs[0][3] == SHA_B)
+_LINE = "refs/heads/main %s refs/heads/main %s" % (SHA_A, SHA_B)
+refs = pps.parse_pushrefs(_LINE + "\n\n")
+expect("parse: one valid line", refs == [("refs/heads/main", SHA_A, "refs/heads/main", SHA_B)])
 expect("parse: empty input", pps.parse_pushrefs("") == [])
+expect("parse: CRLF from a text-mode caller", pps.parse_pushrefs(_LINE + "\r\n") == pps.parse_pushrefs(_LINE + "\n"))
+# git writes the SOURCE EXPRESSION as the first field, so it may hold spaces.
+refs = pps.parse_pushrefs("HEAD^{/two  words here} %s refs/heads/x %s\n" % (SHA_A, SHA_B))
+expect("parse: first field may hold spaces", refs == [("HEAD^{/two  words here}", SHA_A, "refs/heads/x", SHA_B)])
+# A Unicode line separator is legal inside a ref name; only LF ends a ref line.
+refs = pps.parse_pushrefs("refs/heads/a %s refs/heads/a\u2028b %s\n" % (SHA_A, SHA_B))
+expect("parse: only LF splits lines", len(refs) == 1 and refs[0][2] == "refs/heads/a\u2028b")
+
+
+def _parse_rejects(text):
+    try:
+        pps.parse_pushrefs(text)
+    except pps.PushRefError:
+        return True
+    return False
+
+
+for _label, _bad in (("free text", "not a ref line"), ("whitespace only", "   "),
+                     ("three fields", "refs/heads/a %s %s" % (SHA_A, SHA_B)),
+                     ("empty first field", " %s refs/heads/a %s" % (SHA_A, SHA_B)),
+                     ("short sha", "refs/heads/a abc123 refs/heads/a %s" % SHA_B),
+                     ("two trailing CRs", _LINE + "\r\r"),("trailing space", _LINE + " ")):
+    expect("parse: %s -> rejected, alone" % _label, _parse_rejects(_bad + "\n"))
+    expect("parse: %s -> rejected beside a good line" % _label, _parse_rejects(_LINE + "\n" + _bad + "\n"))
 
 # --- rev_range ----------------------------------------------------------------------
 # 2026-07-25 false-positive fix: a brand-new remote ref (remote_sha all-zero) must be
@@ -1025,10 +1049,28 @@ def _with_env(val, fn):
             os.environ["ORA_PREPUSH_REQUIRE_REFS"] = saved
 
 
-for _label, _text in (("empty stdin", ""), ("only noise lines", "garbage\r\n\n  \n"),
-                      ("ref line mangled by a stray \\r", _stdin.replace(" refs/heads/main", "\r refs/heads/main", 1)[:20])):
-    _rc, _err = _with_env("1", lambda: _main_inproc(_repo, _text, []))
-    expect("require-refs: %s -> fail closed" % _label, _rc == 1 and "zero ref lines" in _err, _err[:200])
+_rc, _err = _with_env("1", lambda: _main_inproc(_repo, "", []))
+expect("require-refs: empty stdin -> fail closed", _rc == 1 and "zero ref lines" in _err, _err[:200])
+_rc, _err = _with_env("1", lambda: _main_inproc(_repo, "\n\n", []))
+expect("require-refs: blank lines only -> fail closed", _rc == 1 and "zero ref lines" in _err, _err[:200])
+
+# --- A non-empty line that does not parse BLOCKS, with or without the opt-in ---------
+for _env in (None, "1"):
+    for _label, _text in (("only noise lines", "garbage\r\n\n  \n"),
+                          ("truncated ref line", _stdin[:20]),
+                          ("noise beside a good line", _stdin + "garbage zephyr\n")):
+        _rc, _err = _with_env(_env, lambda: _main_inproc(_repo, _text, []))
+        expect("unparsed (require-refs=%s): %s -> fail closed" % (_env, _label),
+               _rc == 1 and "could not be parsed" in _err, _err[:200])
+        expect("unparsed (require-refs=%s): %s -> line not echoed" % (_env, _label),
+               "garbage" not in _err and "zephyr" not in _err, _err[:200])
+
+# The first field is git's source expression; a spaced one must still be scanned.
+_repo_t, _stdin_t = _mk_repo_bytes({"notes.md": b"zephyr corp teaser\n"})
+_spaced = "HEAD^{/some words} " + _stdin_t.split(" ", 1)[1]
+_rc, _err = _with_env(None, lambda: _main_inproc(_repo_t, _spaced, TERMS))
+expect("spaced first field: history is still scanned and blocks",
+       _rc == 1 and "found in the HISTORY" in _err, _err[:300])
 _rc, _err = _with_env(None, lambda: _main_inproc(_repo, "", []))
 expect("require-refs unset: empty stdin (git's own up-to-date push) still allowed", _rc == 0, _err[:200])
 _rc, _err = _with_env("1", lambda: _main_inproc(_repo, _stdin, []))
