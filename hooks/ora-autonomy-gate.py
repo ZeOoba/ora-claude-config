@@ -23,7 +23,8 @@ here instead (hooks run in every mode, including scheduled/headless sessions):
            them: two parsers that tried kept missing wordings (merge gate on #576, 2026-12-22).
            It is the website's merge when the merge names that repo, or names none and the command
            or its folder points at a website checkout. So text that only quotes `gh pr merge` from
-           a website folder is blocked too; `-R owner/repo` on the merge settles which repo it is.
+           a website folder is blocked too (and with an approval present, uses it up), except in a
+           plain grep or Select-String; `-R owner/repo` on the merge settles which repo it is.
            The merge must be alone: one approval covers one merge, with no commit, push or second
            publish beside it.
            Not covered by (d): `git push` or an API ref update to main (GitHub refuses it unless
@@ -547,19 +548,32 @@ _FOLDER_STEP_RE = re.compile(
     r"(?<![\w-])(?:cd|pushd|chdir|sl|set-location|push-location|-C)\s{1,20}(?:-{1,2}[a-z]{0,20}\s{1,20})?"
     r"(\"[^\"\n]{1,400}\"|'[^'\n]{1,400}'|[^\s;&|)\"']{1,400})", re.IGNORECASE)
 _QUOTED_PATH_RE = re.compile(r"\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'")
+# A plain search, alone or cut down by head/tail/wc. It names no character that could start another
+# command, so the merge words in it are only text.
+_SEARCH = r"\s*(?:grep|findstr|select-string|sls)\s[^;&|<>$`(){}\r\n]*"
+_SEARCH_ONLY_RE = re.compile(r"^%s(?:\|\s*(?:head|tail|wc)\b[^;&|<>$`(){}\r\n]*)*$" % _SEARCH, re.IGNORECASE)
 _MAX_FOLDERS = 12
 _MAX_WORDS = 400
 
 
 def _git_remotes(folder):
-    """The folder's git remotes, "" when it is no repo, None when git did not answer."""
+    """The folder's git remotes, "" when it is no repo, None when git did not say (it failed, ran
+    past its limit, or listed nothing: a repo with no remote cannot merge a PR anyway)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["LC_ALL"] = "C"
     try:
-        done = subprocess.run(["git", "-C", folder, "remote", "-v"], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=5, stdin=subprocess.DEVNULL,
-                              env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+        # Files, not pipes: git.exe may be a launcher, and after a timeout its child would keep a
+        # pipe open and this hook waiting.
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            code = subprocess.run(["git", "-C", folder, "remote", "-v"], stdin=subprocess.DEVNULL,
+                                  stdout=out, stderr=err, timeout=5, env=env).returncode
+            out.seek(0)
+            err.seek(0)
+            if code == 0:
+                return out.read().decode("utf-8", "replace") or None
+            return "" if b"not a git repository" in err.read() else None
     except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout if done.returncode == 0 else ""
 
 
 def _folder(word, base):
@@ -624,6 +638,8 @@ def _site_merges(command, cwd):
     """What in `command` merges a PR on the website repo: a list of short descriptions. If this
     check itself fails, a command that mentions a merge is gated."""
     try:
+        if _SEARCH_ONLY_RE.match(NULL_REDIRECT_RE.sub(" ", FD_DUP_RE.sub(" ", command.strip()))):
+            return []
         text = re.sub(r"[\\`]\r?\n", " ", command)
         named = []                                # (description, repo it names or None)
         for m in _GH_MERGE_RE.finditer(text):

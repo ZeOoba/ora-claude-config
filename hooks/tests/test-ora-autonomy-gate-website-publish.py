@@ -214,6 +214,44 @@ def test_a_crash_or_a_silent_git_still_gates():
     print("PASS test_a_crash_or_a_silent_git_still_gates")
 
 
+def test_a_git_that_fails_or_hangs_still_gates():
+    """Review 2026-12-22: a git error read as "no repo", and a hung child of git.exe (the Git for
+    Windows launcher starts one) held the hook far past its time limit."""
+    real = GATE.subprocess.Popen
+    child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(16)'])"
+    for label, code, gated in (
+            ("access denied", "import sys; sys.stderr.write('fatal: unable to access: Permission denied'); sys.exit(128)", True),
+            ("no output from a repo", "pass", True),
+            ("a hung child", child, True),
+            ("not a repo", "import sys; sys.stderr.write('fatal: not a git repository (or any parent)'); sys.exit(128)", False)):
+        GATE.subprocess.Popen = lambda args, *a, **k: real([sys.executable, "-c", code] + list(args[1:]), *a, **k)
+        start = time.time()
+        try:
+            got = GATE._site_merges("gh pr merge 1", OTHER)
+        finally:
+            GATE.subprocess.Popen = real
+        assert bool(got) == gated, (label, got)
+        assert time.time() - start < 11, (label, time.time() - start)
+    print("PASS test_a_git_that_fails_or_hangs_still_gates")
+
+
+def test_a_search_does_not_use_up_the_approval():
+    s = fresh_sessions_dir()
+    mint(s, "allow-website-deploy", "website-deploy")
+    for cmd in ("grep -rn 'gh pr merge' docs", "grep -rn 'gh pr merge' docs 2>/dev/null | head -5",
+                "Select-String -Pattern 'gh pr merge' -Path notes.md"):
+        assert run(cmd, sessions=s)[0] == 0, cmd
+    assert run("gh pr merge 12", sessions=s)[0] == 0, "the approval was still unused"
+    # Only a plain search is let through: anything that could run the words stays gated.
+    for cmd in ("grep x notes; gh pr merge 12", "grep x notes && gh pr merge 12", "grep x notes\ngh pr merge 12",
+                "grep x $(gh pr merge 12)", "grep x `gh pr merge 12`", "grep x <(gh pr merge 12)",
+                "grep -h 'gh pr merge' notes | bash", "grep x notes | xargs gh pr merge", "grep x & gh pr merge 12",
+                "grep -h 'gh pr merge 12' notes > run.sh", "Select-String x (gh pr merge 12)",
+                "grepx 'gh pr merge 12'"):
+        assert run(cmd)[0] == 2, cmd
+    print("PASS test_a_search_does_not_use_up_the_approval")
+
+
 def test_cost_is_bounded():
     calls, saved = [], GATE._git_remotes
     GATE._git_remotes = lambda d: calls.append(d) or ""
