@@ -24,8 +24,9 @@ continuation and silently buffers the send until a stray blank line flushes it
      -Subject "ORA <Report> -- <date>" `
      -BodyFile "C:\...\ora-<task>-<date>.html"
    ```
-   Add `-Cc "egoldberg@oxfordra.net"` ONLY for the Daily Brief (routing-canon
-   exception). `-To` defaults to ggoldberg@oxfordra.net. Use `-DryRun` to validate
+   Add `-Cc "egoldberg@oxfordra.net"` ONLY for the Daily Brief. The Weekly Principal
+   Digest instead uses `-To "egoldberg@oxfordra.net" -Cc "ggoldberg@oxfordra.net"`.
+   These are the only two routing-canon exceptions (CLAUDE.md). `-To` defaults to ggoldberg@oxfordra.net. Use `-DryRun` to validate
    the body build without sending. The wrapper prints `SENDEXIT=<code>` and exits
    with it: 0 = sent OK, 1 = usage, 2 = Outlook COM failure (historical; this wrapper is retired and
    `send-via-outlook.ps1` does not print SENDEXIT -- read its exit code directly).
