@@ -33,7 +33,7 @@ Never pass --force from a scheduled fire.
    - BLOCKED_OR_FAILED: the pre-push gate blocked (confidential term or credential-shaped string in the history being pushed) or auth/network failed. Nothing was pushed. A gate block needs a supervised history cleanup -- never retried around.
    - LEASE_REJECTED: something else moved backup/live-primary; nothing was overwritten.
    - REJECTED / PUSHED_UNVERIFIED / ERROR: as reported in the JSON.
-   COM exit codes per rules.md section 2: retry once on 2 or 4; on 5 or 6 (or any other code) do NOT retry -- flag it loudly in the run summary and never resend (6 = send state unknown). A send failure never halts the run summary.
+   On any non-zero send exit, never run the send again (the script handles transient failures itself; 6 = send state unknown) -- flag it loudly in the run summary. On exit 7 nothing was sent, and this task uses no connectors, so create no draft and write `EMAIL DELIVERY FAILED (COM; NO draft)` there. A send failure never halts the run summary.
 5. Never fabricate a verdict, sha, path or error you did not see in the script's actual output. If the output is missing or unparseable, say so in the run summary under QUESTIONS FOR GABRIEL and email that fact.
 
 ## Guardrails
