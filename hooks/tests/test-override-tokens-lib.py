@@ -23,6 +23,11 @@ import os
 import sys
 import tempfile
 
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
+
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location(
     "override_tokens", os.path.join(HOOKS, "lib", "override_tokens.py"))

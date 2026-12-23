@@ -31,9 +31,11 @@ onto hooks/sessions/<id> (no 'overrides' in the destination), is not matched; no
 broken up by quotes (hooks/'sessions'/...). Shell matching is on pre-expansion text (a
 variable holding the path evades it), the limit config-write-guard.py states for its own Bash layer. Directory junction/
 symlink aliasing of hooks/sessions or an overrides dir cannot be detected from text and
-evades it. The only backstop on the consumption side is mcp-delete-guard.py,
-which never spends an MCP-delete token in a scheduled session, whoever wrote it. The other
-tiers' consumers do not check the session kind: for them this guard is the only control.
+evades it. The backstop is on the consumption side: override_tokens.token_grants refuses every
+tier's token in a session classified as scheduled/headless, whoever wrote it. Its own limits are
+in that module (HONEST LIMITS a): git hooks and CLI wrappers take the session id and entrypoint
+from the calling shell. Markers that never pass through token_grants (e.g. allow-foreign-commit,
+the plan gate's `override`) have no such check, and do not live under overrides/ either.
 
 SCOPE EXTENSION (R-06 Task 3 review). lib/session_kind.py documents residual (c): a
 scheduled session with a shell could move/hide/rename its own session record dir, forge

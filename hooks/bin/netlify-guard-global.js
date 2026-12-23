@@ -90,11 +90,13 @@ const DRY_RUN = process.env.NETLIFY_GUARD_DRY_RUN === "1";
 // are), values verbatim, everything else dropped. The validator reads test seams such as
 // ORA_OVERRIDE_SESSIONS_DIR (override_tokens.py) that would let a caller point it at a
 // forged token directory; the sessions-dir default is an absolute path, so nothing else
-// is needed.
+// is needed. The two claude_code_* names let the validator tell a scheduled/headless session
+// from an attended one (override_tokens.py session_refusal); a valid token is still required.
 const VALIDATOR_ENV_ALLOWLIST = [
   "systemroot", "windir", "systemdrive", "path", "pathext", "comspec",
   "userprofile", "homedrive", "homepath", "home", "appdata", "localappdata",
   "temp", "tmp",
+  "claude_code_entrypoint", "claude_code_host_session_id",
 ];
 
 function validatorEnv() {

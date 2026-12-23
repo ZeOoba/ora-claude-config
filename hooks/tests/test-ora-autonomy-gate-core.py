@@ -191,7 +191,7 @@ def test_stale_token_module_without_consume_param_fails_closed():
     # believable "older version", not a stub, or the test would not be exercising the actual
     # signature-mismatch path.
     stale_source = real_source.replace(
-        "def token_grants(session_id, tier, extra_check=None, consume=True):",
+        "def token_grants(session_id, tier, extra_check=None, consume=True, kind=None):",
         "def token_grants(session_id, tier, extra_check=None):",
     ).replace(
         "if consume and tier.single_use and not consume_token(path):",

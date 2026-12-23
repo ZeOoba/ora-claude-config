@@ -1008,9 +1008,11 @@ if ($externalRecipients.Count -gt 0) {
         exit 5
     }
     $checkPython = "C:\Users\Owner\AppData\Local\Programs\Python\Python313\python.exe"
+    # The two CLAUDE_CODE_* names let the validator tell a scheduled/headless session from an
+    # attended one (override_tokens.py session_refusal); a valid token is still required.
     $checkEnvAllow = @("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "PATH", "PATHEXT", "COMSPEC",
                        "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA",
-                       "TEMP", "TMP")
+                       "TEMP", "TMP", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_HOST_SESSION_ID")
     $prevEAP = $ErrorActionPreference
     try {
         $ErrorActionPreference = "Continue"
