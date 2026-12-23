@@ -3,6 +3,7 @@ as the harness does, plus imports it directly to check the per-session-file stor
 model's internals (each session's own file, aggregation-at-render-time, pruning).
 """
 import concurrent.futures
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

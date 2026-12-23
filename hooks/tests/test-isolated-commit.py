@@ -11,6 +11,7 @@ commit containing ONLY my change.
 Run: python test-isolated-commit.py   (exit 0 = all pass)
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 

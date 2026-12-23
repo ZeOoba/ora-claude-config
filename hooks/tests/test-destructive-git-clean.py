@@ -7,6 +7,7 @@ comment, whose words were read as paths and options (`git clean -fd # tidy up`),
 checkout, restore, reset and switch alike. Uses the helpers of test-destructive-git-guard.py.
 """
 import importlib.util, os, random, re, shutil, sys, tempfile
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 _spec = importlib.util.spec_from_file_location("dgg_base", os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "test-destructive-git-guard.py"))

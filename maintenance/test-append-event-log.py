@@ -9,6 +9,7 @@ pure function inserts a new '## ' entry immediately BEFORE the first existing
 Run: python test-append-event-log.py   (exit 0 = all pass)
 """
 import ctypes
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import glob
 import importlib.util
 import os

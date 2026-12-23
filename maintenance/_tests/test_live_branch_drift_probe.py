@@ -27,6 +27,7 @@ Run: python maintenance/_tests/test_live_branch_drift_probe.py
 Pure stdlib. ASCII-only. Temp fixture repos only -- never the real ~/.claude.
 """
 import hashlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

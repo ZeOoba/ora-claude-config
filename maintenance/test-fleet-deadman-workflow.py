@@ -19,6 +19,7 @@ Three layers:
 Run: python test-fleet-deadman-workflow.py [path/to/fleet-deadman.yml]   (exit 0 = all pass)
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

@@ -5,6 +5,7 @@ Plain runner (house convention): python hooks/tests/test-settings-wiring.py ; ex
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import copy
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import hashlib
 import json
 import os

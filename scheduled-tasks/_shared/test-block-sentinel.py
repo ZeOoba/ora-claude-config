@@ -36,6 +36,7 @@ Contract under test:
 Stdlib only. ASCII-only. Windows (`python`). Run: python test-block-sentinel.py
 """
 import atexit
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import shutil
 import importlib.util
 import json

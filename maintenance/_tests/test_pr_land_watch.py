@@ -21,6 +21,7 @@ runs.
 Run: python _tests/test_pr_land_watch.py   (exit 0 = pass)
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

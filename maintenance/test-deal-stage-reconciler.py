@@ -9,6 +9,7 @@ deal-stage-reconciliation design spec).
 Run: python test-deal-stage-reconciler.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

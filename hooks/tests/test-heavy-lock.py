@@ -5,6 +5,7 @@ Every test uses a private lock dir (ORA_HEAVY_LOCK_DIR), so the suite neither wa
 blocks a real run on this machine. Cross-process behaviour is tested with real processes:
 the point of the lock is what happens BETWEEN processes, including when one is killed."""
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

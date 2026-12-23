@@ -13,6 +13,7 @@ watchdog depend on.
 Run: python test-publish-fleet-heartbeat.py   (exit 0 = all pass)
 """
 import base64
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import contextlib
 import datetime
 import importlib.util

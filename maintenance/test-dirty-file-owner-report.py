@@ -14,6 +14,7 @@ Run: python test-dirty-file-owner-report.py
 Stdlib only. ASCII-only. Self-contained (creates its own temp dirs + repo).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

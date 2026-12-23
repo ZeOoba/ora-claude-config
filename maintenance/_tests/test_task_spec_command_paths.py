@@ -62,6 +62,7 @@ summary; exit 1 on failure. No network, no writes to the repo.
 """
 
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import glob
 import importlib.util
 import io

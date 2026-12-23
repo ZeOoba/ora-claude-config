@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for dq-warn-gate.py (stdlib unittest; synthetic flags only)."""
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import re
 import subprocess

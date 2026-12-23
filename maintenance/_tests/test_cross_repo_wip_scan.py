@@ -15,6 +15,7 @@ genuinely resolves -- no mocked git, same reasoning as check-branch-point.py's
 own test suite.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

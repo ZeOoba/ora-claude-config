@@ -10,6 +10,7 @@ must never appear in this public repo, test fixtures included. The debt-figure s
 through env overrides, so the tests run the same on the dev box and in CI.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

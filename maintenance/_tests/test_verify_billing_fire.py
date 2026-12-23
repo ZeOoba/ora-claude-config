@@ -8,6 +8,7 @@ in (event_log 2026-11-05); the only proof of a billing fire is the month claim C
 Run: python _tests/test_verify_billing_fire.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

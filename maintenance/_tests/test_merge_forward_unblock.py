@@ -21,6 +21,7 @@ The unblock cannot be a sequence of hand-run commands, for two independent reaso
 Run: python maintenance/_tests/test_merge_forward_unblock.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

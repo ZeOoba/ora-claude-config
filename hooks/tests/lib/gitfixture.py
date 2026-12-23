@@ -26,8 +26,8 @@ and every invariant asserted in test-gitfixture.py. If you need a new repo shape
 a named function -- do not add flags to an existing one.
 
 CONTRACT: every returned path is a fresh directory the caller owns and may mutate
-freely; callers are responsible for cleanup exactly as they were before (most of these
-suites intentionally leak into %TEMP% and let the OS reap it).
+freely. Nothing here deletes them: the calling test script imports private_temp, which
+removes everything the run left in its temp folder when the script exits.
 """
 import os
 import shutil

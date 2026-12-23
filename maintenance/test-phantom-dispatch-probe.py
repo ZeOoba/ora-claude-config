@@ -7,6 +7,7 @@ test-stuck-session-watchdog.ps1, which tests Get-KillCandidates against
 synthetic process records and never against real processes).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import pathlib
 import sys

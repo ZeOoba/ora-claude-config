@@ -27,6 +27,7 @@ is inside another live session's declared claim paths as of this change.
 Stdlib only. ASCII-only. Self-contained (creates its own temp git repos).
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

@@ -21,6 +21,7 @@ allowed, and that the guard fails CLOSED on an unparseable payload.
 Run: python test-confidentiality-guard.py   (exit 0 = all pass; exit 1 = any fail)
 """
 import os, sys, json, subprocess, tempfile, datetime, atexit, io, importlib.util, uuid, shutil
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 # This test spins up its own throwaway git repos in temp dirs. When invoked as part of
 # the real pre-push hook chain, git sets GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (etc.) in

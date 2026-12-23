@@ -9,6 +9,7 @@ the hook falls back to its production default.
 Run: python hooks/tests/test-seam-gate.py
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import os
 import sys

@@ -15,7 +15,9 @@ confidential-terms.json) from crossing any EXTERNAL egress boundary:
                                        HubSpot content writes -- MCP_SEND_SURFACES, 2026-09-30)
   * egress shell commands             (git push / curl / wget / scp / rsync-remote / Invoke-WebRequest /
                                        gh pr|issue|gist|release|api|repo edit, incl. the files gh
-                                       reads a body from -- see GH_EGRESS, 2026-11-08)
+                                       reads a body from -- see GH_EGRESS, 2026-11-08 -- and the
+                                       files curl / wget / PowerShell web cmdlets upload -- see
+                                       upload_referenced_texts, 2026-12-22)
   * network-capable interpreter code  (python -c / node -e / heredocs / REPL input using urllib,
                                        requests, socket, fetch, axios, .NET clients ... on every
                                        shell tool; every interact_with_process input -- see
@@ -852,12 +854,20 @@ FILE_PROBE_BUDGET_S = 10.0
 def _bounded_file_texts(candidates, cwd, budget_s=None):
     """local_file_texts over the candidates that are existing local files, in a daemon worker
     thread joined with a time budget. RAISES on timeout or on any error the worker hit."""
+    def read():
+        refs = [v for v in candidates if _looks_local_file(v, cwd)]
+        return local_file_texts(refs, cwd, [SCAN_MAX_DECODED_BYTES])
+    return _within_file_budget(read, budget_s)
+
+
+def _within_file_budget(read, budget_s=None):
+    """read() in a daemon worker thread joined with a time budget. RAISES on timeout or on any
+    error the worker hit."""
     out = {}
 
     def work():
         try:
-            refs = [v for v in candidates if _looks_local_file(v, cwd)]
-            out["texts"] = local_file_texts(refs, cwd, [SCAN_MAX_DECODED_BYTES])
+            out["texts"] = read()
         except BaseException as e:  # re-raised in the caller: fail closed
             out["error"] = e
 
@@ -1682,6 +1692,70 @@ def gh_referenced_texts(cmd, cwd, roster_active):
                 raise ValueError("cannot read %s (%s)" % (path, type(e).__name__))
             texts.extend(_blob_texts(blob, budget))
     return texts
+
+
+def _decompressed_texts(path, budget):
+    """Text of a gzip / bzip2 / xz file's content (a .tar.gz included), bounded by `budget`. RAISES
+    on a damaged stream or past the budget."""
+    import bz2, gzip, lzma
+    with open(path, "rb") as fh:
+        magic = fh.read(6)
+    for sig, opener in ((b"\x1f\x8b", gzip.open), (b"BZh", bz2.open), (b"\xfd7zXZ\x00", lzma.open)):
+        if magic.startswith(sig):
+            with opener(path, "rb") as fh:
+                return _blob_texts(fh.read(max(budget[0], 0) + 1), budget)
+    return []
+
+
+def upload_referenced_texts(cmd, cwd, powershell, roster_active):
+    """Readable text of every file a curl / wget / PowerShell web-cmdlet command uploads (which
+    files: lib/upload_refs.py). Same contract as gh_referenced_texts: RAISES (caller blocks) while
+    a roster is active on a command that cannot be parsed or a file that cannot be read; with no
+    active roster nothing is read."""
+    if not roster_active:
+        return []
+    import upload_refs  # in the caller's try: a missing module blocks instead of skipping the scan
+    base = cwd if isinstance(cwd, str) and cwd else os.getcwd()
+    refs = upload_refs.upload_file_refs(cmd, base, powershell, _resolve_ref, _check_deadline)
+
+    def full_paths(ref):
+        found = []
+        for b in ref.bases:
+            if b is None and not re.match(r"[/\\~]|[A-Za-z]:", ref.path):
+                raise ValueError("a relative file reference follows a directory change that could "
+                                 "not be resolved")
+            full = _resolve_ref(ref.path, b or base)
+            if _network_path_kind(full) not in (None, "device", "loopback"):
+                raise ValueError("a file reference is a network path")
+            hits = [full] if os.path.exists(full) else []
+            if not hits and _GLOB_CHARS.search(ref.path):
+                hits = sorted(glob.glob(full))
+            found.extend(h for h in hits if h not in found)
+        # The path may itself carry a term, so no message below repeats it. A directory given to a
+        # reader (`tar czf - dir | curl -T -`) is scanned as a tree.
+        if ref.required is True and any(os.path.isdir(f) for f in found):
+            raise ValueError("a named file is a directory")
+        if not found and ref.required and not ref.written:
+            raise ValueError("a named file does not exist")
+        return found
+
+    def texts_of(paths, budget):
+        texts = local_file_texts(paths, base, budget)
+        for f in paths:
+            texts.extend(_decompressed_texts(f, budget) if os.path.isfile(f) else [])
+        return texts
+
+    def read():
+        budget, texts = [SCAN_MAX_DECODED_BYTES], []
+        for ref in refs:
+            got = texts_of(full_paths(ref), budget)
+            texts.extend(got)
+            if ref.config:
+                for inner in upload_refs.config_file_refs("\n".join(got), ref.bases):
+                    texts.extend(texts_of(full_paths(inner), budget))
+        return texts
+
+    return _within_file_budget(read) if refs else []
 
 
 def roster_active(terms):
@@ -2612,6 +2686,15 @@ def main():
                           "(%s)." % e)
                 if extra:
                     scan_text = "\n".join([cmd] + extra)
+            try:
+                extra = upload_referenced_texts(cmd, data.get("cwd"), tool not in ("Bash", "Monitor"),
+                                                roster_active(terms))
+            except Exception as e:
+                # Only this guard's own messages: an OS error repeats the path, which can hold a term.
+                block("the command uploads file content that could not be read for scanning (%s)."
+                      % (e if isinstance(e, ValueError) else type(e).__name__))
+            if extra:
+                scan_text = "\n".join([scan_text] + extra)
 
     # Notion / Outlook / Teams / SharePoint / HubSpot writes: the whole payload is bound for an
     # external service (see MCP_SEND_SURFACES for what is in and out, and why).

@@ -1,5 +1,6 @@
 """Tests for the decision board builder. Every path is a temp folder; no real session is read."""
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import tempfile
 import time

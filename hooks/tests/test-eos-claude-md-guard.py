@@ -5,6 +5,7 @@ Stdlib only. ASCII-only source (payloads below may contain literal non-ASCII
 test data). Self-contained (creates its own temp CLAUDE.md fixtures).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import json
 import os

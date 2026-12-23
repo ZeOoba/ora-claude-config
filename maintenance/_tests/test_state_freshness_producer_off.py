@@ -6,6 +6,7 @@ registered AND disabled, and the task's last run must have written the file, so 
 already broken while its task was on still alarms.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import sys

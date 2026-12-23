@@ -28,6 +28,7 @@ every push in the repo while any live drift exists. Scanning the live tree is th
 Run: python maintenance/test-target-geography-probe.py   (stdlib unittest)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

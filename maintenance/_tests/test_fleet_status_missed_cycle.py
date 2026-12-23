@@ -9,6 +9,7 @@ three catch an established recurring task silently skipping its most recent
 single scheduled cycle -- that is what find_missed_cycles() checks.
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import unittest

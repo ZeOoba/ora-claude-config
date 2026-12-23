@@ -13,6 +13,7 @@ mocks and no monkeypatching, same convention as test_checkout_merge_forward.py
 Run: python _tests/test_fixture_reality_probe.py   (exit 0 = pass)
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

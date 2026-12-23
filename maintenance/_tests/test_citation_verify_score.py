@@ -5,6 +5,7 @@ assigns every verdict, so no model decides a verdict.
 stdlib unittest + __main__.
 """
 import copy
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

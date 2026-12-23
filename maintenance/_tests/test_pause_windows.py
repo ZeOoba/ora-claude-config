@@ -19,6 +19,7 @@ is decided by the registry, not by wording.
 Run: python _tests/test_pause_windows.py   (exit 0 = pass)
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

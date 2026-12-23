@@ -8,6 +8,7 @@ real sessions dir: the authorized path is exercised with a stub validator in a t
 of the guard.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import re
 """Regression tests for hooks/bin/netlify-guard-global.js (Hard Invariant 2 wrapper:
 production netlify deploys need a single-use override token) and for the `ntl` alias

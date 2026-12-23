@@ -14,6 +14,7 @@ gitfixture is meant to amortize away.
 Run: python test-worktree-cleanup-check.py   (exit 0 = all pass)
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

@@ -3,6 +3,7 @@
 the whole point of the tool is ancestry, and a mocked git would only prove the
 mock agrees with itself."""
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

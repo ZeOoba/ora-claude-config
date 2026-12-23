@@ -165,6 +165,8 @@ obsidian-fleet-mirror/session-state.d/
 !/scheduled-tasks/_shared/test-dq-warn-gate.py
 # (2026-12-11) Run-line wrapper for both snapshot tasks (v2.2): -File invocation keeps the exit code.
 !/scheduled-tasks/_shared/run-snapshot-script.ps1
+# (2026-12-22) Runner both ora-native-* monthly audits depend on. Same per-file rule, no glob.
+!/scheduled-tasks/_shared/run-native-audit.ps1
 # (2026-12-14) Engine script of ora-portfolio-desk-refresh; had no backup. Code only, no figures.
 !/scheduled-tasks/ora-portfolio-desk-refresh/build_datasets.py
 # (2026-12-11) General logged-engine wrapper; ora-weekly-hygiene Block B runs cleanup.ps1 through it.
@@ -172,6 +174,8 @@ obsidian-fleet-mirror/session-state.d/
 # (2026-12-01) PSA contract-clock arithmetic for ora-deal-aging-sla STEP 3f. Per-file, no glob.
 !/scheduled-tasks/_shared/deal-clock.py
 !/scheduled-tasks/_shared/test-deal-clock.py
+# loader the two temp-using tests above import (hooks/tests/private_temp.py)
+!/scheduled-tasks/_shared/private_temp.py
 # Verbatim retired v1.x sections both v2.0 specs cite (worktree, auto-commit, auto-push).
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/2026-11-12_retired-sections.md

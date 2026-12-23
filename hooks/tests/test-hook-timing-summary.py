@@ -5,6 +5,7 @@ Plain runner (house convention): python hooks/tests/test-hook-timing-summary.py 
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import hashlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

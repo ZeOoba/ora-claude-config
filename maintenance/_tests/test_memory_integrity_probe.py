@@ -13,6 +13,7 @@ kind" for every genuinely-OPEN item that used it (OI-009/016/021/022/024/025).
 Run: python _tests/test_memory_integrity_probe.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import sys
 

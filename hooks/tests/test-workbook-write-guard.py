@@ -32,6 +32,7 @@ Run: python test-workbook-write-guard.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

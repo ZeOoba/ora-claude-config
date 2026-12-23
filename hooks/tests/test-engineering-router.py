@@ -1,5 +1,6 @@
 # test-engineering-router.py — run: python test-engineering-router.py
 import subprocess, json, sys, os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engineering-router.py")  # hooks/ (test in hooks/tests/)
 
 def run(prompt):

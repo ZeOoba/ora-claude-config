@@ -21,6 +21,7 @@ SAFETY: no test ever sends mail. Every subprocess gets the sender seam pointing 
 has no `claude` or with an injected fake runner (no real claude call ever happens here).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re
