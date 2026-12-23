@@ -7,6 +7,7 @@ Stdlib only. ASCII-only. Shared helpers: hooks/tests/_autonomy_gate_testlib.py.
 Decisions are checked in-process (fast); the hook process (exit code, cwd, token use) once per path.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import shutil
 import subprocess
 import sys
