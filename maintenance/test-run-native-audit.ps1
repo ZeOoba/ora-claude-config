@@ -36,8 +36,7 @@ try {
     Check 'prompt-audit writes its own file' ((Test-Path $f) -and (Get-Content $f -Raw) -match '/doctor prompt-audit')
     $t = if (Test-Path $f) { Get-Content $f -Raw } else { '' }
     Check 'prompt-audit gets read tools only, no connectors, no saved allow-rules' (
-        $t -match '--tools "?Bash,Read,Grep,Glob"? ' -and $t -match '--strict-mcp-config' -and
-        $t -match '--permission-mode manual' -and $t -match '--setting-sources project')
+        $t -match 'ARGS -p "/doctor prompt-audit" --tools "?Bash,Read,Grep,Glob"? --strict-mcp-config --permission-mode manual --setting-sources project --add-dir \S+ --model sonnet --effort high --append-system-prompt "[^"]+"\s*\r?\n')
 
     $env:FAKE_EXIT = '7'
     $r = Run ($base + @('-Audit', 'skill-doctor'))
@@ -62,6 +61,19 @@ try {
     Set-Content (Join-Path $tmp '2026-01-06_skill-doctor.txt') 'Skills loaded this session'
     $r = Run @('-ClaudeExe', $broken, '-TokenVariable', 'Path', '-Date', '2026-01-06', '-Audit', 'skill-doctor')
     Check 'a CLI that cannot start is not success' ($r.Code -eq 5 -and $r.Out -match 'NO_REPORT')
+
+    # A locked file raises an error naming its path. Making the token part of that path
+    # proves the error text is redacted as well.
+    $locked = Join-Path $tmp '2026-01-07_skill-doctor.txt'
+    $h = [IO.File]::Open($locked, 'Create', 'Write', 'None')
+    try { $r = Run @('-ClaudeExe', $fake, '-TokenVariable', 'TEMP', '-Date', '2026-01-07', '-Audit', 'skill-doctor') }
+    finally { $h.Dispose() }
+    Check 'a locked output file is not success' ($r.Code -eq 5 -and $r.Out -match 'NO_REPORT')
+    $userTemp = [Environment]::GetEnvironmentVariable('TEMP', 'User')
+    if ($userTemp -and $locked.StartsWith($userTemp, 'OrdinalIgnoreCase')) {
+        Check 'the token is redacted in error text' ($r.Out -match '\[TOKEN\]')
+    }
+    else { 'SKIP the token is redacted in error text (user TEMP is not the temp folder)' }
 
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $sut, '-OutDir', (Join-Path $fake 'sub')) + $base + @('-Audit', 'skill-doctor')
     $ErrorActionPreference = 'Continue'

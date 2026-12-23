@@ -3,7 +3,8 @@
 # from Bash, because the PowerShell tool can be disabled in a scheduled-task session.
 # Prints "EXIT <code>" and the output size. Never prints the token.
 # Exit: the CLI's own code when it fails; 3 = NO_TOKEN; 4 = NO_CLI; 5 = BAD_OUTDIR or
-# NO_REPORT (the CLI did not start, or exited 0 without the report's marker line).
+# NO_REPORT (the CLI did not start, its output could not be saved, or it exited 0
+# without the report's marker line).
 # 0 only when the report is in the file. For 3, 4 and BAD_OUTDIR no file is written.
 param(
     [Parameter(Mandatory)][ValidateSet('skill-doctor', 'prompt-audit')][string]$Audit,
@@ -57,7 +58,7 @@ try {
 }
 catch { "$_".Replace($token, '[TOKEN]') }
 $code = $LASTEXITCODE
-if ($null -eq $code) { 'NO_REPORT the CLI did not start'; $code = 5 }
+if ($null -eq $code) { 'NO_REPORT the CLI did not start or its output could not be saved'; $code = 5 }
 elseif ($code -eq 0 -and "$(Get-Content -Raw -Encoding utf8 $out)" -notmatch $spec.Marker) {
     'NO_REPORT the CLI exited 0 without a report'; $code = 5
 }

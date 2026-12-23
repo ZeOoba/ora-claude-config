@@ -32,7 +32,7 @@ STEPS
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/_shared/run-native-audit.ps1 -Audit skill-doctor -Date <DATE>`
    Replace <DATE> with DATE. It saves C:\Users\Owner\ora-native-audits\<DATE>_skill-doctor.txt and prints `EXIT <code>` and the file size. On exit 3 (NO_TOKEN), 4 (NO_CLI) or 5 with BAD_OUTDIR it writes no file. Exit 5 with NO_REPORT means the audit did not start or finished without a report. Never print the token.
 
-3. Classify the result:
+3. Classify the result, using the first line that matches:
    - EXIT 0 and the output contains "Skills loaded this session" → OK.
    - The runner printed "NO_TOKEN", or the output file contains "Failed to authenticate" (the runner then prints NO_REPORT or a failure code) → AUTH. The token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run it and store the token again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
    - Anything else → FAILED, quoting what the runner printed and the last 20 lines of the output file, if this run wrote one.
