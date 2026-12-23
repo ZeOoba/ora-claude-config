@@ -28,12 +28,12 @@ STEPS
 
 2. Run the audit headless in ONE Bash call. Always run it in the background (it took about 9 minutes on 2026-12-18, close to the 10-minute foreground limit) and do not end your turn while it runs: check on it at least every 5 minutes until it finishes. If it passes 20 minutes, stop it, classify it FAILED and go to step 4. Run it exactly as written:
    `powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/_shared/run-native-audit.ps1 -Audit prompt-audit -Date <DATE>`
-   Replace <DATE> with DATE. It saves C:\Users\Owner\ora-native-audits\<DATE>_prompt-audit.md and prints `EXIT <code>` and the file size. On exit 3 (NO_TOKEN) or 4 (NO_CLI) it writes no file. Never print the token.
+   Replace <DATE> with DATE. It saves C:\Users\Owner\ora-native-audits\<DATE>_prompt-audit.md and prints `EXIT <code>` and the file size. On exit 3 (NO_TOKEN), 4 (NO_CLI) or 5 with BAD_OUTDIR it writes no file. Exit 5 with NO_REPORT means the audit did not start or finished without a report. Never print the token. The runner starts the audit read-only: no edit tools or connectors, and every shell command that is not a plain read is denied.
 
-3. Classify the result:
+3. Classify the result, using the first line that matches:
    - EXIT 0 and the output file has a line that is exactly `## Summary` → OK. Do not judge by file size: a harmless stdin warning alone is over 500 bytes.
-   - Output contains "NO_TOKEN" or "Failed to authenticate" → AUTH. The long-lived token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run `claude setup-token` and store it again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
-   - Anything else → FAILED, quoting the last 20 lines of the output file.
+   - The runner printed "NO_TOKEN", or the output file contains "Failed to authenticate" (the runner then prints NO_REPORT or a failure code) → AUTH. The long-lived token was set 2026-12-18 via `claude setup-token` and lasts about a year. Gabriel must re-run `claude setup-token` and store it again in the CLAUDE_CODE_OAUTH_TOKEN user variable.
+   - Anything else → FAILED, quoting what the runner printed and the last 20 lines of the output file, if this run wrote one.
 
 4. Send exactly one email, writing the subject and body to files under C:\Users\Owner\ora-native-audits first:
    - Subject: `[ORA] Monthly prompt-audit — <DATE> — <OK|AUTH|FAILED>`
