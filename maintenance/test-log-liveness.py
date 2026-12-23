@@ -11,6 +11,7 @@ phantom-dispatch-probe.py's own inline gate reach the SAME verdict on identical
 inputs. Two frozen-log detectors that disagree are worse than one.
 """
 import datetime as dt
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import os
 import pathlib

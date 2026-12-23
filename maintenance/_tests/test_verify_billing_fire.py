@@ -8,6 +8,7 @@ in (event_log 2026-11-05); the only proof of a billing fire is the month claim C
 Run: python _tests/test_verify_billing_fire.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess
@@ -84,6 +85,23 @@ with tempfile.TemporaryDirectory() as tmp:
 
     rc, r, p = run(tmp, COMPLETE, OK_LINE + ACTION)
     check("an [ACTION] billing email in the month -> FAIL", rc == 1 and r["email"]["actionEmails"] == 1, r)
+
+    # Audit 2026-12-21: a month in which no lease was billed used to PASS.
+    zero = OK_LINE.replace("108 charges", "0 charges")
+    rc, r, p = run(tmp, COMPLETE, zero)
+    check("0 charges posted, nothing already posted -> FAIL", rc == 1 and "0 charges" in (r["email"]["reason"] or ""), r)
+    rc, r, p = run(tmp, COMPLETE, zero.replace("remaining=0", "remaining=0, skipped=0"))
+    check("0 charges posted, skipped=0 -> FAIL", rc == 1 and not r["email"]["ok"], r)
+    rc, r, p = run(tmp, COMPLETE, zero.replace("remaining=0", "remaining=0, skipped=108"))
+    check("0 posted because another run already posted them -> PASS", rc == 0 and r["email"]["skipped"] == 108, r)
+    rc, r, p = run(tmp, COMPLETE, OK_LINE.replace("remaining=0", "remaining=0, skipped=0"))
+    check("the subject with skipped= still parses -> PASS", rc == 0 and r["email"]["charges"] == 108, r)
+
+    # The month's LAST billing email decides.
+    rc, r, p = run(tmp, COMPLETE, OK_LINE + zero.replace("T11:19", "T12:19"))
+    check("a good email, then one with 0 charges -> FAIL", rc == 1 and not r["email"]["ok"], r)
+    rc, r, p = run(tmp, COMPLETE, zero + OK_LINE.replace("T11:19", "T12:19"))
+    check("0 charges, then a good email -> PASS", rc == 0 and r["email"]["charges"] == 108, r)
 
     action_failed = ACTION.replace("[OK] Sent to=", "[ERROR] Send failed to=")
     rc, r, p = run(tmp, COMPLETE, OK_LINE + action_failed)

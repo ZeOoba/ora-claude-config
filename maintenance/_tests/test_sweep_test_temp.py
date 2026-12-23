@@ -1,5 +1,6 @@
 """Tests for maintenance/sweep-test-temp.py (age-gated sweep of leaked test fixtures)."""
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import stat

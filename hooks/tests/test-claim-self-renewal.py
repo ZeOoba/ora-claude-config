@@ -35,6 +35,7 @@ Drives claim_work.py directly and shared-checkout-guard.py as a subprocess over 
 matching the house convention (test-claim-work-lib.py, test-claim-file-collision.py).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

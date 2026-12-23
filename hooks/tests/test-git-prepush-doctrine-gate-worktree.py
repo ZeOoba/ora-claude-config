@@ -19,6 +19,7 @@ snapshot or event log is written either.
 Run: python test-git-prepush-doctrine-gate-worktree.py  (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

@@ -18,7 +18,8 @@ and its content must be:
     reason: <free text -- for the human audit trail, not enforced>
 
 It may be created ONLY after Gabriel's explicit in-turn confirmation in a live session.
-Scheduled/headless sessions must NEVER self-create one -- flag and stop instead.
+Scheduled/headless sessions must NEVER self-create one -- flag and stop instead. Since
+2026-12-22 token_grants also never HONORS one there (session_refusal below).
 
 WHY THIS SHAPE (2026-07-16). The previous scheme was a flat `hooks/overrides/<name>`
 sentinel validated by mtime alone. Four defects compounded:
@@ -44,6 +45,15 @@ HONEST LIMITS -- read these before trusting this module further than it goes:
 
   a. It cannot defend against the session that WRITES the token: that session could write
      any scope it likes. The gate cannot tell an approved token from a self-granted one.
+     The one case it does refuse is a session lib/session_kind.py classifies as scheduled or
+     headless: no human is there to have approved anything, so no token counts, whoever
+     wrote it. In a PreToolUse hook the id comes from the payload and the environment from
+     the app. In a git hook or a CLI wrapper BOTH come from the calling shell, so limit b
+     applies: another session's id still gets a grant there, and so does a headless
+     `claude -p` run (it has no session record) whose CLAUDE_CODE_ENTRYPOINT is forged or
+     stripped. A scheduled Desktop firing is caught by its record whatever the entrypoint
+     says, if the scan completes. Known caller that strips it (2026-12-22): the website
+     repo's own scripts/netlify-guard.js, which has a separate env allowlist.
   b. Session identity is SELF-ASSERTED. A git hook has no payload, so the pushing process
      supplies CLAUDE_CODE_SESSION_ID itself and nothing authenticates it. This is SCOPING,
      NOT AUTHENTICATION: it stops a concurrent session from ACCIDENTALLY inheriting a live
@@ -75,6 +85,7 @@ of duplicate validation. If a third gate ever needs an override, it imports from
 """
 import os
 import re
+import sys
 import time
 
 DEFAULT_SESSIONS_DIR = r"C:\Users\Owner\.claude\hooks\sessions"
@@ -269,7 +280,56 @@ def _validate(path, session_id, tier, extra_check):
     return fields
 
 
-def token_grants(session_id, tier, extra_check=None, consume=True):
+_KIND_MEMO = {}  # session_id -> (kind, evidence); a hook process lives for one call
+
+
+def session_refusal(session_id, kind=None):
+    """Why no token may be honored for `session_id`: a reason string, or "" when one may.
+
+    Same rule as mcp-delete-guard.py: refuse when lib/session_kind.py says SCHEDULED, or
+    UNKNOWN under a claude-desktop entrypoint. UNKNOWN elsewhere (a plain terminal or IDE has
+    no session record) is allowed. Anything else -- an unrecognised verdict, a missing or
+    broken session_kind -- refuses.
+
+    kind: the verdict of a caller that has ALREADY run session_kind.classify for this
+    session. A scan can take 20 s and mcp-delete-guard.py has a 30 s hook timeout, so it must
+    not be paid for twice. Omit it everywhere else.
+    """
+    try:
+        import session_kind  # lazy: only a token that would otherwise grant needs it
+        evidence = "the caller classified this session as %s" % (kind,)
+        if kind is None:
+            if session_id not in _KIND_MEMO:
+                verdict, _task_id, why = session_kind.classify(session_id)
+                _KIND_MEMO[session_id] = (verdict, why)
+            kind, evidence = _KIND_MEMO[session_id]
+        if kind == session_kind.INTERACTIVE:
+            return ""
+        if kind == session_kind.UNKNOWN:
+            entrypoint = os.environ.get(session_kind.ENV_ENTRYPOINT) or ""
+            if not entrypoint.strip().lower().startswith(session_kind.DESKTOP_ENTRYPOINT):
+                return ""
+        return evidence or "scheduled/headless session"
+    except Exception as exc:  # noqa: BLE001 -- fail CLOSED
+        return "the session kind could not be determined (%s)" % type(exc).__name__
+
+
+def _note_refusal(tier, why):
+    """Callers' block messages say "write this token"; without this line a refused token looks
+    like a missing one. One stderr line, never raises."""
+    try:
+        sys.stderr.write(
+            "override_tokens: a valid %s token is present but NOT honored, and was not consumed: "
+            "%s. Tokens stand in for Gabriel's in-turn yes and are refused in a "
+            "scheduled/headless session. Do not write another: stop and report. If Gabriel is "
+            "here, retry once (a slow session scan also refuses); a session a scheduled task "
+            "started stays refused after he joins it, so do the approved step in a new session "
+            "he starts.\n" % (tier.name, why))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def token_grants(session_id, tier, extra_check=None, consume=True, kind=None):
     """The validated token's fields when a valid, fresh, correctly-scoped, session-matched
     token authorizes `tier` for `session_id` -- otherwise None. Consumes the token first
     when the tier is single-use AND `consume` is True (see the `consume` param below).
@@ -310,6 +370,11 @@ def token_grants(session_id, tier, extra_check=None, consume=True):
     the sole checker for its action (also why that tier is multi-use, sidestepping consumption
     order entirely; see its own module for that latent-vs-live distinction).
 
+    SESSION KIND (2026-12-22): a token that would otherwise grant is refused, unburned, in a
+    scheduled/headless session -- see session_refusal, which also documents `kind`. This is
+    the control for a token override-mint-guard.py's text match did not see being written.
+    extra_check may therefore run twice for a single-use spend; it must have no side effects.
+
     CONSUMES on validation (when consume=True), so call it ONLY when a grant would actually
     be used. Evaluating it speculatively (e.g. before checking whether there is anything to
     override) would burn a single-use token on an action that never needed one.
@@ -319,8 +384,18 @@ def token_grants(session_id, tier, extra_check=None, consume=True):
     path = token_path(session_id, tier.name)
     if not path:
         return None
+    fields = _validate(path, session_id, tier, extra_check)
+    if fields is None:
+        return None
+    # Only now, with a token that would grant: the scan can be slow. And before the claim
+    # below, which a live spend holds for milliseconds.
+    refusal = session_refusal(session_id, kind)
+    if refusal:
+        _note_refusal(tier, refusal)
+        return None
     if not (consume and tier.single_use):
-        # Peek, or a multi-use tier: nothing is spent, so no claim is needed.
+        # Peek, or a multi-use tier: nothing is spent, so no claim is needed. Validated again
+        # because the scan may have outlasted the token's TTL.
         return _validate(path, session_id, tier, extra_check)
 
     # SINGLE-USE SPEND (2026-11-21, concurrent double-spend fix). The old check-then-consume

@@ -3,6 +3,7 @@ release round-trip, TTL expiry, malformed-file fail-open) AND via its CLI subpro
 entry point, matching the house convention (see test-fleet-session-hook.py).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

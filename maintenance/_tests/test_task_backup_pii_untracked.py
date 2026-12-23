@@ -24,6 +24,7 @@ Run: python maintenance/_tests/test_task_backup_pii_untracked.py   (exit 0 = pas
 Stdlib only; synthetic addresses only -- never a real contact in this public repo.
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

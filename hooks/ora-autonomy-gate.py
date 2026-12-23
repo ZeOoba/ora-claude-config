@@ -13,11 +13,32 @@ here instead (hooks run in every mode, including scheduled/headless sessions):
   GATE 2 — website (oxfordra.net): blocked across every reachable path —
              (a) `netlify deploy ... --prod` via the CLI,
              (b) a raw-shell write (cp/mv/redirect/...) into the site tree,
-             (c) Edit/Write into a website-canonical or oxford-site tree, and
-             (d) any Netlify MCP *-updater tool (prod deploy / project / CSP+headers).
+             (c) Edit/Write into a website-canonical or oxford-site tree,
+             (d) merging a PR on ZeOoba/Website, whose `main` Netlify publishes (`gh pr merge`,
+                 and GitHub's REST and GraphQL merges), and
+             (e) any Netlify MCP *-updater tool (prod deploy / project / CSP+headers).
            Reads and preview deploys pass untouched.
+           (d) looks for the merge words anywhere in the command and never parses the shell around
+           them: two parsers that tried kept missing wordings (merge gate on #576, 2026-12-22).
+           It is the website's merge when the merge names that repo, or names none and the command
+           or its folder points at a website checkout. A merge whose repo it cannot tell is refused
+           without using an approval: git failed or listed no remote, the command names more than
+           12 folders, or it is GraphQL, which names a PR by id only. `-R owner/repo` on the merge,
+           or the repo written out in a REST path, settles which repo it is.
+           Text that only quotes the merge words is therefore blocked too, and with an approval
+           present can use it up. The exception is a grep, findstr or Select-String on its own (or
+           cut down by head, tail or wc) with none of ; & | < > $ ` ( ) { } in it.
+           One approval covers one merge: it must name its PR by number or link (so no loop
+           variable, GraphQL or REST `/merges`), with no commit, push or second publish beside it.
+           Not covered by (d): `git push` or an API ref update to main (GitHub refuses it unless
+           that commit already passed the required checks, admins included), a merge typed into a
+           terminal or REPL that is already in a website folder, a merge or repo built from
+           variables or run by a script file or gh alias, `gh repo sync`, a click on github.com in
+           a browser tool, and the desktop app's own auto-merge switch
+           (mcp__ccd_pr__set_auto_merge). A guard that runs later and refuses the same command
+           leaves the approval used up.
            Overrides: allow-website-write   (scope website-write,  60 min, multi-use) -> b, c
-                      allow-website-deploy  (scope website-deploy,  5 min, SINGLE-USE) -> a, d
+                      allow-website-deploy  (scope website-deploy,  5 min, SINGLE-USE) -> a, d, e
   GATE 1b — ms365 MCP email sends (outlook_send_mail / outlook_forward_mail /
            outlook_send_draft): blocked unless EVERY recipient is strictly @oxfordra.net
            (full-string match: lookalike domains, display-name forms, and a list smuggled into
@@ -332,9 +353,11 @@ finding.
 """
 import hashlib
 import inspect
+import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
@@ -499,6 +522,198 @@ SITE_WRITE_INDICATORS = (
     "copy-item", "move-item", "rename-item", "[io.file]", "[system.io.file]",
     "robocopy", "xcopy", "expand-archive", "writealltext", "writeallbytes", "writealllines",
 )
+# ---- Gate 2d: a PR merge on the website repo ----
+_SITE_REPO = "zeooba/website"
+_SITE_REPO_RE = re.compile(r"zeooba/website(?:\.git)?(?![\w-]|\.\w)", re.IGNORECASE)
+# What may stand between the words: spaces, quotes, commas, brackets, a joined line.
+_SEP = r"[\s\"'`,\\()@]{1,40}"
+_ARG = r"[^\s\"'`,\\()@;|&]"
+_OPTS = r"(?:%s-%s{1,200}(?:%s(?!-)%s{1,200})?){0,3}" % (_SEP, _ARG, _SEP, _ARG)
+_GH_MERGE_RE = re.compile(
+    r"(?<![\w.-])gh(?:\.exe)?%s%spr%s%smerge(?![\w-])" % (_OPTS, _SEP, _OPTS, _SEP), re.IGNORECASE)
+_REPO_FLAG_RE = re.compile(      # -R is case-sensitive: -r is --rebase
+    r"(?:^|\s)(?:-R|--repo)[\s=]*[\"']?(?i:https?://)?(?i:github\.com/)?([\w.-]{1,100}/[\w.-]{1,100})")
+_REPO_URL_RE = re.compile(
+    r"^(?:\s+--?[a-z-]{1,30}){0,4}\s+[\"']?https?://github\.com/([\w.-]{1,100}/[\w.-]{1,100})/pull/", re.IGNORECASE)
+_NO_MERGE_RE = re.compile(r"^\s+(?:\d+\s+)?(?:--help|-h)\b|\s--disable-auto(?![\w-])")
+_REST_MERGE_RE = re.compile(
+    r"\brepos/([^\s\"'/]{1,100}(?:/[^\s\"'/]{1,100})?)/(?:pulls/([^\s\"'/]{1,60})/merge|merges)(?![\w-])", re.IGNORECASE)
+_PUT_RE = re.compile(r"(?:\b|-x)put\b", re.IGNORECASE)
+_GQL_MERGE_RE = re.compile(
+    r"\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\s{0,20}\(", re.IGNORECASE)
+# The merge's own message, on one line or several: its text says nothing about the command. "$(...)"
+# runs, so it stays, except the usual "$(cat <<'EOF' ... EOF)", whose quoted word makes it plain text.
+_MESSAGE_RE = re.compile(
+    r"(\s(?:--subject|--body|-t|-b)[\s=])(\"(?:\\[\s\S]|[^\"\\$`]|\$(?!\())*\"|'[^']*'|"
+    r"\"\$\(cat <<-?\s?(?P<q>['\"])(?P<word>\w{1,40})(?P=q)\n"
+    # Lines up to the first one that closes it: what follows that line is a command again.
+    r"(?:(?![ \t]*(?P=word)[ \t]*\n)[^\n]*\n){0,400}[ \t]*(?P=word)\s*\)\")", re.IGNORECASE)
+_VALUE_FLAGS = frozenset(("-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email",
+                          "--match-head-commit", "-R", "--repo"))
+_PR_RE = re.compile(r"^(?:#?\d{1,9}|https?://github\.com/[\w.-]{1,100}/[\w.-]{1,100}/pull/\d{1,9})$", re.IGNORECASE)
+_GIT_STEP_RE = re.compile(r"\bgit\b[^;|&\n]{0,200}\s(?:commit|push)\b", re.IGNORECASE)
+_FOLDER_STEP_RE = re.compile(
+    r"(?<![\w-])(?:cd|pushd|chdir|sl|set-location|push-location|-C)\s{1,20}(?:-{1,2}[a-z]{0,20}\s{1,20})?"
+    r"(\"[^\"\n]{1,400}\"|'[^'\n]{1,400}'|[^\s;&|)\"']{1,400})", re.IGNORECASE)
+_QUOTED_PATH_RE = re.compile(r"\"([^\"\n]{1,400})\"|'([^'\n]{1,400})'")
+# A plain search, alone or cut down by head/tail/wc. It names no character that could start another
+# command, so the merge words in it are only text.
+_SEARCH = r"\s*(?:grep|findstr|select-string|sls)\s[^;&|<>$`(){}\r\n]*"
+_SEARCH_ONLY_RE = re.compile(r"^%s(?:\|\s*(?:head|tail|wc)\b[^;&|<>$`(){}\r\n]*)*$" % _SEARCH, re.IGNORECASE)
+_UNKNOWN = "a merge on a repo this check could not name"
+_GQL = "a GraphQL merge, which does not say its repo"
+_MAX_MERGES = 50
+_MAX_FOLDERS = 12
+_MAX_WORDS = 400
+
+
+def _git_remotes(folder):
+    """The folder's git remotes, "" when it is no repo, None when git did not say (it failed, ran
+    past its limit, or listed nothing: a repo with no remote cannot merge a PR anyway)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["LC_ALL"] = "C"
+    try:
+        # Files, not pipes: git.exe may be a launcher, and after a timeout its child would keep a
+        # pipe open and this hook waiting.
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            code = subprocess.run(["git", "-C", folder, "remote", "-v"], stdin=subprocess.DEVNULL,
+                                  stdout=out, stderr=err, timeout=5, env=env).returncode
+            out.seek(0)
+            err.seek(0)
+            if code == 0:
+                return out.read().decode("utf-8", "replace") or None
+            return "" if b"not a git repository" in err.read() else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _folder(word, base):
+    """The existing folder `word` names, or None. Git Bash's /c/... and /tmp spellings included."""
+    word = os.path.expanduser(word.strip("\"'"))
+    if word.replace("\\", "/").startswith("//"):
+        return None                               # a network path can hang
+    drive = re.match(r"^/([a-zA-Z])(?=/|$)", word)
+    if drive:
+        word = drive.group(1) + ":" + (word[2:] or "/")
+    elif word == "/tmp" or word.startswith("/tmp/"):
+        word = tempfile.gettempdir() + word[4:]
+    if not os.path.isabs(word):
+        if not base:
+            return None
+        word = os.path.join(base, word)
+    word = os.path.normpath(word)
+    return word if os.path.isdir(word) else None
+
+
+def _points_at_site(text, cwd):
+    """True when the command's text or folder points at a website checkout, _UNKNOWN when git did
+    not say which repo a folder is or the command names too many to check, else False."""
+    if _SITE_REPO_RE.search(text) or any(m in text.lower() for m in SITE_PATH_MARKERS):
+        return True
+    start = cwd if isinstance(cwd, str) and cwd else None
+    if start and any(m in start.lower() for m in SITE_PATH_MARKERS):
+        return True
+    words = set(w for w in re.split(r"[\s\"'`=;&|()<>,{}]+", text) if "/" in w or "\\" in w or w[:1] == "~")
+    words.update(a or b for a, b in _QUOTED_PATH_RE.findall(text) if "/" in (a or b) or "\\" in (a or b))
+    steps = list(dict.fromkeys(_FOLDER_STEP_RE.findall(text)))
+    unknown = len(words) + len(steps) > _MAX_WORDS
+    if unknown:
+        words, steps = (), ()
+    folders = [start] if start and os.path.isdir(start) else []
+    for word in steps:                            # each step may start from any earlier folder
+        folders += [f for f in [_folder(word, b) for b in (folders[:_MAX_FOLDERS] or [None])] if f]
+    folders += [f for f in [_folder(w, start) for w in sorted(words)] if f]
+    folders = list(dict.fromkeys(os.path.normcase(f) for f in folders))
+    for folder in folders[:_MAX_FOLDERS]:         # the folder it starts in comes first
+        remotes = _git_remotes(folder)
+        if remotes is None:
+            return _UNKNOWN
+        if _SITE_REPO_RE.search(remotes):
+            return True
+    return _UNKNOWN if unknown or len(folders) > _MAX_FOLDERS else False
+
+
+def _unquoted(pattern, part):
+    """Matches of `pattern` that do not start inside a quoted argument (`--body "see -R x/y"`)."""
+    return [m for m in itertools.islice(pattern.finditer(part), 20)
+            if part.count('"', 0, m.start()) % 2 == 0 and part.count("'", 0, m.start()) % 2 == 0]
+
+
+def _named_repo(match, rest):
+    """The repo a `gh pr merge` names itself, lowercased, or None."""
+    names = [m.group(1) for m in _REPO_URL_RE.finditer(rest)]
+    names += [m.group(1) for part in (match, rest) for m in _unquoted(_REPO_FLAG_RE, part)]
+    names = [re.sub(r"\.git$", "", n.lower()) for n in names]
+    return _SITE_REPO if _SITE_REPO in names else names[-1] if names else None
+
+
+def _own_args(text, merge):
+    """The arguments of one `gh pr merge`, up to the next command, with its message blanked."""
+    rest = _MESSAGE_RE.sub(lambda m: m.group(1) + "_" * len(m.group(2)), text[merge.end():merge.end() + 4000])
+    return re.split(r"[;|&\n]|\s#(?!\d)", rest, maxsplit=1)[0]
+
+
+def _names_one_pr(rest):
+    """True when the first argument that is not a flag is a PR number or link."""
+    skip = False
+    for m in re.finditer(r"[^\s\"'`,\\()\[\]]+", rest):
+        word = m.group(0)
+        if skip or word.startswith("-"):
+            skip = not skip and word in _VALUE_FLAGS
+        else:                                     # `1"$n"` is one word: a number and a variable
+            return bool(_PR_RE.match(word.rstrip("}"))) and not re.match(r"[\"'`]+(?:[\w$({]|\s*\+)", rest[m.end():])
+    return False
+
+
+def _site_merges(command, cwd):
+    """What in `command` merges a PR on the website repo, or on a repo this check cannot name: a
+    list of short descriptions. If the check itself fails, a command that mentions a merge is gated."""
+    try:
+        if _SEARCH_ONLY_RE.match(NULL_REDIRECT_RE.sub(" ", FD_DUP_RE.sub(" ", command.strip()))):
+            return []
+        text = re.sub(r"[\\`]\r?\n", " ", command)
+        named = []                                # (description, repo it names or None)
+        for m in itertools.islice(_GH_MERGE_RE.finditer(text), _MAX_MERGES + 1):
+            if len(named) == _MAX_MERGES:         # no command has this many: refused, not counted
+                return [_UNKNOWN] * _MAX_MERGES
+            rest = _own_args(text, m)
+            if not _unquoted(_NO_MERGE_RE, rest):
+                named.append(("gh pr merge", _named_repo(m.group(0), rest)))
+        for m in _REST_MERGE_RE.finditer(text):
+            if m.group(2) is None or _PUT_RE.search(text):       # GET .../merge only asks
+                repo = m.group(1).lower()
+                named.append(("GitHub API merge", None if re.search(r"[{$]|(?:^|/):", repo) else repo))
+        found = [what for what, repo in named if repo == _SITE_REPO]
+        unnamed = [what for what, repo in named if repo is None]
+        where = _points_at_site(text, cwd) if unnamed else False
+        if where:
+            found += [_UNKNOWN] * len(unnamed) if where == _UNKNOWN else unnamed
+        if "graphql" in text.lower():             # names the PR by id only
+            found += [_GQL] * len(_GQL_MERGE_RE.findall(text))
+        return found
+    except Exception as exc:
+        return ["unreadable merge check: %r" % exc] if "merge" in command.lower() else []
+
+
+def _not_alone(text):
+    """Why one approval cannot cover this command, or None. A merge must name its PR by number or
+    link: a loop, function or script that merges several has to put a variable there."""
+    text = re.sub(r"[\\`]\r?\n", " ", text)
+    merges = [(m, _own_args(text, m)) for m in itertools.islice(_GH_MERGE_RE.finditer(text), 20)]
+    numbered = [_names_one_pr(rest) for _, rest in merges if not _unquoted(_NO_MERGE_RE, rest)]
+    numbered += [bool(_PR_RE.match(m.group(2) or "")) for m in _REST_MERGE_RE.finditer(text)]
+    if not numbered or not all(numbered) or _GQL_MERGE_RE.search(text):
+        return "the merge does not name one PR by its number or link"
+
+    def blank(m):
+        # Inside an open quote, a message's own quote closes it, so its later lines are commands.
+        nested = "\n" in m.group(0) and text.count('"', 0, m.start()) % 2
+        return m.group(0) if nested else m.group(1) + "_"
+    if _GIT_STEP_RE.search(_MESSAGE_RE.sub(blank, text)):
+        return "it also commits or pushes"
+    return None
+
+
 # Domain group is `*` (zero-or-more dot segments), not `+`: a `+` required at least one
 # dot, so a dotless recipient like `attacker@evilhost` was INVISIBLE to this regex --
 # findall() returned nothing, `external` was empty, and Gate 1 never fired at all: exit 0,
@@ -593,6 +808,10 @@ def override_active(session_id, tier, external=None, consume=True):
 
 
 def block(reason, tier, session_id, extra=""):
+    """Refuse the call. tier=None: no approval helps, so none is offered."""
+    if tier is None:
+        sys.stderr.write("BLOCKED by ORA autonomy gate: %s\n%s" % (reason, extra))
+        sys.exit(2)
     where = token_path(session_id, tier.name)
     if not TOKEN_CONTRACT_LOADED:
         # Say so explicitly: otherwise this looks like an ordinary block and someone burns
@@ -636,7 +855,7 @@ def block_shape(tool_name, session_id):
     sys.exit(2)
 
 
-def check_bash(command, session_id):
+def check_bash(command, session_id, cwd=None):
     # Normalize before any matching: a fullwidth Unicode "@" (U+FF20) is invisible to
     # EMAIL_RE's literal ASCII "@", so `attacker＠evilhost.com` reached exit 0 (Round 2
     # adversarial review, 2026-07-17); a zero-width space or RTL override inserted mid-word
@@ -723,6 +942,33 @@ def check_bash(command, session_id):
                       "  (e.g. avoid naming 'website-canonical' or 'oxford-site' in the cwd/args).\n"
                       "  IF THIS WAS A GENUINE EDIT (Edit/Write/MultiEdit to a site file): use those\n"
                       "  tools directly rather than a shell redirect -- they carry their own gate.\n")
+    # GATE 2d — last, so a command another gate above refuses keeps the approval.
+    merges = _site_merges(normalized, cwd)
+    if merges:
+        what = "production deploy to oxfordra.net (%s on ZeOoba/Website; Netlify publishes main)" % merges[0]
+        if all(m in (_UNKNOWN, _GQL) for m in merges):
+            what = "%s. It could be the website, which Netlify publishes" % merges[0]
+        why = "it merges more than once" if len(merges) > 1 else _not_alone(normalized)
+        if NETLIFY_INVOKE_RE.search(normalized) and "deploy" in lowered and _has_prod_flag(lowered):
+            why = "it also deploys with the netlify CLI"
+        hint = ("  If this merges a PR in another repo, add -R owner/repo to the merge, or write the repo in\n"
+                "  the API path. If it only quotes the words, use the Read/Grep/Write tools, or put the\n"
+                "  text in a file.\n")
+        if _GQL in merges:
+            block(what, None, session_id,
+                  extra="  No approval lets this through: run `gh pr merge <number> -R owner/repo` instead. If it\n"
+                        "  only quotes the words, put the text in a file.\n")
+        if why:
+            block(what, None, session_id,
+                  extra="  One approval covers one merge, and here %s. No approval lets this\n"
+                        "  through: run `gh pr merge <number>` as a command of its own.\n%s" % (why, hint))
+        if _UNKNOWN in merges:                    # an approval spent here could be another repo's merge
+            block(what, None, session_id,
+                  extra="  Git did not say which repo this folder is, or the command names too many folders to\n"
+                        "  check. Add -R owner/repo to the merge, or write the repo in the API path. If it only\n"
+                        "  quotes the words, use the Read/Grep/Write tools, or put the text in a file.\n")
+        if not override_active(session_id, WEBSITE_DEPLOY):
+            block(what, WEBSITE_DEPLOY, session_id, extra=hint)
 
 
 def _exemption_anchor(path):
@@ -1705,7 +1951,8 @@ def main():
         command = "" if command is None else command
         if not isinstance(command, str):
             block_shape(tool_name, session_id)
-        check_bash(command, session_id)
+        own = tool_input.get("cwd")        # run_in_terminal names the folder its tab opens in
+        check_bash(command, session_id, own if isinstance(own, str) and own else payload.get("cwd"))
     elif _is_dc_file_tool(tool_name):
         # Desktop Commander write_file / edit_block / write_pdf / move_file (HIGH 1). Every
         # candidate path field is gated -- the tool may honor a different field than the one a
@@ -1727,7 +1974,7 @@ def main():
         command = "" if command is None else command
         if not isinstance(command, str):
             block_shape(tool_name, session_id)
-        check_bash(command, session_id)
+        check_bash(command, session_id, payload.get("cwd"))
     elif isinstance(tool_name, str) and _LOCAL_FILE_OPS.search(tool_name):
         if not isinstance(tool_input, dict):
             block_shape(tool_name, session_id)

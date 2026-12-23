@@ -2,6 +2,7 @@
 that mimics the memory/ layout, then drives the guard via stdin exactly as the harness does.
 """
 import json, os, shutil, subprocess, sys, tempfile, uuid
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import gitfixture  # noqa: E402  (shared repo fixture -- open-items-tracker.md#OI-061)

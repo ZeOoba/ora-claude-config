@@ -16,6 +16,7 @@ roster is a fixture, so the real roster is never read or touched):
 Run: python hooks/tests/test-confidentiality-seam-gate.py
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

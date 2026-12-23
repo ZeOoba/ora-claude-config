@@ -10,6 +10,7 @@ Shape follows hooks/tests/test-eos-plan-gate.py.
 """
 
 import concurrent.futures
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import json
 import os
@@ -19,6 +20,11 @@ import sys
 import tempfile
 import threading
 import time
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 # This test spins up its own throwaway git repos in temp dirs. When invoked as part of
 # the real pre-push hook chain, git sets GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE (etc.) in

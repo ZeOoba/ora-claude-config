@@ -11,6 +11,12 @@ from test-worktree-isolation-guard.py: a guard that `return`s 2 instead of
 sys.exit(2) prints BLOCKED and allows).
 """
 import json, os, subprocess, sys, tempfile, shutil, time
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 for _v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"):

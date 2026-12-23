@@ -18,6 +18,7 @@ Run: python test-buybox-drift-probe.py
 Pure stdlib. ASCII-only output (Windows cp1252 console).
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import sys
 import shutil
 import tempfile

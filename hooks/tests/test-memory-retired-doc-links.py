@@ -12,6 +12,7 @@ prefix false-positived on the live feedback_* family. Fix: guard on presence -- 
 a file that still exists in the root memory set is never a retired-doc violation.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile

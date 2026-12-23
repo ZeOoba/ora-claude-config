@@ -46,10 +46,11 @@ not contain the literal substring "tsconfig.json". Empirically confirmed
 live: this rewrote a real file in a sandbox before the fix. Reuses
 config-write-guard.py's _dequote/_decaret/_shell_variants technique (2026-08-05,
 same rationale there: a variant can only ADD a hit, never remove one, so this
-cannot make a previously-caught command pass). Heredoc bodies are also
+cannot make a previously-caught command pass). Data heredoc bodies are also
 stripped before matching, same as config-write-guard.py, so a heredoc that
 merely NAMES a config file in its body text (not a real write target) does not
-false-block the verification commands (npm run typecheck/lint) this guard
+false-block. A body an interpreter runs (`python - <<EOF`) stays and is matched.
+This serves the verification commands (npm run typecheck/lint) this guard
 exists to protect.
 
 KNOWN, DOCUMENTED, LOWER-PRIORITY GAPS (independent review, 2026-08-13; not
@@ -120,7 +121,7 @@ except Exception:
 try:
     from tool_call_paths import (  # noqa: E402
         is_shell_tool, normalize_text, resolve_path, shell_analysis,
-        strip_heredoc_bodies, write_targets)
+        write_targets)
     TOOL_PATHS_LOADED = True
 except Exception:
     TOOL_PATHS_LOADED = False
@@ -131,6 +132,11 @@ try:
 except Exception:
     def blank_exempt_token(text, marker):
         return _re.sub(r"\S*" + _re.escape(marker) + r"\S*", " <exempt> ", text)
+try:
+    from tool_call_paths import strip_data_heredoc_bodies  # noqa: E402
+except Exception:
+    def strip_data_heredoc_bodies(text):   # keeping every body only checks more
+        return text, False
 
 LINT_CONFIG_WRITE = Tier("allow-lint-config-write", "lint-config-write", 3600)
 
@@ -218,13 +224,6 @@ def classify_path(raw_path):
 _CARET_ESCAPE_RE = _re.compile(r"\^(.)", _re.DOTALL)
 
 
-# The scanner lives in hooks/lib/tool_call_paths.py (shared with config-write-guard.py):
-# the regex this used to be was O(markers * n) on unclosed `<<WORD` markers -- see
-# the TIME BOUND note there. Output is byte-identical to the old regex.
-def _strip_heredoc_bodies(text):
-    return strip_heredoc_bodies(text)
-
-
 def _decaret(text):
     """cmd.exe caret-escape removal: `^X` -> `X`."""
     return _CARET_ESCAPE_RE.sub(r"\1", text)
@@ -282,9 +281,10 @@ def classify_shell_text(command):
     copy is inert until merged regardless."""
     if not isinstance(command, str):
         return None
-    base = normalize_text(command).lower().replace("\\", "/")
-    base = _blank_exempt(base, ".claude/worktrees")
-    base = _strip_heredoc_bodies(base)
+    # Before the slashes change: a line joined with a backslash is still one command. Keeps a body
+    # that is code.
+    base, _runs_code = strip_data_heredoc_bodies(normalize_text(command).lower())
+    base = _blank_exempt(base.replace("\\", "/"), ".claude/worktrees")
     for variant in _shell_variants(base):
         if REPO_MARKER not in variant:
             continue

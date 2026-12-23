@@ -26,6 +26,7 @@ Pure stdlib. ASCII-only output (Windows cp1252 console). Temp copies only --
 never touches the real event_log.md.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

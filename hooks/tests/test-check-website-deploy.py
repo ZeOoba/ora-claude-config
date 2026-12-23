@@ -7,10 +7,16 @@ Stdlib only. ASCII-only. Self-contained. Every call isolates
 ORA_OVERRIDE_SESSIONS_DIR so the suite never depends on a real live token.
 """
 import os
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import subprocess
 import sys
 import tempfile
 import time
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(HERE, "lib", "check_website_deploy.py")

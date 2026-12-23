@@ -67,11 +67,17 @@ Run: python test-ascii-only-guard.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(HOOKS_DIR, "ascii-only-guard.py")

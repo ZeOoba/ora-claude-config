@@ -15,6 +15,7 @@ manually running the suite would ever have caught it. Run: python
 test-git-prepush-hook-tests-gate.py (exit 0 = pass)
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import glob
 import importlib.util
 import io
@@ -26,6 +27,11 @@ import time
 import sys
 import tempfile
 from datetime import datetime, timedelta
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # The gate under test reads ORA_GATE_MAX_PARALLEL; CI sets it for the outer run, and

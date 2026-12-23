@@ -23,6 +23,7 @@ Run: python test-always-on-regex-bound.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import random
@@ -155,11 +156,12 @@ HEREDOC_SHAPES = {
     "unclosed-one-line-10000": _unclosed_one_line(10000),
     "closers-are-other-words-3000": _closers_for_other_words(3000),
     "long-word-many-closer-lengths": _long_word_many_closer_lengths(),
+    "code-bodies-2000": "".join("python - <<A%d\nbody\nA%d\n" % (i, i) for i in range(2000)),
 }
 
 HEREDOC_FUNCS = {
-    "config-write-guard": CWG._strip_heredoc_bodies,
-    "lint-config-guard": LCG._strip_heredoc_bodies,
+    "config-write-guard": lambda s: CWG.strip_data_heredoc_bodies(s)[0],
+    "lint-config-guard": lambda s: LCG.strip_data_heredoc_bodies(s)[0],
 }
 
 
@@ -167,7 +169,7 @@ def test_heredoc_strip_cpu_bound():
     for gname, fn in HEREDOC_FUNCS.items():
         for name, s in HEREDOC_SHAPES.items():
             dt, _ = cpu(fn, s)
-            check("%s _strip_heredoc_bodies cpu bound (%s, %d chars): %.3fs"
+            check("%s strip_data_heredoc_bodies cpu bound (%s, %d chars): %.3fs"
                   % (gname, name, len(s), dt), dt < CPU_BOUND)
 
 

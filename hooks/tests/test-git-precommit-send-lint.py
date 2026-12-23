@@ -5,6 +5,7 @@ Builds a throwaway git repo holding the real lint and the hook, with its own emp
 core.hooksPath so no real ORA hook fires inside it.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
 import subprocess

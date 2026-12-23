@@ -5,6 +5,7 @@ Run: python test-doctrine-integrity-probe.py
 Pure stdlib. ASCII-only output (Windows cp1252 console).
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import re
 import shutil

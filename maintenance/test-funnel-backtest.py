@@ -39,6 +39,7 @@ Run: python test-funnel-backtest.py
 Stdlib only. ASCII-only.
 """
 import contextlib
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json

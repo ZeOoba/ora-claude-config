@@ -3,6 +3,7 @@
 Run: python maintenance/_tests/test_propagate_task_spec.py
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import pathlib
 import subprocess
 import tempfile

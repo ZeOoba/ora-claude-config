@@ -15,6 +15,7 @@ Plus the ORA_GUARD_TELEMETRY=0 kill switch and the summary's arithmetic.
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import io
 import json
 import os

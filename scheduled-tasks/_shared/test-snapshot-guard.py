@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for snapshot-guard.py (stdlib unittest; no real data)."""
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess

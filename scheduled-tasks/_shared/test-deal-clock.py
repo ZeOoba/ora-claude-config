@@ -18,6 +18,7 @@ All fixtures are synthetic -- this repo is public (Invariant 3).
 Run: python test-deal-clock.py
 """
 import datetime as dt
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import hashlib
 import importlib.util
 import json

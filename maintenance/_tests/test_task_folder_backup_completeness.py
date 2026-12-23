@@ -5,6 +5,7 @@ which buried the one real gap (an engine script with no backup). Runs against a 
 repo, so check-ignore / ls-files behave as they do live.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

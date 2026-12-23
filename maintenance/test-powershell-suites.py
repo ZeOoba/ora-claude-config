@@ -18,6 +18,7 @@ inside the gate's 240s per-file budget. ORA_POWERSHELL_EXE overrides the interpr
 (used by _tests/test_powershell_suites_runner.py to simulate its absence).
 """
 import argparse
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import glob
 import os
 import shutil

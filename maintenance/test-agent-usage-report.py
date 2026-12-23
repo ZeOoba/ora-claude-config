@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for agent-usage-report.py. Run: python test-agent-usage-report.py (stdlib only)."""
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

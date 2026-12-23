@@ -10,6 +10,7 @@ matchers) equals the set that fires under the FROZEN current block.
 Stdlib only. ASCII-only.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

@@ -5,6 +5,7 @@ Every case passes explicit dirs= and env=, so ambient machine state cannot flip 
 result. Stdlib only. ASCII-only. Windows (`python`).
 """
 import atexit
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import contextlib
 import json
 import os

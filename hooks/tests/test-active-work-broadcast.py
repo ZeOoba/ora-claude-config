@@ -3,6 +3,7 @@ as the SessionStart harness does, matching the house convention (see
 test-fleet-session-hook.py / test-claim-work-lib.py).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os

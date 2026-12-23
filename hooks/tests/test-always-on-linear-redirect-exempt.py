@@ -39,6 +39,7 @@ Run: python test-always-on-linear-redirect-exempt.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import random

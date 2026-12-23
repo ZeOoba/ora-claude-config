@@ -6,6 +6,7 @@ never blocks (exit 0, no permissionDecision) and fails open on any error.
 Stdlib only. ASCII-only.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

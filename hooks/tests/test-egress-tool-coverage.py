@@ -34,6 +34,7 @@ Run: python test-egress-tool-coverage.py   (exit 0 = all pass; exit 1 = any fail
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import io
 import json
@@ -44,6 +45,11 @@ import sys
 import tempfile
 import uuid
 from contextlib import redirect_stdout, redirect_stderr
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 HOOKS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONF = os.path.join(HOOKS, "confidentiality-guard.py")

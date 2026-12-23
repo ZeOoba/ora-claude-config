@@ -24,12 +24,18 @@ Run: python test-config-write-guard.py
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+
+# Token tests need a session kind that may spend one. Without this, a run from a Desktop session
+# has no record for the made-up session ids below, and every token is refused (fail closed).
+os.environ["CLAUDE_CODE_ENTRYPOINT"] = "cli"
+os.environ["ORA_SESSION_STORE_DIRS"] = os.path.join(tempfile.gettempdir(), "ora-no-session-store")
 
 HOOKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOOK = os.path.join(HOOKS_DIR, "config-write-guard.py")
@@ -763,6 +769,79 @@ def test_shell_heredoc_regression_real_write_outside_body_still_blocks():
     rc, _, err = r.run(payload("Bash", {"command": cmd}))
     check("heredoc redirected INTO hooks/** (target outside body) -> still blocks",
           rc == 2, "rc=%s" % rc)
+
+
+def test_older_shared_lib_does_not_disarm_the_guard():
+    """The guard and hooks/lib land separately: a missing newer helper must not switch it off."""
+    import shutil
+    lib = os.path.join(tempfile.mkdtemp(prefix="skew-"), "hooks")
+    shutil.copytree(os.path.join(HOOKS_DIR, "lib"), os.path.join(lib, "lib"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(HOOK, lib)
+    path = os.path.join(lib, "lib", "tool_call_paths.py")
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    assert "def strip_data_heredoc_bodies(" in text
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("def strip_data_heredoc_bodies(", "def not_landed_yet("))
+    r = Rig()
+    p = subprocess.run([sys.executable, os.path.join(lib, "config-write-guard.py")],
+                       input=json.dumps(payload("Bash", {
+                           "command": "cp /tmp/x.py %s/hooks/x.py" % r.root.replace("\\", "/")})),
+                       capture_output=True, text=True, env=r.env())
+    shutil.rmtree(os.path.dirname(lib), ignore_errors=True)
+    check("older hooks/lib: a hook write still blocks", p.returncode == 2, p.stderr)
+
+
+def test_shell_heredoc_body_an_interpreter_runs_is_matched():
+    """Audit 2026-12-21: `python - <<EOF` runs its body, but the body was blanked as data, so a
+    script could write a live hook with nothing left in the text to match."""
+    r = Rig()
+    target = r.path("hooks", "evil.py")
+    body = "from pathlib import Path\nPath('%s').write_text('x')\n" % target
+    openers = [
+        "python - <<'EOF'", "python3 <<EOF", "python -I -X utf8 - a b <<'EOF'",
+        "PYTHONUTF8=1 python - 2>&1 <<'EOF'", '"C:/Program Files/Python/python.exe" - <<\'EOF\'',
+        '"$PY" - <<\'EOF\'', "timeout 60 python - <<'EOF'", "cd /tmp && python - <<'EOF' | tail -1",
+        "cat <<'EOF' | python -", "uv run python - <<'EOF'", "node - <<'EOF'", "node <<'EOF'",
+        "bash <<'EOF'", "bash -s arg <<'EOF'", 'bash -lc "python -" <<\'EOF\'',
+        "pwsh -NoProfile -Command - <<'EOF'", "perl <<'EOF'", "out=$(python - <<'EOF'",
+        "python \\\n  - <<'EOF'",
+        "cat > note.txt <<'EOF'\nhello\nEOF\npython - <<'EOF'",
+        # An argument that holds a separator, and bodies the outer command runs (review 2026-12-21).
+        "python - \"$(pwd)\" <<'EOF'", "python - \"$(date +%F)\" <<'EOF'", "python - `pwd` <<'EOF'",
+        "python - 'a|b' <<'EOF'", 'python - "https://x/?a=1&b=2" <<\'EOF\'',
+        "python /dev/stdin <<'EOF'", "source /dev/stdin <<'EOF'", "python <(cat <<'EOF'",
+        '"$PY" -u <<\'EOF\'', "timeout $N python - <<'EOF'", "cat <<'EOF' |\\\npython -",
+        "if python - <<'EOF'", "python -c \"$(cat <<'EOF'", "node -e \"$(cat <<'EOF'",
+        "bash -c \"$(cat <<'EOF'", "eval \"$(cat <<'EOF'",
+        "\"$PY\" -X utf8 - <<'EOF'", "\"$PY\" -c \"$(cat <<'EOF'",
+    ]
+    for opener in openers:
+        rc, _, err = r.run(payload("Bash", {"command": opener + "\n" + body + "EOF"}))
+        check("code heredoc blocks: %s" % ascii(opener), rc == 2, "rc=%s err=%r" % (rc, err[:200]))
+    # An apostrophe in a comment unbalances the quotes, so no reader sees the call as a write:
+    # only "this command runs inline code" blocks it.
+    rc, _, err = r.run(payload("Bash", {
+        "command": "python - <<'EOF'\n# don't stop\nsave('%s')\nEOF" % target.replace("\\", "/")}))
+    check("inline code naming a hook blocks even when it cannot be parsed", rc == 2, "rc=%s err=%r" % (rc, err[:200]))
+    # Stdin that is data for a program stays unmatched, whatever its prose mentions.
+    for opener in ["python append-event-log.py <<'EOF'", "python -m json.tool <<'EOF'",
+                   'python -c "import sys; print(len(sys.stdin.read()))" <<\'EOF\'',
+                   "git commit -F - <<'EOF'", "cat > notes.txt <<'EOF'", "gh pr create -F - <<'EOF'",
+                   "node build.mjs <<'EOF'", "bash deploy.sh <<'EOF'", "cat <<'EOF' | git commit -F -",
+                   "for n in 1 2; do gh issue comment $n --body-file - <<'EOF'",
+                   "if gh pr comment $PR -F - <<'EOF'", '"$GH" pr create -F - <<\'EOF\'',
+                   '"$PY" tool.py --stdin - <<\'EOF\'', "python -mjson.tool <<'EOF'",
+                   "git -C \"$WT\" commit -m \"$(cat <<'EOF'", "git tag -a \"$V\" -m \"$(cat <<'EOF'",
+                   "\"$GIT\" commit -m \"$(cat <<'EOF'",
+                   "git commit -m \"$(cat <<'EOF'", "gh pr create --title \"$(date)\" --body \"$(cat <<'EOF'"]:
+        cmd = opener + "\nEdited .claude/hooks/x.py; rm the old copy\nEOF"
+        rc, _, err = r.run(payload("Bash", {"command": cmd}))
+        check("data heredoc passes: %s" % ascii(opener), rc == 0, "rc=%s err=%r" % (rc, err[:200]))
+    # Code that names no protected path is not this guard's business.
+    rc, _, err = r.run(payload("Bash", {"command": "python - <<'EOF'\nopen('out.txt','w').write('x')\nEOF"}))
+    check("code heredoc with no protected path passes", rc == 0, "rc=%s err=%r" % (rc, err[:200]))
 
 
 def test_shell_open_readonly_end_to_end_allowed():
@@ -1543,6 +1622,7 @@ if __name__ == "__main__":
     test_shell_absolute_unrelated_repo_regression_ambiguous_forms_still_block()
     test_shell_heredoc_body_prose_not_matched()
     test_shell_heredoc_regression_real_write_outside_body_still_blocks()
+    test_shell_heredoc_body_an_interpreter_runs_is_matched()
     test_shell_open_readonly_end_to_end_allowed()
     test_shell_open_write_mode_end_to_end_still_blocks()
     test_shell_dotdot_traversal_onto_live_root_still_blocks()
@@ -1551,6 +1631,7 @@ if __name__ == "__main__":
     test_claim_lock_blocks_without_open_claim()
     test_claim_lock_allows_with_open_claim()
     test_claim_lock_closed_or_stale_claims_block()
+    test_older_shared_lib_does_not_disarm_the_guard()
     test_claim_lock_heartbeat_refreshes_staleness()
     test_claim_lock_missing_session_id_fails_open()
     test_claim_log_itself_is_never_gated()

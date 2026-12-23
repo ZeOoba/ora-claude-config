@@ -8,6 +8,7 @@ scheduler-stores.json (a config dict is injected instead).
 Run: python test-store-discovery.py   (exit 0 = all pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

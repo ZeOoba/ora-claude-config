@@ -10,6 +10,7 @@ preflight-shared-checkout.py through land(). Tests that need a race inject it by
 real preflight or the module's own git runner; nothing else is mocked.
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re

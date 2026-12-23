@@ -9,6 +9,7 @@ CLAUDE_CODE_ENTRYPOINT -- so no live token, record or log can flip a result.
 Stdlib only. ASCII-only. Windows (`python`).
 """
 import datetime
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import shutil

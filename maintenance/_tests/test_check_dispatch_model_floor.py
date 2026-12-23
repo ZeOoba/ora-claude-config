@@ -12,6 +12,7 @@ security-gate code, so its two riskiest failure modes get explicit coverage:
 Run: python _tests/test_check_dispatch_model_floor.py   (exit 0 = pass)
 """
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import sys

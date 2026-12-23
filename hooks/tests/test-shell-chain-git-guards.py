@@ -15,6 +15,7 @@ and each guard reads its command through tool_call_paths.shell_text.
 Run: python hooks/tests/test-shell-chain-git-guards.py   (exit 0 = all pass)
 """
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import re
 import subprocess

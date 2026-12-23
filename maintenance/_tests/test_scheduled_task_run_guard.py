@@ -49,6 +49,7 @@ gateable, not being in the registry.
 """
 
 import glob
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import re
