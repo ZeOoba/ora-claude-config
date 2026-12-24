@@ -1201,6 +1201,266 @@ for _lbl, _sha in _objects_with(_repo, "quarterly summary\n").items():
     expect("%s: clean content is still allowed" % _lbl, _r.returncode == 0,
            "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
 
+# --- Raw commit objects, ref names, and local settings that hide pushed content --------
+# `git log` does not print everything a commit object holds, and a few local settings change
+# what it prints. Every case runs the real script in a subprocess with a synthetic roster.
+def _push_line(sha, ref="refs/heads/main", remote=ZERO):
+    return "%s %s %s %s\n" % (ref, sha, ref, remote)
+
+
+def _raw_commit(repo, extra=(), message="clean", committer="t <t@example.invalid>",
+                parents=None):
+    """A commit object written byte for byte, so it can carry headers `git log` omits."""
+    lines = ["tree %s" % _rgit(repo, "rev-parse", "HEAD^{tree}")]
+    lines += ["parent %s" % p for p in (parents or [_rgit(repo, "rev-parse", "HEAD")])]
+    lines += ["author t <t@example.invalid> 1700000000 +0000",
+              "committer %s 1700000000 +0000" % committer]
+    lines += list(extra)
+    sha = _rgit(repo, "hash-object", "-w", "-t", "commit", "--stdin",
+                data=("\n".join(lines) + "\n\n" + message + "\n").encode())
+    _rgit(repo, "update-ref", "HEAD", sha)
+    return sha
+
+
+def _mergetag(text):
+    obj = ("object %s\ntype commit\ntag side\ntagger t <t@example.invalid> 1700000000 +0000\n"
+           "\n%s\n" % ("1" * 40, text))
+    return "mergetag " + obj.replace("\n", "\n ").rstrip(" ")[:-1]
+
+
+for _lbl, _kw, _marker in [
+    ("mergetag header: term", {"extra": [_mergetag("zephyr corp")]}, "found in the HISTORY"),
+    ("mergetag header: credential", {"extra": [_mergetag("k " + _KEY)]}, "credential-shaped"),
+    ("committer name: term", {"committer": "zephyr corp <t@example.invalid>"},
+     "found in the HISTORY"),
+    ("extra commit header: term", {"extra": ["x-note zephyr corp"]}, "found in the HISTORY"),
+    ("extra commit header: credential", {"extra": ["x-note " + _KEY]}, "credential-shaped"),
+    ("false encoding header: term",
+     {"extra": ["encoding UTF-16"], "message": "zephyr corp"}, "found in the HISTORY"),
+]:
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    _r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo, **_kw)), E2E_HOOKS_ACTIVE)
+    _expect_blocked(_lbl, _r, _marker)
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_sha = _raw_commit(_repo, extra=[_mergetag("release notes"), "x-note nothing"])
+_r = _gate_clean_env(_repo, _push_line(_sha), E2E_HOOKS_ACTIVE)
+expect("raw commit: clean extra headers are still allowed", _r.returncode == 0,
+       "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
+# A context term in a header no diff shows, with its anchor in the same commit's patch.
+_repo, _ = _mk_repo_bytes({"base.txt": b"rent roll attached\n"})
+_rgit(_repo, "commit", "-q", "--amend", "-m", "x")
+_body = _rgit(_repo, "log", "-p", "--root", "-1") + "\n"
+expect("raw commit: context term in a header + anchor in the patch is one window",
+       pps.scan_log(_body, [("zephyr corp", ("rent roll",))],
+                    {_rgit(_repo, "rev-parse", "HEAD"): "x-note zephyr corp"}) == [0])
+
+# Ref names are published: credentials as well as terms.
+for _hooks, _state in ((E2E_HOOKS, "no active deal"), (E2E_HOOKS_ACTIVE, "active deal")):
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    _head = _rgit(_repo, "rev-parse", "HEAD")
+    for _ref in ("refs/tags/" + _KEY, "refs/heads/" + _KEY):
+        _r = _gate_clean_env(_repo, _push_line(_head, _ref), _hooks)
+        _expect_blocked("credential as a ref name %s (%s)" % (_ref[:10], _state), _r,
+                        "REF NAME")
+
+
+def _log_config_case(label, files, setup, marker, hooks=None):
+    repo, _ = _mk_repo_bytes(files)
+    sha = setup(repo) or _rgit(repo, "rev-parse", "HEAD")
+    _expect_blocked(label, _gate_clean_env(repo, _push_line(sha), hooks or E2E_HOOKS_ACTIVE),
+                    marker)
+
+
+def _set_output_encoding(repo):
+    _rgit(repo, "commit", "-q", "--amend", "-m", "zephyr corp")
+    _rgit(repo, "config", "i18n.logOutputEncoding", "UTF-16")
+
+
+def _set_mailmap(repo):
+    _rgit(repo, "commit", "-q", "--amend", "-m", "x",
+          "--author", "zephyr corp <z@example.invalid>")
+    with open(os.path.join(repo, ".git", "mm"), "w", encoding="utf-8") as fh:
+        fh.write("Other <o@example.invalid> <z@example.invalid>\n")
+    _rgit(repo, "config", "mailmap.file", os.path.join(repo, ".git", "mm"))
+
+
+def _orphan_root(repo):
+    _rgit(repo, "checkout", "-q", "--orphan", "orph")
+    _rgit(repo, "commit", "-qm", "x")
+    _rgit(repo, "config", "log.showRoot", "false")
+
+
+def _graft_away(repo):
+    """One commit adds the term, the next removes it; a graft hides the first from local git."""
+    bad = _rgit(repo, "rev-parse", "HEAD")
+    _rgit(repo, "rm", "-q", "notes.md")
+    with open(os.path.join(repo, "ok.md"), "w", encoding="utf-8") as fh:
+        fh.write("quarterly summary\n")
+    _rgit(repo, "add", "-A")
+    _rgit(repo, "commit", "-qm", "clean")
+    tip = _rgit(repo, "rev-parse", "HEAD")
+    with open(os.path.join(repo, ".git", "info", "grafts"), "w", encoding="utf-8") as fh:
+        fh.write("%s %s\n" % (tip, _rgit(repo, "rev-parse", "refs/remotes/origin/main")))
+    assert bad != tip
+
+
+_log_config_case("log output encoding setting", {"ok.md": b"fine\n"}, _set_output_encoding,
+                 "found in the HISTORY")
+_log_config_case("mailmap.file setting", {"ok.md": b"fine\n"}, _set_mailmap, "found in the HISTORY")
+_log_config_case("showRoot=false, .gz in an orphan root", {"a.gz": _gz("zephyr corp")},
+                 _orphan_root, "COMPRESSED")
+_log_config_case("grafts file", {"notes.md": b"zephyr corp teaser\n"}, _graft_away,
+                 "found in the HISTORY")
+
+# The private-figure rules reach tag messages, tagged blobs and commit headers too.
+_figdir = tempfile.mkdtemp(prefix="pps-fig-")
+_e2e_dirs.append(_figdir)
+_fig_env = {}
+for _name, _var, _doc in (
+        ("rct.json", "ORA_RCT_LEAK_DENYLIST", {"values": [], "strings": ["SYNTH-RCT-FIGURE"]}),
+        ("exp.json", "ORA_EXPOSURE_DENYLIST", {"strings": ["SYNTH-DEBT-FIGURE"]})):
+    with open(os.path.join(_figdir, _name), "w", encoding="utf-8") as _fh:
+        json.dump(_doc, _fh)
+    _fig_env[_var] = os.path.join(_figdir, _name)
+_saved_env = {k: os.environ.get(k) for k in _fig_env}
+os.environ.update(_fig_env)
+for _fig, _marker in (("SYNTH-RCT-FIGURE", "RCT replacement-cost figure"), ("SYNTH-DEBT-FIGURE", "debt")):
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    for _lbl, _sha in _objects_with(_repo, "n %s\n" % _fig).items():
+        _r = _gate_clean_env(_repo, _push_line(_sha, "refs/tags/x"), E2E_HOOKS)
+        expect("%s: %s figure -> blocked, not echoed" % (_lbl, _marker),
+               _r.returncode == 1 and _marker in _r.stderr and _fig not in _r.stderr,
+               "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+    _r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo, extra=[_mergetag(_fig)])),
+                         E2E_HOOKS)
+    expect("mergetag header: %s figure -> blocked, not echoed" % _marker,
+           _r.returncode == 1 and _marker in _r.stderr and _fig not in _r.stderr,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+for _k, _v in _saved_env.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
+
+# --- Review round: encodings, machine-written lines, ordinary ref names ----------------
+def _literal_commit(repo, message_bytes, extra=()):
+    head = _rgit(repo, "rev-parse", "HEAD")
+    lines = ["tree %s" % _rgit(repo, "rev-parse", "HEAD^{tree}"), "parent %s" % head,
+             "author t <t@example.invalid> 1700000000 +0000",
+             "committer t <t@example.invalid> 1700000000 +0000"] + list(extra)
+    sha = _rgit(repo, "hash-object", "--literally", "-w", "-t", "commit", "--stdin",
+                data=("\n".join(lines) + "\n\n").encode() + message_bytes)
+    _rgit(repo, "update-ref", "HEAD", sha)
+    return sha
+
+
+for _enc in ("utf-16-le", "utf-16-be", "utf-16"):
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    _sha = _literal_commit(_repo, "zephyr corp teaser\n".encode(_enc))
+    _expect_blocked("short %s commit message" % _enc,
+                    _gate_clean_env(_repo, _push_line(_sha), E2E_HOOKS_ACTIVE),
+                    "found in the HISTORY")
+
+_accent_hooks = _build_e2e_hooks({"synthetic_deal": {"active": True, "always": ["caf\u00e9 zephyr"]}})
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_sha = _literal_commit(_repo, "caf\u00e9 zephyr\n".encode("latin-1"), ["encoding ISO-8859-1"])
+_rgit(_repo, "config", "i18n.logOutputEncoding", "ISO-8859-1")
+_expect_blocked("latin-1 message with a latin-1 output setting",
+                _gate_clean_env(_repo, _push_line(_sha), _accent_hooks), "found in the HISTORY")
+
+# Signature base64 and object ids are machine-written: they are not a term, anchor or figure.
+_sig = ["gpgsig -----BEGIN PGP SIGNATURE-----", " ",
+        " iQIzBAABCAAdFiEEqzvAbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGh",
+        " =AbCd", " -----END PGP SIGNATURE-----"]
+_anchored_hooks = _build_e2e_hooks({"synthetic_deal": {
+    "active": True, "context": ["zephyr corp"], "context_requires_any": ["qzv"]}})
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo, extra=_sig, message="zephyr corp")),
+                     _anchored_hooks)
+expect("signature base64 is not an anchor", _r.returncode == 0,
+       "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_head = _rgit(_repo, "rev-parse", "HEAD")
+_hex_env = os.path.join(_figdir, "hex.json")
+with open(_hex_env, "w", encoding="utf-8") as _fh:
+    json.dump({"strings": [_head]}, _fh)
+_saved = os.environ.get("ORA_EXPOSURE_DENYLIST")
+os.environ["ORA_EXPOSURE_DENYLIST"] = _hex_env
+_r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo)), E2E_HOOKS)
+expect("an object id in a commit header is not a figure", _r.returncode == 0,
+       "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+if _saved is None:
+    os.environ.pop("ORA_EXPOSURE_DENYLIST", None)
+else:
+    os.environ["ORA_EXPOSURE_DENYLIST"] = _saved
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_head = _rgit(_repo, "rev-parse", "HEAD")
+for _ref in ("refs/heads/fix/sk-ant-pattern-gap", "refs/heads/docs/rotate-sk-ant-key-notes"):
+    _r = _gate_clean_env(_repo, _push_line(_head, _ref), E2E_HOOKS)
+    expect("ordinary ref name %s is allowed" % _ref, _r.returncode == 0,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+for _ref in ("refs/heads/feature_" + _KEY, "refs/tags/v1_AKIA" + "Q" * 16):
+    _r = _gate_clean_env(_repo, _push_line(_head, _ref), E2E_HOOKS)
+    expect("key after an underscore in %s is blocked, not echoed" % _ref[:14],
+           _r.returncode == 1 and "REF NAME" in _r.stderr and _ref not in _r.stderr,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
+# Armor lines alone hide nothing: only full-width signature lines in a commit header are skipped.
+_BEGIN, _END = "-----BEGIN PGP SIGNATURE-----", "-----END PGP SIGNATURE-----"
+_saved = os.environ.get("ORA_EXPOSURE_DENYLIST")
+os.environ["ORA_EXPOSURE_DENYLIST"] = os.path.join(_figdir, "num.json")
+with open(os.environ["ORA_EXPOSURE_DENYLIST"], "w", encoding="utf-8") as _fh:
+    json.dump({"strings": ["7654321"]}, _fh)
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_armored = "%s\nloan\n7654321\n%s\n" % (_BEGIN, _END)
+for _lbl, _sha in _objects_with(_repo, _armored).items():
+    _r = _gate_clean_env(_repo, _push_line(_sha, "refs/tags/x"), E2E_HOOKS)
+    _expect_blocked_figure = _r.returncode == 1 and "debt figure" in _r.stderr
+    expect("%s: figure between armor lines -> blocked" % _lbl, _expect_blocked_figure,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+if _saved is None:
+    os.environ.pop("ORA_EXPOSURE_DENYLIST", None)
+else:
+    os.environ["ORA_EXPOSURE_DENYLIST"] = _saved
+
+_word_hooks = _build_e2e_hooks({"synthetic_deal": {"active": True, "always": ["zephyr"]}})
+for _lbl, _inner in (("armor lines only", [" zephyr"]),
+                     ("a real signature line then a word", [" " + "A" * 64, " x zephyr"])):
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    _extra = ["x-note " + _BEGIN] + _inner + [" " + _END]
+    _r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo, extra=_extra)), _word_hooks)
+    _expect_blocked("one-word term in a header, %s" % _lbl, _r, "found in the HISTORY")
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_x509 = ["gpgsig -----BEGIN SIGNED MESSAGE-----", " " + "MIIqzv" + "A" * 58, " AbCd",
+         " -----END SIGNED MESSAGE-----"]
+_r = _gate_clean_env(_repo, _push_line(_raw_commit(_repo, extra=_x509, message="zephyr corp")),
+                     _anchored_hooks)
+expect("X.509 signature base64 is not an anchor", _r.returncode == 0,
+       "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_sha = _literal_commit(_repo, "zephyr corp\n".encode("utf-16-le")
+                       + b"\nSigned-off-by: t <t@example.invalid>\n" * 3)
+_expect_blocked("short UTF-16 message with ASCII trailers",
+                _gate_clean_env(_repo, _push_line(_sha), E2E_HOOKS_ACTIVE), "found in the HISTORY")
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_head = _rgit(_repo, "rev-parse", "HEAD")
+for _key in ("github_pat_" + "a1" * 20, "ntn_" + "a1" * 24, "sbp_" + "a1" * 20,
+             "pat-" + "na1-1a2b3c4d-1a2b-3c4d-5e6f-" + "1a2b3c4d5e6f"):
+    if not pps._sp.scan_text(_key):
+        expect("fixture %s is a recognised key shape" % _key[:6], False)
+        continue
+    _r = _gate_clean_env(_repo, _push_line(_head, "refs/heads/x_" + _key), E2E_HOOKS)
+    expect("%s after an underscore in a ref name -> blocked, not echoed" % _key[:6],
+           _r.returncode == 1 and "REF NAME" in _r.stderr and _key not in _r.stderr,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
 passed = sum(1 for ok, _ in results if ok)
 print("\ngit-prepush-scan tests: %d/%d passed" % (passed, len(results)))
 if passed != len(results):
