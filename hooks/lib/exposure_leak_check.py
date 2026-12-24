@@ -80,7 +80,8 @@ import unicodedata
 # Arguments the caller MUST use for the `git log` whose output feeds scan_diff().
 GIT_LOG_ARGS = ["-c", "core.quotePath=false", "log", "-p", "--cc", "--text", "--no-color",
                 "--no-textconv", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
-                "--no-abbrev-commit", "--pretty=medium", "--no-renames", "--root"]
+                "--no-abbrev-commit", "--pretty=medium", "--no-renames", "--root",
+                "--encoding=UTF-8"]
 # --root (merge gate round 1): a host's log.showRoot=false would otherwise hide the whole
 # diff of a root commit, e.g. an orphan branch pushed as a new ref.
 # --no-renames (REFUTE round 2): with -M/-C a copy or rename shows the moved lines as
