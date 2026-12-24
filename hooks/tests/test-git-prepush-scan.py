@@ -1115,6 +1115,92 @@ for _lbl, _files, _conf, _terms, _want in _PIN_CASES:
     expect("pinned log: %s -> never echoes a term or key" % _lbl,
            "sk-ant-api03" not in _err and not any(t in _err.lower() for t in TERMS), _err[:300])
 
+# --- Objects as SENT: replace refs, and credentials outside `git log` -----------------
+# A push sends original objects whatever refs/replace/ says, so the scan must read them too.
+# Tag messages and directly pushed blobs / trees get the credential scan as well as the terms
+# scan. Real script copy in a subprocess: the script has to arrange this for itself, so the
+# variable an earlier in-process main() may have set is removed from the child's environment.
+def _gate_clean_env(repo, stdin_text, hooks_dir):
+    env = _clean_env()
+    env.pop("GIT_NO_REPLACE_OBJECTS", None)
+    return subprocess.run(
+        [sys.executable, os.path.join(hooks_dir, "git-prepush-confidential-scan.py"),
+         "origin", "https://example.invalid/x.git"],
+        input=stdin_text, capture_output=True, text=True, cwd=repo, env=env)
+
+
+def _rgit(repo, *args, data=None):
+    env = _clean_env()
+    env.pop("GIT_NO_REPLACE_OBJECTS", None)
+    return subprocess.run(["git", "-C", repo] + list(args), input=data, check=True,
+                          capture_output=True, env=env).stdout.decode("utf-8", "replace").strip()
+
+
+def _expect_blocked(label, r, marker):
+    expect("%s -> blocked" % label, r.returncode == 1 and marker in r.stderr,
+           "rc=%s err=%s" % (r.returncode, r.stderr[:300]))
+    expect("%s -> never echoes a term or key" % label,
+           "sk-ant-api03" not in r.stderr and "zephyr" not in r.stderr.lower(), r.stderr[:300])
+
+
+_KEYB = ("k " + _KEY + "\n").encode()
+for _lbl, _files, _marker in [
+    ("replaced commit: term", {"notes.md": b"zephyr corp teaser\n"}, "found in the HISTORY"),
+    ("replaced commit: credential", {"notes.md": _KEYB}, "credential-shaped"),
+    ("replaced commit: credential in a compressed file",
+     {"a.gz": _gz("k " + _KEY + "\n")}, "COMPRESSED"),
+    ("replaced commit: pipeline-snapshot shape",
+     {"s.json": b'{"deal": "x",\n "stage": "y"}\n'}, "pipeline-shape"),
+]:
+    _repo, _ = _mk_repo_bytes(_files)
+    _orig = _rgit(_repo, "rev-parse", "HEAD")
+    _rgit(_repo, "checkout", "-q", "--orphan", "cover")
+    _rgit(_repo, "rm", "-rqf", ".")
+    with open(os.path.join(_repo, "ok.md"), "w", encoding="utf-8") as _fh:
+        _fh.write("quarterly summary\n")
+    _rgit(_repo, "add", "-A")
+    _rgit(_repo, "commit", "-qm", "clean")
+    _rgit(_repo, "replace", _orig, _rgit(_repo, "rev-parse", "HEAD"))
+    _r = _gate_clean_env(_repo, "refs/heads/main %s refs/heads/main %s\n" % (_orig, ZERO),
+                         E2E_HOOKS_ACTIVE)
+    _expect_blocked(_lbl, _r, _marker)
+
+# Replaced BLOB (no replaced commit): same rule for a tag or blob read through cat-file.
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+_bad_blob = _rgit(_repo, "hash-object", "-w", "--stdin", data=_KEYB)
+_ok_blob = _rgit(_repo, "hash-object", "-w", "--stdin", data=b"fine\n")
+_rgit(_repo, "replace", _bad_blob, _ok_blob)
+_expect_blocked("replaced blob pushed directly: credential",
+                _gate_clean_env(_repo, "refs/tags/b %s refs/tags/b %s\n" % (_bad_blob, ZERO),
+                                E2E_HOOKS), "credential-shaped")
+
+
+def _objects_with(repo, text):
+    """{label: sha} of one annotated tag, one blob and one tree that each carry `text`."""
+    blob = _rgit(repo, "hash-object", "-w", "--stdin", data=text.encode())
+    tree = _rgit(repo, "mktree", data=("100644 blob %s\tnotes.md\n" % blob).encode())
+    _rgit(repo, "tag", "-a", "v1", "-m", text, "HEAD")
+    nested = _rgit(repo, "hash-object", "-w", "--stdin", data=b"clean\n")
+    _rgit(repo, "tag", "-a", "v2", "-m", text, nested)
+    return {"annotated tag message": _rgit(repo, "rev-parse", "refs/tags/v1"),
+            "annotated tag message on a blob": _rgit(repo, "rev-parse", "refs/tags/v2"),
+            "directly pushed blob": blob,
+            "directly pushed tree": tree}
+
+
+# Active roster and no active roster: the credential scan does not depend on either.
+for _hooks, _state in ((E2E_HOOKS, "no active deal"), (E2E_HOOKS_ACTIVE, "active deal")):
+    _repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+    for _lbl, _sha in _objects_with(_repo, "k " + _KEY + "\n").items():
+        _r = _gate_clean_env(_repo, "refs/tags/x %s refs/tags/x %s\n" % (_sha, ZERO), _hooks)
+        _expect_blocked("%s: credential (%s)" % (_lbl, _state), _r, "credential-shaped")
+
+_repo, _ = _mk_repo_bytes({"base.txt": b"clean base\n"})
+for _lbl, _sha in _objects_with(_repo, "quarterly summary\n").items():
+    _r = _gate_clean_env(_repo, "refs/tags/x %s refs/tags/x %s\n" % (_sha, ZERO), E2E_HOOKS_ACTIVE)
+    expect("%s: clean content is still allowed" % _lbl, _r.returncode == 0,
+           "rc=%s err=%s" % (_r.returncode, _r.stderr[:300]))
+
 passed = sum(1 for ok, _ in results if ok)
 print("\ngit-prepush-scan tests: %d/%d passed" % (passed, len(results)))
 if passed != len(results):
