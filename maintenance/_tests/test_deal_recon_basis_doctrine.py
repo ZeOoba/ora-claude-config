@@ -200,6 +200,8 @@ def main():
           LANE6_FLOOR.search(lane6) is not None, ascii(lane6[:400]))
     check("agent: lane 6 states the canonical all-in numerator (price + 2% closing + ...)",
           ALL_IN_LANE6 in lane6, ascii(lane6[:400]))
+    check("agent: lane 6 states the land-credit rule word for word",
+          LAND_CREDIT.search(lane6) is not None, ascii(lane6[-600:]))
 
     # 4b. Governor constants restated in the agent intro are unchanged (Invariant 4).
     check("agent: governor constants unchanged %s" % GOVERNOR, GOVERNOR in text)
