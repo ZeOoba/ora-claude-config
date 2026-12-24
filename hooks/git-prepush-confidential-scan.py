@@ -541,6 +541,17 @@ def name_hits(name, terms):
     return sorted(hits)
 
 
+_PREFIX_AFTER_UNDERSCORE = re.compile(r"_(?=sk-ant-|AKIA|gh[pousr]_|github_pat_|xox[baprs]-|nfp_|ntn_|sbp_|secret_|pat-|ak_)")
+_WORDS_ONLY_SK_ANT = re.compile(r"sk-ant-(?![A-Za-z_\-]*[0-9])")
+
+
+def name_credential_labels(name):
+    """Credential labels for a published ref NAME. `_` hides a key's word boundary, so it also
+    separates here; a `sk-ant-` run with no digit is a branch about such keys, not a key."""
+    name = _WORDS_ONLY_SK_ANT.sub("sk-ant ", name)
+    return set(_sp.scan_text(name)) | set(_sp.scan_text(_PREFIX_AFTER_UNDERSCORE.sub(" ", name)))
+
+
 def _ref_shown(ref, terms):
     """`ref` for a block message, or a placeholder when any form of it carries a term."""
     if terms:
@@ -627,12 +638,78 @@ def _withhold(path, terms):
     return _WITHHELD if terms and mentions_term(path, terms) else path
 
 
-def scan_log(body, terms):
-    """Sorted roster-entry indices hit in any window of a `git log -p` body."""
-    hits = set()
+def scan_log(body, terms, raw=None):
+    """Sorted roster-entry indices hit in any window of a `git log -p` body. `raw` maps a commit
+    sha to its raw object text (see raw_commit_texts), which joins that commit's window so a
+    term in a header and its anchor in the patch still meet; an entry with no window is scanned
+    on its own."""
+    hits, left = set(), dict(raw or {})
     for w in _log_windows(body):
+        m = _COMMIT_HEADER_RE.match(w)
+        if m:
+            w = w + "\n" + left.pop(m.group(0)[7:], "")
         hits.update(scan_text(w, terms))
+    for text in left.values():
+        hits.update(scan_text(text, terms))
     return sorted(hits)
+
+
+# RAW COMMIT OBJECTS: `git log` does not print everything a pushed commit holds (mergetag and
+# other extra headers, the committer), and local settings or a commit's own `encoding` header
+# change what it does print. So every commit in the range is also scanned byte for byte.
+def raw_commit_texts(rng, cwd=None):
+    """{sha: text of the raw commit object} for every commit in `rng`. RAISES TagScanError or
+    UnscannableBlob on a git failure (the caller blocks)."""
+    shas = _git_out(["rev-list", rng], cwd).decode("ascii", "replace").split()
+    out = {}
+    for sha, data in _iter_blobs(shas, cwd, "commit"):
+        # The ASCII header dilutes a UTF-16 message, so the body is viewed on its own too.
+        body = data.split(b"\n\n", 1)[1] if b"\n\n" in data else b""
+        views = _text_views(data) + _text_views(body)[1:]
+        if b"\x00" in body:  # ASCII trailers after a UTF-16 message dilute it below the ratio
+            views += [body.decode(enc, "ignore") for enc in ("utf-16-le", "utf-16-be")]
+        out[sha] = "\n".join(views)
+    return out
+
+
+_OBJECT_ID_LINE = re.compile(r"^ *(?:tree|parent|object) [0-9a-f]{40,64}\n", re.M)
+_ARMOR_BLOCK = re.compile(r"(-----BEGIN (?:[A-Z0-9]+ )*(?:SIGNATURE|SIGNED MESSAGE)-----\n)(.*?)"
+                          r"(?=-----END )", re.S)
+_ARMOR_FULL = re.compile(r" *[A-Za-z0-9+/=]{60,}")
+_ARMOR_TAIL = re.compile(r" *(?:(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/=]{4})|=[A-Za-z0-9+/]{4})")
+
+
+def _drop_armor(m):
+    """A signature block without its base64: full-width lines, and after one, the short last
+    line and checksum. Anything else between the armor lines stays scanned."""
+    kept, full = [], False
+    for line in m.group(2).split("\n"):
+        if _ARMOR_FULL.fullmatch(line):
+            full = True
+        elif not (full and _ARMOR_TAIL.fullmatch(line)):
+            kept.append(line)
+    return m.group(1) + "\n".join(kept)
+
+
+def _matchable(text):
+    """A raw commit's text without object-id lines and signature base64 in its HEADERS. git and
+    the signer write those, so a short term, anchor or figure turning up in them is chance. The
+    credential scan reads all."""
+    head, sep, rest = text.partition("\n\n")
+    return _ARMOR_BLOCK.sub(_drop_armor, _OBJECT_ID_LINE.sub("", head)) + sep + rest
+
+
+def figure_labels(texts, rct_needles, exp_needles):
+    """Which private-figure rules any of `texts` trips, for objects no diff rule reads."""
+    text = "\n".join(texts)
+    out = []
+    if rct_needles and _rct.text_hits(text, rct_needles):
+        out.append("RCT replacement-cost figure")
+    if exp_needles:
+        m = _exp._matcher(exp_needles)
+        if m and m.search(text):
+            out.append("debt figure")
+    return out
 
 
 # --- Compressed blobs (audit finding prepush-scan-blind-to-compressed-transcripts, 2026-11-08) ---
@@ -687,7 +764,7 @@ def _range_blobs(rng, cwd=None):
     # combined raw form (one leading ':' per parent: N+1 modes, N+1 shas, status). Without it a
     # blob introduced only by a merge resolution was never enumerated (audit E6).
     p = subprocess.run(["git", "log", "--raw", "--cc", "-z", "--no-abbrev", "--no-renames",
-                        "--format=", rng], capture_output=True, cwd=cwd)
+                        "--root", "--format=", rng], capture_output=True, cwd=cwd)
     if p.returncode != 0:
         raise UnscannableBlob("`git log --raw %s` failed" % rng)
     fields = p.stdout.decode("utf-8", "surrogateescape").split("\0")
@@ -714,8 +791,8 @@ def _range_blobs(rng, cwd=None):
     return out
 
 
-def _iter_blobs(shas, cwd=None):
-    """Yield (sha, bytes) one blob at a time from a single `git cat-file --batch` process, so
+def _iter_blobs(shas, cwd=None, kind="blob"):
+    """Yield (sha, bytes) one object of `kind` at a time from a single `git cat-file --batch` process, so
     memory is bounded by the largest blob, not the push. RAISES UnscannableBlob on a git failure
     or a missing object."""
     if not shas:
@@ -727,7 +804,7 @@ def _iter_blobs(shas, cwd=None):
             proc.stdin.write((sha + "\n").encode())
             proc.stdin.flush()
             header = proc.stdout.readline().decode("ascii", "replace").split()
-            if len(header) < 3 or header[1] != "blob":
+            if len(header) < 3 or header[1] != kind:
                 raise UnscannableBlob("unexpected cat-file output for object %s" % sha[:12])
             size = int(header[2])
             data = proc.stdout.read(size)
@@ -919,6 +996,8 @@ def main():
     # A push sends the ORIGINAL objects; refs/replace/ changes only what local git shows. Every
     # git child (here and in hooks/lib) inherits this, so no replacement object is read.
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+    # Likewise .git/info/grafts, which rewrites parents locally and can empty a range.
+    os.environ["GIT_GRAFT_FILE"] = os.devnull
     # Fail closed on a broken pattern module, exactly as for an unreadable terms file:
     # an unprovable push is a blocked push.
     if _sp is None:
@@ -1003,6 +1082,13 @@ def main():
     for local_ref, local_sha, remote_ref, remote_sha in pushrefs:
         if set(local_sha) == {ZERO_RE}:
             continue  # ref deletion — nothing new is pushed
+        r_labels = sorted(name_credential_labels(remote_ref) | name_credential_labels(local_ref))
+        if r_labels:
+            sys.stderr.write("pre-push BLOCKED: credential-shaped string(s) in the pushed REF "
+                             "NAME: %s; ref names are published. Rotate the credential, then "
+                             "rename the branch or tag. Values are not echoed.\n"
+                             % ", ".join(r_labels))
+            bad = True
         if terms:
             # Ref names are published but never in `git log`. The LOCAL name is checked too,
             # fail-safe: it usually becomes a remote name, and it is printed in every message
@@ -1014,6 +1100,8 @@ def main():
                                  "first. Terms are not echoed.\n" % len(n_hits))
                 bad = True
             local_ref = _ref_shown(local_ref, terms)
+        if r_labels:
+            local_ref = "<ref withheld: credential-shaped>"
         # Tag objects and tagged / directly pushed blobs and trees are not in `git log` either
         # (see REF NAMES AND TAG OBJECTS): terms AND credentials, roster or not.
         try:
@@ -1022,12 +1110,13 @@ def main():
             t_hits.update(i for name in o_names for i in name_hits(name, terms))
             t_hits = sorted(t_hits)
             o_labels = sorted(set(l for text in o_texts for l in _sp.scan_text(text)))
+            o_figures = figure_labels(o_texts, rct_needles, exp_needles)
         except TagScanError as e:
             sys.stderr.write("pre-push BLOCKED (fail-closed): the tag / tagged object pushed "
                              "on %s could not be read (%s), so it cannot be proven free of "
                              "confidential terms or credentials.\n" % (local_ref, e))
             bad = True
-            t_hits, o_labels = [], []
+            t_hits, o_labels, o_figures = [], [], []
         if t_hits:
             sys.stderr.write("pre-push BLOCKED: %d confidential term(s) (indices %s) in an "
                              "ANNOTATED TAG (message or name) or the blob / tree a tag points "
@@ -1039,6 +1128,12 @@ def main():
                              "or a tagged / directly pushed blob or tree on %s: %s. Values are "
                              "not echoed. Rotate the credential, then re-create the object "
                              "cleanly.\n" % (local_ref, ", ".join(o_labels)))
+            bad = True
+        if o_figures:
+            sys.stderr.write("pre-push BLOCKED: %s in an ANNOTATED TAG or a tagged / directly "
+                             "pushed blob or tree on %s. Figures are not echoed. This repo is "
+                             "PUBLIC: re-create the object without them.\n"
+                             % (", ".join(o_figures), local_ref))
             bad = True
         rng = rev_range(local_sha, remote_sha, baseline)
         if rng is None:
@@ -1075,8 +1170,31 @@ def main():
             bad = True
             continue
         body = p.stdout.decode("utf-8", "ignore")
+        try:
+            raw = raw_commit_texts(rng)
+        except (TagScanError, UnscannableBlob, ValueError, OSError) as e:
+            sys.stderr.write("pre-push BLOCKED (fail-closed): the commit objects pushed on %s "
+                             "could not be read (%s), so they cannot be proven free of "
+                             "confidential terms or credentials.\n" % (local_ref, e))
+            bad = True
+            raw = {}
+        c_labels = sorted(set(l for text in raw.values() for l in _sp.scan_text(text)))
+        if c_labels:
+            sys.stderr.write("pre-push BLOCKED: credential-shaped string(s) in a COMMIT OBJECT "
+                             "(message or header) being pushed on %s (range %s): %s. Values are "
+                             "not echoed. Rotate the credential FIRST, then purge or rebase the "
+                             "history.\n" % (local_ref, rng, ", ".join(c_labels)))
+            bad = True
+        c_figures = figure_labels([_matchable(v) for v in raw.values()],
+                                  rct_needles, exp_needles)
+        if c_figures:
+            sys.stderr.write("pre-push BLOCKED: %s in a COMMIT OBJECT (message or header) being "
+                             "pushed on %s (range %s). Figures are not echoed. This repo is "
+                             "PUBLIC: rewrite the commit.\n"
+                             % (", ".join(c_figures), local_ref, rng))
+            bad = True
         if terms:
-            hits = scan_log(body, terms)
+            hits = scan_log(body, terms, dict((k, _matchable(v)) for k, v in raw.items()))
             if hits:
                 sys.stderr.write("pre-push BLOCKED: %d confidential term(s) (indices %s) "
                                  "found in the HISTORY being pushed on %s (range %s). A "

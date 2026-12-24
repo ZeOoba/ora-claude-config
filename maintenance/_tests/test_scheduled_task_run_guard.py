@@ -212,6 +212,13 @@ UNGUARDED_BACKLOG = {
     # It sends no email and runs no task. Inert once it fires and its folder is archived:
     # remove this entry then.
     "ora-routine-pause-resume-12-20",
+    # Added 2026-12-23 (dirty-tree triage, Gabriel in-turn). One-time 2026-12-31 14:20 ET.
+    # NOT harmless: its script permanently deletes leftover hook-test folders older than
+    # 7 days from %LOCALAPPDATA%\Temp, which no SIDE_EFFECTS pattern matches. No run guard: a
+    # second fire applies the same name and age limits, so it finds only what has newly aged
+    # past 7 days. Sends no email. Inert once it fires and its folder is archived: remove
+    # this entry then.
+    "ora-delete-old-test-folders",               # permanently deletes old hook-test temp folders
 }
 
 # The ONLY way to declare a task harmless. Each entry means a human read the spec
@@ -223,11 +230,6 @@ NO_SIDE_EFFECT_REVIEWED = {
     # Its only commands are git status/log and session reads. UNTRACKED, so this suite
     # failed only in the live working tree.
     "ora-ltv-register-resume-2026-10-23",
-    # One-time 2026-12-31 cleanup, approved by Gabriel (read 2026-12-23). It DOES delete, but
-    # only hook-test folders older than 7 days in this machine's Temp folder, so nothing
-    # leaves the machine: "Send no email." and "CONNECTOR SCOPE: none." A second fire applies
-    # the same 7-day rule to whatever is left. Spec is committed on the live branch only.
-    "ora-delete-old-test-folders",
 }
 
 # Guarded tasks whose ordering regex cannot settle, checked by hand instead.
