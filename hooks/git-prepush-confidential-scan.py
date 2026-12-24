@@ -916,6 +916,9 @@ def scan_compressed(rng, terms, cwd=None):
 
 
 def main():
+    # A push sends the ORIGINAL objects; refs/replace/ changes only what local git shows. Every
+    # git child (here and in hooks/lib) inherits this, so no replacement object is read.
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     # Fail closed on a broken pattern module, exactly as for an unreadable terms file:
     # an unprovable push is a blocked push.
     if _sp is None:
@@ -1001,10 +1004,9 @@ def main():
         if set(local_sha) == {ZERO_RE}:
             continue  # ref deletion — nothing new is pushed
         if terms:
-            # Ref names, tag objects and tagged blobs / trees are published but never in
-            # `git log` (see REF NAMES AND TAG OBJECTS). The LOCAL name is checked too, fail-safe:
-            # it usually becomes a remote name, and it is printed in every message below (and
-            # withheld there when it carries a term).
+            # Ref names are published but never in `git log`. The LOCAL name is checked too,
+            # fail-safe: it usually becomes a remote name, and it is printed in every message
+            # below (and withheld there when it carries a term).
             n_hits = set(name_hits(remote_ref, terms)) | set(name_hits(local_ref, terms))
             if n_hits:
                 sys.stderr.write("pre-push BLOCKED: the pushed REF NAME carries %d confidential "
@@ -1012,23 +1014,32 @@ def main():
                                  "first. Terms are not echoed.\n" % len(n_hits))
                 bad = True
             local_ref = _ref_shown(local_ref, terms)
-            try:
-                o_texts, o_names = pushed_object_texts(local_sha)
-                t_hits = set(i for text in o_texts for i in scan_text(text, terms))
-                t_hits.update(i for name in o_names for i in name_hits(name, terms))
-                t_hits = sorted(t_hits)
-            except TagScanError as e:
-                sys.stderr.write("pre-push BLOCKED (fail-closed): the tag / tagged object pushed "
-                                 "on %s could not be read (%s), so it cannot be proven free of "
-                                 "confidential terms.\n" % (local_ref, e))
-                bad = True
-                t_hits = []
-            if t_hits:
-                sys.stderr.write("pre-push BLOCKED: %d confidential term(s) (indices %s) in an "
-                                 "ANNOTATED TAG (message or name) or the blob / tree a tag points "
-                                 "at, pushed on %s. These are published; re-create the tag "
-                                 "cleanly.\n" % (len(t_hits), t_hits, local_ref))
-                bad = True
+        # Tag objects and tagged / directly pushed blobs and trees are not in `git log` either
+        # (see REF NAMES AND TAG OBJECTS): terms AND credentials, roster or not.
+        try:
+            o_texts, o_names = pushed_object_texts(local_sha)
+            t_hits = set(i for text in o_texts for i in scan_text(text, terms))
+            t_hits.update(i for name in o_names for i in name_hits(name, terms))
+            t_hits = sorted(t_hits)
+            o_labels = sorted(set(l for text in o_texts for l in _sp.scan_text(text)))
+        except TagScanError as e:
+            sys.stderr.write("pre-push BLOCKED (fail-closed): the tag / tagged object pushed "
+                             "on %s could not be read (%s), so it cannot be proven free of "
+                             "confidential terms or credentials.\n" % (local_ref, e))
+            bad = True
+            t_hits, o_labels = [], []
+        if t_hits:
+            sys.stderr.write("pre-push BLOCKED: %d confidential term(s) (indices %s) in an "
+                             "ANNOTATED TAG (message or name) or the blob / tree a tag points "
+                             "at, pushed on %s. These are published; re-create the tag "
+                             "cleanly.\n" % (len(t_hits), t_hits, local_ref))
+            bad = True
+        if o_labels:
+            sys.stderr.write("pre-push BLOCKED: credential-shaped string(s) in an ANNOTATED TAG "
+                             "or a tagged / directly pushed blob or tree on %s: %s. Values are "
+                             "not echoed. Rotate the credential, then re-create the object "
+                             "cleanly.\n" % (local_ref, ", ".join(o_labels)))
+            bad = True
         rng = rev_range(local_sha, remote_sha, baseline)
         if rng is None:
             sys.stderr.write("pre-push BLOCKED (fail-closed): %s is a brand-new remote "
