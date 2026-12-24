@@ -31,6 +31,7 @@ import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -284,8 +285,9 @@ def test_speed():
     if not (hasattr(rx, "search") and hasattr(masker, "sub")):
         return
     # Backtracking shapes for the import list, quoted-path masker, alternation scan. Linear time is
-    # asserted by DOUBLING (2x input must cost < 3x time, best of 3) -- an absolute bound alone
-    # measures the machine, not the pattern. A loose absolute ceiling catches a gross regression.
+    # asserted by GROWTH at EQUAL WORK: four 50K scans against one 200K scan (linear ~1,
+    # quadratic ~4, limit 1.75). An absolute bound alone measures the machine, not the pattern; a
+    # loose absolute ceiling catches a gross regression.
     shapes = {
         "import-list": lambda n: "import " + "a, " * (n // 3) + "b",
         "from-dots": lambda n: "from " + "x." * (n // 2),
@@ -307,22 +309,42 @@ def test_speed():
     }
     send = getattr(conf, "REPL_SEND_SHAPE", None)
 
-    def best(s):
-        out = []
-        for _ in range(3):
-            t0 = time.perf_counter()
-            rx.search(s)
-            masker.sub(" ", s)
-            if send is not None:
-                send.search(s)
-            out.append(time.perf_counter() - t0)
-        return min(out)
+    def scan(s):
+        rx.search(s)
+        masker.sub(" ", s)
+        if send is not None:
+            send.search(s)
 
+    def timed(fn, s, times):
+        t0 = time.perf_counter()
+        for _ in range(times):
+            fn(s)
+        return time.perf_counter() - t0
+
+    def growth(fn, small, big):
+        """(ok, best 4-x-small seconds, best big seconds). The old rule timed each side on its
+        own over a few ms, best of 3, and failed CI runs repeatedly on stalls. Here the sides
+        alternate, each keeps its MINIMUM (a stall only ever adds time), and a miss is
+        re-measured. Never accept on the first round: one stall over the small side alone would
+        make a quadratic look linear."""
+        best_s = best_b = float("inf")
+        ok = False
+        for i in range(10):
+            best_s = min(best_s, timed(fn, small, 4))
+            best_b = min(best_b, timed(fn, big, 1))
+            ok = best_b < 1.75 * best_s + 0.002 and best_b < 1.5
+            if (ok and i >= 1) or (i >= 2 and best_b >= 1.5):  # 3 rounds over the ceiling: real
+                break
+        return ok, best_s, best_b
+
+    # The check must still be able to fail: a known quadratic pattern has to be refused.
+    ok, t_s, t_b = growth(re.compile(r"a+$").search, "a" * 2000 + "b", "a" * 8000 + "b")
+    check("I5.1 control: a quadratic pattern is refused (4 x 2K %.3fs, 8K %.3fs)" % (t_s, t_b),
+          not ok)
     for name, gen in shapes.items():
-        t1, t2 = best(gen(100000)), best(gen(200000))
-        ratio = t2 / max(t1, 1e-4)
-        check("I5.1 %s linear: 100K %.3fs, 200K %.3fs (ratio %.2f < 3, 200K < 1.5s)"
-              % (name, t1, t2, ratio), ratio < 3 and t2 < 1.5)
+        ok, t_s, t_b = growth(scan, gen(50000), gen(200000))
+        check("I5.1 %s linear: 4 x 50K %.3fs, 200K %.3fs (ratio %.2f < 1.75 + 2ms, 200K < 1.5s)"
+              % (name, t_s, t_b, t_b / max(t_s, 1e-6)), ok)
     big = "df = pd.read_excel(r'%s\\a.xlsx')\n" % DEAL_DIR * 4000
     t0 = time.perf_counter()
     rc, err = run(DC + "interact_with_process", {"pid": 4242, "input": big})
