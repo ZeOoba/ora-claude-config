@@ -8,7 +8,7 @@ Use when something is broken. Run this chain; do not guess-fix.
 3. **Fix** minimally at the root cause. Do not refactor while fixing.
 4. **Run the FULL suite** (not just the new test) to catch collateral breakage.
 5. **Escalate** if root cause reveals a multi-file/behavioral change → switch to `/build` (L3) or `/refactor` (L4).
-6. **Review trigger:** if the fix touched a protected path, >~40 lines, or a public API → **superpowers:requesting-code-review** (LOCAL).
+6. **Review trigger:** if the fix touched a protected path, >~40 lines, or a public API → **superpowers:requesting-code-review** (LOCAL). On financial-decision, security-gate or shared-state-writer code, also dispatch the `adversarial-reviewer` agent with `model: opus` set explicitly (the done bar requires it).
 7. **superpowers:verification-before-completion** — paste the passing output before claiming fixed.
 
 ## Check the obvious first (ORA failure modes)

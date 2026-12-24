@@ -217,6 +217,7 @@ def test_each_risk_class_blocks():
         ("src/engine/noi_engine.py", "def noi(): return 0\n"),
         ("src/scoring/deal_score.ts", "export const score = 1\n"),
         ("src/capital_allocation.py", "x = 1\n"),
+        ("server/warehouse/capital-config.ts", "export const x = 1\n"),
         ("src/benchmarking/replacement_cost.py", "x = 1\n"),
     ]
     for rel, body in cases:
