@@ -205,6 +205,13 @@ UNGUARDED_BACKLOG = {
     "ora-annual-budget-kickoff",                 # emails the FY budget draft; Notion Ops Hub page
     "ora-year-end-review",                       # emails the year-in-review; Notion Ops Hub page
     "ora-cc-acq-sync-weekly",                    # emails ggoldberg only on a failed sync
+    # Added 2026-12-23 (dirty-tree triage, Gabriel in-turn). One-time 2026-12-31 14:20 ET.
+    # NOT harmless: its script permanently deletes leftover hook-test folders older than
+    # 7 days from %LOCALAPPDATA%\Temp, which no SIDE_EFFECTS pattern matches. No run guard: a
+    # second fire applies the same name and age limits, so it finds only what has newly aged
+    # past 7 days. Sends no email. Inert once it fires and its folder is archived: remove
+    # this entry then.
+    "ora-delete-old-test-folders",               # permanently deletes old hook-test temp folders
 }
 
 # The ONLY way to declare a task harmless. Each entry means a human read the spec
