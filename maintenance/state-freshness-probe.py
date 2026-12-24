@@ -98,6 +98,10 @@ NOT_PERIODIC = {
     "hubspot-closeout-seen.json":
         "ledger written by ora-hubspot-renewal-closeout-tasks only when a deal newly closes, so a "
         "quiet month leaves it old; its per-run record is hubspot-closeout-log.jsonl, not watched here",
+    "sofr-supersede-status.log":
+        "frozen: its only producer, ora-sofr-direct-prefetch, was retired 2026-12-24",
+    "deal-stage-snapshot.json":
+        "frozen: its only producer, ora-open-sessions-board, was retired 2026-12-24",
     "xref-extra-roots.json":
         "hand-written input: the extra search roots session-context-xref-probe.py reads",
 }
@@ -111,8 +115,6 @@ OFF_GRACE_H = 24.0
 # 2026-12-14. See producer_off(). List every scheduled producer: the excuse needs all of them off.
 PRODUCER_TASKS = {
     "reference-backup-coverage.log": ("ora-doctrine-integrity-guard",),
-    "sofr-supersede-status.log": ("ora-sofr-direct-prefetch",),
-    "deal-stage-snapshot.json": ("ora-open-sessions-board",),
     "health-guard-beacon.json": ("ora-health-guard",),
     "log-liveness.json": ("ora-health-guard",),
     "wake-cause.json": ("ora-health-guard",),

@@ -1,9 +1,9 @@
 ---
 name: ora-cc-weekly-data-refresh
-description: Weekly (Mon 10:25 ET) Oxford Command Center data refresh, chained in dependency order in the shared checkout: lease events -> AR import (A.R. Reports copy + ar-import-headless) -> HubSpot/Notion acq sync -> lease market ingest+compute only when a newer CoStar file exists -> encrypted warehouse backup (skips only if BACKUP_KEY_HEX/BACKUP_DIR are in neither the process env nor REPO .env) -> live server restart -> /api/health feed read. Absorbs paused ora-ar-feed-sweep + ora-cc-acq-sync-weekly. Emails ggoldberg only on a failed step or a feed still stale. Approved by Gabriel 2026-12-02. [MODEL: UNVERIFIABLE | set 2026-12-02]
+description: Weekly (Mon 10:25 ET) Oxford Command Center data refresh, chained in dependency order in the shared checkout: lease events -> AR import (A.R. Reports copy + ar-import-headless) -> HubSpot/Notion acq sync -> lease market ingest+compute only when a newer CoStar file exists -> recorded county sales import (Notion county-sales databases) -> encrypted warehouse backup (skips only if BACKUP_KEY_HEX/BACKUP_DIR are in neither the process env nor REPO .env) -> live server restart -> /api/health feed read. Absorbed ora-ar-feed-sweep, ora-cc-acq-sync-weekly and (2026-12-24) ora-recorded-sales-import-weekly, all retired. Emails ggoldberg only on a failed step or a feed still stale. Approved by Gabriel 2026-12-02. [MODEL: UNVERIFIABLE | set 2026-12-02]
 ---
 
-CONNECTOR SCOPE: no connectors. Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. HubSpot and Notion are reached only by the repo script in Step 3 using tokens in the checkout's .env; email goes only through the Outlook COM script.
+CONNECTOR SCOPE: no connectors. Do not call Notion, Microsoft 365, HubSpot, Netlify, Context7, Claude Code Remote, or any other connector, even if they are available in this session. HubSpot and Notion are reached only by the repo scripts in Steps 3 and 4b using tokens in the checkout's .env; email goes only through the Outlook COM script.
 
 # ora-cc-weekly-data-refresh: Oxford Command Center weekly data refresh
 
@@ -48,6 +48,15 @@ Note: the importer sets a paid-off tenant to $0 when a newer report of the same 
 3. If no intake file is modified AFTER that `lastAt` date (or the folder is empty/missing): mark SKIPPED ("no CoStar export newer than <lastAt>"). Do NOT run ingest or compute: re-ingesting the same file can mark listings missing, and a compute alone would make stale data read fresh.
 4. Otherwise run `npm run lease-market:ingest` and, only if it exits 0, `npm run lease-market:compute`. Quote the per-file lines and the final summary line of each.
 
+## Step 4b: recorded county sales (added 2026-12-24; was ora-recorded-sales-import-weekly)
+The GitHub Actions job in ZeOoba/ora-county-sales-monitor writes two Notion databases every Monday about 5:30 AM ET. This step copies them into the warehouse (tables recorded_sales and recorded_sales_coverage) before Step 5 backs it up. Display-only data: it feeds no score. The importer also writes `C:\Users\Owner\.ora-private\status\recorded-sales.json`, which the daily brief and automation-health-monitor read.
+1. Run in Bash with a 300000 ms timeout, exactly:
+   `NOTION_COUNTY_COMPS_DB=4366ecd8-9e59-8186-a59a-c4c9f68a74fc NOTION_COUNTY_COVERAGE_DB=4366ecd8-9e59-816d-80db-c7350e92a19a npx tsx scripts/import-recorded-sales.ts --notion`
+   It writes nothing unless the whole pull succeeds, and it is safe to run again. Run no migrations.
+2. Exit 2 (Notion quota or rate limit): do NOT retry; mark FAILED. Any other non-zero exit, a timeout, or no exit code: wait 60 seconds and run it ONCE more; if that also fails, mark FAILED. A FAILED import leaves last week's sales in place: say so.
+3. On exit 0, verify by reading `recorded-sales.json`. All must hold: `last_success` is dated the run date; `rows` is greater than 0; `errors` is empty; `as_of` is no more than 8 days before the run date. If one does not hold, mark FAILED and name the check; the import itself succeeded, so do not say nothing was written. An `as_of` older than 8 days means the GitHub job has stopped, not this importer: say so.
+4. Quote the importer's counts, `as_of` and `rows` on the step's summary line.
+
 ## Step 5: warehouse backup
 1. The backup settings live in Windows User environment variables (set 2026-09-17), not in REPO .env; the backup script reads the process env first and .env only fills a missing var. So check BOTH sources, never .env alone (a .env-only check falsely skipped this step on 2026-12-10):
    `{ [ -n "$BACKUP_KEY_HEX" ] || grep -q '^BACKUP_KEY_HEX=.' .env; } && { [ -n "$BACKUP_DIR" ] || grep -q '^BACKUP_DIR=.' .env; }`
@@ -65,7 +74,7 @@ The live server loads overlay.json into memory only at startup, so new AR/lease 
 - Otherwise send ONE email: write the subject and body to .txt files in a temp folder, then
   `<SEND> -To "ggoldberg@oxfordra.net" -SubjectFile "<subject.txt>" -BodyFile "<body.txt>" -BodyFormat text -DedupTaskId ora-cc-weekly-data-refresh -DedupPeriodKey <YYYY-MM-DD>`
   Subject: `ORA CC data refresh <YYYY-MM-DD> - <F> step(s) failed, <S> feed(s) stale` (plain ASCII).
-  Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 with OK / SKIPPED (reason) / FAILED, and under Step 2 the quoted AR lines and any NOT COPIED file; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
+  Body, plain text, in this order: (1) any FAILED step as the headline with its verbatim error lines; (2) one line per step 1-7 (4b included) with OK / SKIPPED (reason) / FAILED, and under Step 2 the quoted AR lines and any NOT COPIED file; (3) each stale or missing feed with ageDays/maxAgeDays and its fix text verbatim - these are the inputs waiting on Gabriel (P&L exports, CoStar download, AR reports, assessor values); (4) QUESTIONS FOR GABRIEL, if any.
 - The send script dedups and retries exit 2/4 once itself; never retry the send, whatever the exit code. If SEND exits non-zero, state SEND FAILED with the exit code loudly in the run summary; for exit 6 (the email may have gone out) quote the send-log line so Gabriel can check Sent Items. Do not halt.
 - End the run with the same step-by-step summary in the session output.
 

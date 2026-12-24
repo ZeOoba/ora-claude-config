@@ -154,7 +154,7 @@ Last action of the run, after the outputs summary is archived (see Invariants):
 - After each run: archive summary to C:\Users\Owner\.claude\scheduled-tasks\ora-entry-market-scan\outputs\YYYY-MM-DD_entry-scan-summary.json
 
 ## Sibling tasks (do NOT re-scan their scope)
-- ora-deal-sourcing-scan covers ORA established clusters (Columbus, Cincinnati, Indianapolis, Madison, Kansas City, Maryland/DC) — weekly Tuesdays. Do not overlap.
+- ora-deal-sourcing-scan covers ORA established clusters (Columbus, Cincinnati, Indianapolis, Madison, Kansas City, Maryland/DC) — each weekly, half on Tuesdays and half on Thursdays. Do not overlap.
 
 Full procedure, scoring rubric, Notion field map, and escalation logic: C:\Users\Owner\.claude\scheduled-tasks\ora-entry-market-scan\SKILL.md
 

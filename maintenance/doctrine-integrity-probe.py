@@ -1491,7 +1491,7 @@ STAGE_TERMINAL_VALUES = (
     "Killed — Note/Short-Sale in Discussion",
 )
 STAGE_EXCLUSION_SITES = (
-    ("ora-deal-command-board", "STEP 1"),
+    # ora-deal-command-board STEP 1 left this list when the task was retired 2026-12-24.
     ("ora-deal-aging-sla", "STEP 1"),
     ("ora-health-guard", "block 4d"),
     ("ora-weekly-hygiene", "check C (inclusion complement)"),
