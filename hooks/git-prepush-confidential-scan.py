@@ -28,7 +28,7 @@ orphan branch (no merge-base with the default branch) is scanned in FULL by this
 range, because none of its history is reachable from a baseline it shares no ancestry
 with — intentional, not a gap, since none of that history was ever public.
 
-FAIL-CLOSED: terms file unreadable -> block; git log fails (e.g. unknown remote
+FAIL-CLOSED: a non-empty stdin line that is not a ref line -> block; terms file unreadable -> block; git log fails (e.g. unknown remote
 sha — run `git fetch` first) -> block; a brand-new ref whose default-branch baseline
 can't be resolved (no origin remote, nothing fetched) -> block, not a silent
 full-history rescan and not a silent skip. No active terms (all deals closed) plus
@@ -239,14 +239,30 @@ def _read_stdin(stream):
     return buf.read().decode("utf-8", "replace")
 
 
+class PushRefError(Exception):
+    """Carries the NUMBER of stdin lines that are not ref lines, never their text."""
+
+
 def parse_pushrefs(text):
     """Pre-push stdin lines: '<local_ref> <local_sha> <remote_ref> <remote_sha>'.
-    Both sha fields must be 40-hex — anything else is noise, not a ref line."""
-    refs = []
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and _is_sha(parts[1]) and _is_sha(parts[3]):
+
+    Only LF ends a line, and fields are split from the RIGHT on single spaces: the first field
+    is git's source expression, which may itself hold spaces. Every non-empty line must parse
+    (non-empty first and third fields, both shas 40-hex); otherwise RAISES PushRefError, so
+    that no line is skipped unscanned. One trailing CR is dropped first: a Windows caller
+    feeding stdin in text mode sends CRLF, and a ref name cannot contain a CR."""
+    refs, bad = [], 0
+    for line in text.split("\n"):
+        line = line[:-1] if line.endswith("\r") else line
+        if not line:
+            continue
+        parts = line.rsplit(" ", 3)
+        if len(parts) == 4 and parts[0] and _is_sha(parts[1]) and parts[2] and _is_sha(parts[3]):
             refs.append(tuple(parts))
+        else:
+            bad += 1
+    if bad:
+        raise PushRefError(bad)
     return refs
 
 
@@ -962,7 +978,14 @@ def main():
     # bounded against origin/main rather than that remote's own trunk.
     baseline = _resolve_default_baseline()
     bad = False
-    pushrefs = parse_pushrefs(_read_stdin(sys.stdin))
+    try:
+        pushrefs = parse_pushrefs(_read_stdin(sys.stdin))
+    except PushRefError as e:
+        sys.stderr.write("pre-push BLOCKED (fail-closed): %d line(s) on stdin could not be parsed "
+                         "as a git ref line, so what they push cannot be scanned. Push by branch "
+                         "name or commit sha (git push <remote> <sha>:refs/heads/<branch>).\n"
+                         % e.args[0])
+        return 1
     # ZERO ref lines (2026-11-09, push-live-backup REFUTE round 3): a stray \r or Unicode
     # space in a shim can starve this scan's stdin, and with no ref lines it scans nothing
     # and allows. git itself runs pre-push with EMPTY stdin on an up-to-date push (verified,

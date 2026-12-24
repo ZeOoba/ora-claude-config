@@ -23,13 +23,13 @@ every loop so the caller's deadline also covers parsing. Stdlib only. ASCII-only
 import bisect
 import os
 import re
-from collections import namedtuple
+from collections import Counter, namedtuple
 
 # path: as written, variables expanded. required: False = scan it if it exists (an argument of a
 # reader that may or may not be a file). config: a curl config file. bases: directories a relative
 # path may be relative to (None = one the parser could not follow). written: this command writes it
 # first, from text or files that are scanned. required may also be "tree": it must exist, and a
-# directory is read as a tree (what an archive is made from).
+# directory is read as a tree (what an archive is made from), or "part": the same, less some files.
 Ref = namedtuple("Ref", "path required config bases written")
 
 
@@ -64,16 +64,27 @@ _SAFE_OUTPUT = _names(
     "local declare read for in case gh join-path split-path resolve-path test-path out-string "
     "out-null select-object select where-object where foreach-object foreach sort-object "
     "measure-object convertto-csv convertto-json convertfrom-json join-string new-object convert-path ? % "
-    "tee out-file set-content add-content tee-object")
+    "tee out-file set-content add-content tee-object get-random get-filehash group-object")
 _SAFE_GIT = _names("rev-parse config describe branch remote symbolic-ref")
 _PS_VALUE_FLAGS = _names("-encoding -totalcount -tail -readcount -head -first -last -delimiter -stream "
                          "-filter -include -exclude -credential")
 _CONTENT_WRITERS = _names("tee out-file set-content add-content tee-object")
-_READ_CALL = re.compile(r"(?:ReadAll(?:Text|Bytes|Lines)(?:Async)?|ReadLines|OpenRead|OpenText|"
+_READ_CALL = re.compile(r"(?:ReadAll(?:Text|Bytes|Lines)(?:Async)?|ReadLines|OpenRead|OpenText|\bFile\]?::Open|"
                         r"(?:StreamReader|FileStream|FileInfo)\]?(?:::new)?)$", re.I)
 _WRITE_CALL = re.compile(r"(?:Write|Append)All(?:Text|Bytes|Lines)(?:Async)?$", re.I)
 _FILE_TYPE = re.compile(r"(?:StreamReader|FileStream|FileInfo)$", re.I)
 _FILE_CAST = re.compile(r"(?:^|(?<==))\[(?:System\.)?IO\.FileInfo\](?=.)(?!::)", re.I)
+_OPEN_CALL = re.compile(r"::Open$", re.I)
+_CREATES_FILE = re.compile(r"\b(?:Create|CreateNew|OpenOrCreate|Append|Truncate)\b", re.I)
+# Commands whose whole effect on a directory the walk records: see _Walk.note_run.
+_PLAIN_RUNS = _names("echo printf write-host write-output cd pwd set export true out-null test [ [[ touch rm rmdir "
+                     "remove-item mktemp date } done fi esac")
+_PLAIN_COPIES = _names("cp copy mv move copy-item move-item cat")
+_PLAIN_PATH = re.compile(r"(?:[A-Za-z]:)?[\w ./\\@+=*?-]*$")
+_PLAIN_PACK = {"tar": re.compile(r"-?[cvzjJf]+$|-C$"), "zip": re.compile(r"-[rqj0-9]+$"),
+               "compress-archive": re.compile(r"-(?:path|destinationpath|force)$", re.I)}
+_PLAIN_FLAG = re.compile(r"-(?:[raRpfv]+|recurse|force|literalpath|path)$", re.I)
+_REMOTE_STDIN = re.compile(r"@-(?![\w.-])|(?:-T|--upload-file)[ =]*[-.](?=[\s'\"]|$)")   # curl on an ssh host
 _COPIERS = _names("cp copy mv move install copy-item move-item")
 # Options of a reader whose value is not an input file.
 _VALUE_FLAGS = {"head": "-n -c", "tail": "-n -c", "sort": "-k -t", "base64": "-w", "xxd": "-l -s -c",
@@ -92,6 +103,7 @@ _MAX_GROWTH = 1 << 20     # characters variable expansion may add: `A=$A$A` doub
 # Markers the lexer leaves in a word. NUL cannot occur in a real path, so none ever resolves.
 _UNKNOWN = "$\x00?\x00"   # output of a program the guard cannot see into
 _OPAQUE = "$\x00-\x00"    # other substitution output: what it read is scanned separately
+_PIPE = "$\x00<\x00"     # `<(...)`: a file whose content is scanned separately
 _LIST = "$\x00@\x00"      # an argument list that could not be resolved
 _ITEM = re.compile(r"\$\x00-([^\x00]+)\x00(?:\.(?:FullName|Path))?$", re.I)   # (Get-Item f): opaque, path known
 _EACH = re.compile(r"\$\x00\*(\d+)\x00")   # a loop variable over a literal list
@@ -131,6 +143,11 @@ class _Seg:
         self.parts = {}         # PowerShell: word number -> the word split at its unquoted commas
         self.op = self.head = ""
         self.target = None      # what a PowerShell assignment sets
+        self.also = []          # the other targets of `$a = $b = value`
+        self.several = []       # the targets of `$a, $b = value`
+        self.equals = []        # the words that hold a PowerShell `=` outside quotes
+        self.raw = []           # the words before their substitutions were filled in
+        self.inner = []         # the segments of each substitution
         self.called = False     # run with `&`, so a leading string or variable is a program
         self.seen = True        # is all of its output visible to the guard?
         self.literal = False    # the first word is quoted, a variable or an expression: a value
@@ -209,7 +226,12 @@ _REDIR = re.compile(r"\d*(<<<|<<-?|<>|>>|>\||[<>]&|<|>)|(&>>?)")
 _CTRL = re.compile(r";;|\|\||&&|\|&|[;|&()\n]")
 _FUNC_OPEN = re.compile(r"\(\s*\)\s*\{")
 _PS_GLUED = re.compile(r"^(?:(?:\[[\w.\[\]]+\])?\$[\w:.\[\]{}]+|\w[\w-]*)\+?=(.)", re.S)
+_PS_CHAINED = re.compile(r"^((?:\[[\w.\[\]]+\])?\$[\w:.\[\]{}]+)=(?=((?:\[[\w.\[\]]+\])?\$[\w:.\[\]{}]+\+?=))")
+_PS_TARGET = re.compile(r"^(?:\[[\w.\[\]]+\])?\$[\w:.\[\]{}]+(=)?")
 _PS_BEFORE_VALUE = re.compile(r"(?:.*=|return|in)$", re.I | re.S)
+# A number, and not a command whose name starts with a digit (7z).
+_NUMBER = re.compile(r"(?:0x[0-9a-f]+|\d[\d.]*(?:e[+-]?\d+)?)[ldu]{0,2}(?:[kmgtp]b)?(?![\w\\]|-[a-z]|\.\w)", re.I)
+_CAST = re.compile(r"(?:^|=)\[[\w.\[\]]+\]$")
 _ARRAY_HEAD = re.compile(r"^\w+\+?=$")
 
 
@@ -218,7 +240,31 @@ def _lex(text, dialect, tick):
     ps = dialect == "ps"
     esc = "`" if ps else "\\"
     segs, seg, word, pending, quoted, commas = [], _Seg(), None, None, False, []
-    i, n = 0, len(text)
+    i, n, begun = 0, len(text), 0
+
+    def unchain(w):
+        """`$a = $b = value` is `$b = value`, with $a noted in seg.also. Returns the word to add. The
+        text itself must show the `=`: in `$a = "$b=5"` it is part of a string."""
+        at = begun
+        if seg.words[1:2] == ["="]:
+            m = _PS_TARGET.match(w if len(seg.words) == 2 else seg.words[2])
+            if m and (m.group(1) and text.startswith(m.group(0), at) if len(seg.words) == 2 else
+                      w == "=" and text[at] == "=" and m.end() == len(seg.words[2])):
+                seg.also.append(seg.words[0])
+                del seg.words[:2], seg.quoted[:2]
+                seg.equals = [k - 2 for k in seg.equals if k >= 2]
+        while not seg.words:
+            m = _PS_CHAINED.match(w)
+            if not m or not text.startswith(m.group(0) + m.group(2), at):
+                break
+            seg.also.append(m.group(1))
+            if len(seg.also) > _MAX_BASES:
+                raise ValueError("too many chained assignments")
+            at += m.end()
+            w = w[m.end():]
+            if 0 in seg.parts:
+                seg.parts[0][0] = seg.parts[0][0][m.end():]
+        return w
 
     def end_word():
         nonlocal word, pending, quoted, commas
@@ -230,9 +276,11 @@ def _lex(text, dialect, tick):
                 edges = [-1] + commas + [len(word)]
                 seg.parts[len(seg.words)] = ["".join(word[a + 1:b]) for a, b in zip(edges, edges[1:])]
         w, word = "".join(word), None
+        if ps and pending is None and len(seg.words) < 4 and text[begun] in "$[=":
+            w = unchain(w)
         glued = ps and pending is None and not seg.words and _PS_GLUED.match(w)
         if glued:   # `$b=value`: what matters is whether the value is a literal
-            seg.literal = quoted or glued.group(1) in "$[+-!" or glued.group(1).isdigit()
+            seg.literal = quoted or glued.group(1) in "$[+-!" or _NUMBER.match(w, glued.start(1)) is not None
         quoted, commas = False, []
         tick()
         if pending == "doc":
@@ -250,6 +298,12 @@ def _lex(text, dialect, tick):
                 raise LexError("a POSIX line continuation")
             i = text.index("\n", i) + 1  # cmd.exe line continuation
             continue
+        if ps and c in " \t" and word and text[i - 1] == "]" and (not seg.words or seg.words[-1] in ("=", "+=")):
+            gap = re.compile(r"[ \t]+(?=\$)").match(text, i)
+            if gap and _CAST.search("".join(word)):     # `[string] $b` is `[string]$b`
+                text = text[:i] + text[gap.end():]
+                n = len(text)
+                continue
         if c == esc and i + 1 < n:
             nxt = text[i + 1]
             if nxt == "\n" or text.startswith("\r\n", i + 1):
@@ -285,14 +339,16 @@ def _lex(text, dialect, tick):
             i = m.end()
             continue
         if word is None:
-            word = []
+            word, begun = [], i
             if ps and c in "=+" and len(seg.words) == 1 and re.match(r"\+?=\S", text[i:i + 3]) and seg.words[0][0] in "$[":
                 word = ["=" if c == "=" else "+="]      # `$b =value`
                 i += len(word[0])
+                seg.equals.append(1)
                 end_word()
                 continue
             if not seg.words or ps and len(seg.words) < 3 and _PS_BEFORE_VALUE.match(seg.words[-1]):
-                seg.literal = c in "'\"$([{+-!" or c.isdigit() or text.startswith(("@(", "@{"), i)
+                seg.literal = c in "'\"$([{+-!" or text.startswith(("@(", "@{"), i) or (
+                    _NUMBER.match(text, i) is not None)
         quoted = quoted or c in "'\"({"
         if c == "'":
             j = text.find("'", i + 1)
@@ -379,7 +435,8 @@ def _lex(text, dialect, tick):
                     called = seg.words[-1]
                 mark = seg.subst(body, text[i:start])
                 if _READ_CALL.search(called) or _WRITE_CALL.search(called):
-                    seg.calls[len(seg.bodies) - 1] = bool(_READ_CALL.search(called))
+                    seg.calls[len(seg.bodies) - 1] = (
+                        "open" if _OPEN_CALL.search(called) else "read" if _READ_CALL.search(called) else "")
                 word.append(mark)
             i = j
         elif c == "`" and not ps:
@@ -401,6 +458,8 @@ def _lex(text, dialect, tick):
             else:
                 if ps and c == ",":
                     commas.append(len(word))
+                if ps and c == "=" and not quoted:
+                    seg.equals.append(len(seg.words))
                 word.append(c)
                 i += 1
     end_word()
@@ -614,16 +673,30 @@ def config_file_refs(text, bases):
 # PowerShell text the POSIX fallback would misread rather than reject.
 _PS_ONLY = re.compile(r"infile|get-content|get-item|\bg[ci]\b|readall|invoke-|\birm\b|\biwr\b", re.I)
 _VAR = re.compile(r"\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))", re.I)
-_PS_ASSIGN = re.compile(r"^(?:\[[\w.\[\]]+\])?\$\{?(?:env:|script:|global:|local:)?(\w+)\}?$", re.I)
+_SCOPE = r"(?:(?:script|global|local|private|using):)?"
+_PS_VAR = re.compile(r"\$(?:\{(?:env:|%s)(\w+)\}|(?:env:|%s)(\w+))" % (_SCOPE, _SCOPE), re.I)
+_PS_WHOLE_VAR = re.compile(r"^\$%s(\w+)$" % _SCOPE, re.I)
+_PS_SPLAT = re.compile(r"^@%s(\w+)$" % _SCOPE, re.I)
+_PS_MEMBER_OF = re.compile(r"\$\x00\d+\x00\.\w+$")     # `(Get-Item f).IsReadOnly = ...` sets no variable
+_PS_PARAM_LIST = re.compile(r"(?<![\w-])param\s*\$\x00(\d+)\x00", re.I)
+_PS_ASSIGN = re.compile(r"^(?:\[[\w.\[\]]+\])?\$\{?(?:env:|script:|global:|local:|private:)?(\w+)\}?$", re.I)
 _PS_INFILE_KEY = re.compile(r"^(?:\$\w+(?:\.|\[))?infile\]?$", re.I)
 _ARRAY_USE = re.compile(r"^\x01?\$\{(\w+)\[[@*]\]\}$")
 _ALL_ARGS = re.compile(r"^\x01?\$(?:[@*]|\{[@*](?::(\d+)(?::(\d+))?)?\})$")
 # Bounded: an unclosed `${` must not cost a scan to the end of the text each time.
 _POSITIONAL = re.compile(r"\$(?:([0-9@*])|\{([0-9]{1,3}|[@*])([^}]{0,400})\})")
 _OPERATED = re.compile(r"\$\{[!#]?(\w{1,100})([^\w}][^}]{0,400})\}")      # ${B//x/y}, ${B:0:9}, ${L[0]}
-_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*\+?=")
+_ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)(?:\[([^\]]{0,200})\])?(\+?)=")
 _PS_NOT_BODY = re.compile(r"(?:\$\w+(?:\.|\[))?(?:headers|uri|token|credential|certificate\w*|useragent)(?:[],=]|$)", re.I)
 _PS_ADD = re.compile(r"^\$(\w+)\.(?:Add|AddRange|Append|AppendLine)\$", re.I)
+_PS_SPLIT = re.compile(r"^(.*)\.Split\$\x00\d+\x00$", re.I | re.S)
+_PS_METHOD = re.compile(r"[\w\]]\$\x00\d+\x00")     # .Method(...) or ::Method(...)
+# Text that can set a variable without naming it plainly.
+_PS_INDIRECT = re.compile(
+    r"(?:get|clear|remove)-variable|variable:|psvariable|\bgv\b|\[ref\]|executioncontext|\biex\b|invoke-expression"
+    r"|get-command|\bgcm\b|alias|\bsal\b|\bnal\b|scriptblock|\.invoke|import-|\bipmo\b|(?<![&>])&[ \t]*[$(]"
+    r"|(?:^|[\n;{}(|=&])[ \t]*\.[ \t{$('\"&]", re.I)
+_PS_REFERENCE = re.compile(r"\[ref\]\$(\w+)|variable:(?:\w+:)?(\w+)", re.I)
 _PS_FUNCTION = re.compile(r"\b(?:function|filter)\s+([\w-]+)", re.I)
 
 
@@ -661,13 +734,21 @@ class _Walk:
         self.maybe = False      # inside a branch or a loop: an assignment may not happen
         self.env = {k.lower(): v for k, v in os.environ.items()}
         self.env.setdefault("home", os.path.expanduser("~"))
+        self.cwd = cwd
         self.bases = [cwd]
         self.resolve, self.tick = resolve, tick
         self.grown = self.temps = 0
         self.funcs = {}         # POSIX functions: a call walks the body with its arguments
         self.unseen = False     # did the last walk() print anything the guard cannot see?
         self.args = None        # the arguments of the function being walked
+        self.zero = None        # $0, when a `bash -c text name` gives it
+        self.keyed = set()      # POSIX arrays set by element: which value an index has is not known
+        self.sourced = []       # files a `source` read: they may set any variable
+        self.unordered = False  # a loop or a PowerShell function: commands may run in another order
         self.ps_functions = {}  # PowerShell function -> is all it prints seen?
+        self.ps_bodies = {}     # PowerShell function -> its body
+        self.indirect = False   # does the command match _PS_INDIRECT?
+        self.in_params = False  # is a parameter list being walked?
         self.tables = set()     # arrays that are PowerShell parameter tables
         self.scripts = {}       # files this command writes from a heredoc: key -> body
         self.events = []        # ("read" | "write" | "upload" | "late", ...) in execution order
@@ -693,6 +774,8 @@ class _Walk:
             name, op = m.groups()
             if op.startswith("[") and name in self.arrays:
                 items = self.arrays[name]
+                if name in self.keyed:
+                    return _worst("".join(items)) or _OPAQUE
                 if op[1:-1].isdigit():
                     return items[int(op[1:-1])] if int(op[1:-1]) < len(items) else ""
                 return " ".join(items)
@@ -707,7 +790,8 @@ class _Walk:
             which, op = m.group(1) or m.group(2), m.group(3) or ""
             if which in "@*":
                 return " ".join(self.args)
-            value = self.args[int(which) - 1] if 0 < int(which) <= len(self.args) else ""
+            given = [self.zero or ""] + self.args
+            value = given[int(which)] if int(which) < len(given) else ""
             default = re.match(r":?[-=]", op)
             if default:     # ${1:-notes.txt}
                 return value or op[default.end():]
@@ -717,7 +801,7 @@ class _Walk:
             out = _OPERATED.sub(operated, out)
             if self.args is not None:
                 out = _POSITIONAL.sub(positional, out)
-        out = _VAR.sub(sub, out)
+        out = (_PS_VAR if ps else _VAR).sub(sub, out)
         self.grown += max(0, len(out) - len(word))
         if self.grown > _MAX_GROWTH:
             raise ValueError("variables expand to too much text")
@@ -728,13 +812,13 @@ class _Walk:
         variables split on whitespace."""
         out = []
         for w in words:
-            m = re.match(r"^@(\w+)$", w) if ps else _ARRAY_USE.match(w)
+            m = _PS_SPLAT.match(w) if ps else _ARRAY_USE.match(w)
             if ps and not m:    # a native command also unrolls an array given as $a
-                m = re.match(r"^\$(\w+)$", w)
+                m = _PS_WHOLE_VAR.match(w)
                 m = m if m and m.group(1).lower() in self.arrays.keys() - self.tables else None
             name = m and (m.group(1).lower() if ps else m.group(1))
             every = None if ps else _ALL_ARGS.match(w)
-            if m and name in self.arrays:
+            if m and name in self.arrays and (ps or name not in self.keyed):
                 out.extend(self.arrays[name])
             elif every and self.args is not None:
                 first = max(int(every.group(1) or 1) - 1, 0)
@@ -742,7 +826,7 @@ class _Walk:
             elif every:
                 out.append(_LIST)
             elif m and not ps:
-                out.append(_worst(self.vars.get(name, "")) or _LIST)
+                out.append(_worst(self.vars.get(name, "") + "".join(self.arrays.get(name, []))) or _LIST)
             elif _SPLIT in w:
                 out.extend(self.expand(w).split())
             else:
@@ -791,10 +875,25 @@ class _Walk:
         return [Ref(p, required, config, tuple(self.bases), False) for p in self.paths(path)]
 
     def read(self, path, required=True, late=False):
+        if path == _PIPE:
+            return      # what `<(...)` reads is recorded already
         self.events.append(("late" if late else "read", self.refs(path, required)))
 
-    def write(self, path, seen):
-        self.events.extend(("write", self.keys(p, self.bases), seen) for p in self.paths(path))
+    def write(self, path, seen, source=None):
+        """`source`: the file it is a copy of, so it is seen only if that file is."""
+        sources = [k for p in self.paths(source) for k in self.keys(p, self.bases)] if source else []
+        self.events.extend(("write", self.keys(p, self.bases), seen, sources) for p in self.paths(path))
+
+    def made(self, path):
+        """This command makes the directory `path` (and, for `a/b`, a)."""
+        if "$" in path or "\x00" in path:
+            return
+        parts = path.replace("\\", "/").rstrip("/").split("/")
+        if len(parts) > _MAX_BASES:
+            raise ValueError("a directory is nested too deeply")
+        for k in range(1, len(parts) + 1):
+            if "/".join(parts[:k]):
+                self.events.append(("made", self.keys("/".join(parts[:k]), self.bases)))
 
     def keys(self, path, bases):
         """The absolute paths `path` may name, to match a file written here with a later upload."""
@@ -847,7 +946,7 @@ class _Walk:
                 self.ps_functions.setdefault(name.lower(), True)
         segs = _lex(text, dialect, self.tick)
         frames = [_Frame("", *stdin, len(self.events))]
-        out_known, group_known, target = True, None, None
+        out_known, group_known, target, also, several = True, None, None, [], []
         for n, seg in enumerate(segs):
             self.tick()
             piped = n > 0 and segs[n - 1].op in ("|", "|&")
@@ -878,6 +977,7 @@ class _Walk:
                 frames[-1].all_known = frames[-1].all_known and group_known
             # `$b = first | second`: the variable holds the output of the whole pipeline.
             seg.seen = out_known
+            also = seg.also if seg.target or seg.also else also if piped or seg.called else []
             target = seg.target or (target if piped or seg.called else None)    # `$b = & prog`
             if target and (not out_known or not seg.target):
                 kind, name = target
@@ -887,26 +987,49 @@ class _Walk:
                     self.set_ps(target, value)
                 elif name in self.arrays and name not in self.tables:
                     self.arrays[name] = [_LIST if value == _UNKNOWN else value]
+            if target and also:
+                name = target[1]
+                self.vars[name] = self.guess(self.vars.get(name, _OPAQUE))
+                if name in self.arrays:
+                    self.arrays[name] = list(map(self.guess, self.arrays[name]))
+                self.copy_ps(target[1], also)
+            several = seg.several or (several if piped or seg.called else [])
+            # A later stage of the pipeline gives the variables its own output.
+            for name in several if not out_known or not seg.several else ():
+                value = _OPAQUE if out_known and _worst(self.vars.get(name, "")) != _UNKNOWN else _UNKNOWN
+                self.vars[name] = value
+                if name in self.arrays and name not in self.tables:
+                    self.arrays[name] = [_LIST if value == _UNKNOWN else value]
         self.unseen = not frames[0].all_known
         return segs
 
     def substitute(self, seg, dialect, depth, stdin):
         """Walk the segment's substitutions and put what is known of their output in its words."""
         ps, values = dialect == "ps", []
-        seg.inner = []
+        seg.inner, seg.raw = [], list(seg.words)
+        first = seg.words[0].lower() if ps and seg.words else ""
+        function = first in ("function", "filter") and len(seg.words) > 1
+        if first in ("for", "foreach", "foreach-object", "%", "while", "do") or function:
+            self.unordered = True
         outer, self.maybe = self.maybe, True    # a subshell or a script block
         items, self.piped = self.piped, None
         item = self.each(items) if items else _OPAQUE if stdin[1] else _UNKNOWN
+        outer_params = self.in_params
+        lists = {int(k) for k in _PS_PARAM_LIST.findall(" ".join(seg.raw))} if ps else ()
         for n, body in enumerate(seg.bodies):
+            self.in_params = seg.openers[n] == "(" and (function or n in lists)
             if ps and stdin[0]:  # `... | % { irm -Body $_ }`
                 self.vars["_"] = self.vars["input"] = self.vars["psitem"] = item
             segs = self.walk(body, dialect, depth + 1, (False, True) if ps else stdin)
             seg.inner.append(segs)
             value = self.output(segs, body, dialect)
+            if seg.openers[n] == "<(":
+                plain = not (seg.docs or seg.strings or seg.ins) and self.plain_pipe(segs)
+                value = _UNKNOWN if _UNKNOWN in value else _PIPE if plain else _OPAQUE
             if n in seg.calls:
                 value = self.file_call(body, segs, seg.calls[n])
             values.append(value)
-        self.maybe = outer
+        self.maybe, self.in_params = outer, outer_params
 
         def fill(word):
             if "\x00" not in word:
@@ -917,13 +1040,26 @@ class _Walk:
         seg.strings = [fill(w) for w in seg.strings]
         seg.parts = {k: [fill(w) for w in ws] for k, ws in seg.parts.items()}
 
+    @staticmethod
+    def plain_pipe(segs):
+        """Is `<(...)` only echo, printf, cat or `jq -n` over words, so all of it is in the text or in a
+        file recorded as read?"""
+        for s in segs:
+            if s.bodies or s.docs or s.strings or s.ins:
+                return False
+            if s.words and s.head not in ("echo", "printf") and not (
+                    s.head == "cat" and not any("{" in w for w in s.words) or
+                    s.head == "jq" and len(s.words) == 3 and s.words[1] == "-n"):
+                return False
+        return True
+
     def file_call(self, body, segs, reads):
         """`ReadAllText(f)` / `WriteAllText(f, text)`: record the file; returns the call's value."""
         words = [w for s in segs[:1] for w in s.words]
         simple = words and "\x00" not in words[0] and (len(words) == 1 or words[0].endswith(","))
         path = self.expand(words[0].split(",")[0], True) if simple else _UNKNOWN
         if reads:
-            self.read(path)
+            self.read(path, not (reads == "open" and _CREATES_FILE.search(body.partition(",")[2])))
         else:
             self.write(path, not any(_UNKNOWN in self.expand(w, True) for w in words))
         return _OPAQUE
@@ -947,7 +1083,10 @@ class _Walk:
                 return self.bases[-1]
             if seg.head == "mktemp":
                 self.temps += 1
-                return "/upload-refs-mktemp-%d-%d" % (os.getpid(), self.temps)
+                path = "/upload-refs-mktemp-%d-%d" % (os.getpid(), self.temps)
+                if any(re.match(r"-[a-z]*d|--directory$", w) for w in words[1:]):
+                    self.events.append(("made", self.keys(path, self.bases)))
+                return path
             if words[:3] == ["git", "rev-parse", "--show-toplevel"] and self.bases[-1]:
                 here = self.bases[-1]
                 while not os.path.exists(os.path.join(here, ".git")):
@@ -1050,11 +1189,16 @@ class _Walk:
                 if unseen_in:
                     self.events.append(("unseen", frames[-1].start if head in _CLOSERS else 0))
         self.loop_variables(head, words, stdin)
+        if head == "read" and not ps and not stdin[0]:
+            self.loop_lines(segs, n, words)
         if head == "shift" and self.args is not None:
             self.args = self.args[int(words[1]) if words[1:] and words[1].isdigit() else 1:]
         if ps and head in ("function", "filter") and len(words) > 1:
-            name = re.match(r"[\w-]*", words[1]).group(0).lower()
+            name = re.match(r"[\w-]*", (seg.raw if len(seg.raw) > 1 else words)[1]).group(0).lower()
             self.ps_functions[name] = _UNKNOWN not in "".join(words[2:])
+            self.ps_bodies[name] = next((b for b, o in zip(seg.bodies, seg.openers) if o == "{"), "")
+        elif ps and head in self.ps_functions:
+            self.ps_call(seg, words, stdin, depth)
         if not (head in _CLOSERS or not words and seg.ins):
             for w in seg.ins:
                 self.read(self.expand(w, ps))
@@ -1062,6 +1206,13 @@ class _Walk:
             for w in seg.ins:  # feeds the loop or group whose commands are already behind us
                 self.read(self.expand(w, ps), late=True)
         known = self.known(seg, words, ps) and not (unseen_in and head not in _TOOLS)
+        if head == "get-filehash" and (stdin[0] or any(c in w for w in words for c in "*?[$")):
+            known = False       # it prints file names that are not in the command
+        self.note_run(seg, words, ps)
+        if ps:
+            self.references(seg, head)
+        if ps and words:
+            self.named_variables(head, words, known, stdin[1] or not stdin[0])
         for words in self.variants(words, ps):
             head = seg.head = _base(words[0]) if words else ""
             known = self.dispatch(segs, n, words, known, direct, stdin, dialect, depth)
@@ -1082,8 +1233,14 @@ class _Walk:
         if head in self.funcs and direct and not ps:
             self.walk_with(words[1:], self.funcs[head], dialect, depth, stdin)
             return not self.unseen
-        if head in self.ps_functions and _UNKNOWN in "".join(words):
+        if head in self.ps_functions and _worst("".join(words)) == _UNKNOWN:
             raise ValueError("a function is given the output of another program")
+        if head == "ssh" and (stdin[0] or seg.ins):     # its stdin is what the remote curl sends
+            text = " ".join(words[1:])
+            if MENTION.search(text) and _REMOTE_STDIN.search(text):
+                if stdin[0] and not stdin[1]:
+                    raise ValueError("uploaded stdin is the output of another program")
+                self.events.append(("upload", [], True, True))
         if head in ("cd", "pushd", "chdir", "set-location", "sl", "push-location"):
             self.change_dir(words[1:])
         elif tool_at is not None:
@@ -1103,6 +1260,33 @@ class _Walk:
         elif head == "printf" and words[1:2] == ["-v"] and len(words) > 2:
             self.vars[words[2]] = _worst("".join(words[3:])) or " ".join(words[4:])
 
+    def loop_lines(self, segs, n, words):
+        """`while read -r f; do ...; done <<EOF`: the variable takes each line of the literal text."""
+        names = [w for w in words[1:] if w != "-r"]
+        level, end = 0, None
+        for seg in segs[n:]:
+            self.tick()
+            for w in seg.words:
+                if w in ("while", "until", "for"):
+                    level += 1
+                elif w == "done":
+                    level -= 1
+                if w == "for" or w not in _PREFIXES:
+                    break
+            if level <= 0:
+                end = seg
+                break
+        if "while" not in segs[n].words or end is None or end is segs[n] or len(names) != 1 or names[0][:1] == "-":
+            return
+        if len(end.docs) != 1 or end.ins or end.strings:
+            return
+        body, expands = self.docs[end.docs[0]]
+        lines = [line for line in body.split("\n") if line]
+        if not lines or len(lines) > 200 or any(line != line.strip() for line in lines) or "\x00" in body or (
+                "\\" in body or expands and ("$" in body or "`" in body)):
+            return
+        self.vars[names[0]] = self.each(lines)
+
     def posix_prefixes(self, words, stdin, frames):
         """Apply leading assignments and open the groups that leading keywords start (`then`, `do`,
         `{` and `if` can all come before an assignment); returns the rest."""
@@ -1114,6 +1298,7 @@ class _Walk:
             elif w in _OPENERS:
                 frames.append(_Frame(w, *stdin, len(self.events)))
                 self.maybe = self.maybe or w != "{"
+                self.unordered = self.unordered or w in ("while", "until", "for")
                 if w in ("for", "case"):
                     break
             elif w not in _PREFIXES or w in ("}", "[", "[[", "command"):
@@ -1126,6 +1311,17 @@ class _Walk:
         return words[k:]
 
     def assign(self, word):
+        m = _ASSIGNMENT.match(word)
+        if m and m.group(2) is not None:    # M[key]=value
+            name, key, value = m.group(1), m.group(2), self.expand(word[m.end():])
+            items = self.arrays.get(name, [])
+            if name in self.arrays and name not in self.keyed and not self.maybe and not m.group(3) and (
+                    key.isdigit() and len(key) < 9 and int(key) <= len(items)):
+                self.arrays[name] = items[:int(key)] + [value] + items[int(key) + 1:]
+                return
+            self.keyed.add(name)
+            self.arrays[name] = items + [value]
+            return
         name, _eq, value = word.partition("=")
         value = self.expand(value)
         if name.endswith("+"):
@@ -1135,6 +1331,8 @@ class _Walk:
 
     def set_array(self, name, items, add=False):
         """Set (or extend) an array. In a branch the old items may survive, so both are kept."""
+        if not (add or self.maybe):
+            self.keyed.discard(name)
         if add or self.maybe:
             items = self.arrays.get(name, [self.vars[name]] if self.vars.get(name) else []) + items
         self.arrays[name] = items
@@ -1154,7 +1352,157 @@ class _Walk:
             self.arrays.setdefault(name, []).extend(
                 [_LIST if _UNKNOWN in value else _OPAQUE] if _worst(value) else [])
 
+    def copy_ps(self, name, others):
+        """`$a = $b = value`: give each of `others` the value of $name."""
+        value = self.guess(self.vars.get(name, _OPAQUE))
+        for w in others:
+            m, member = _PS_ASSIGN.match(w), re.match(r"^\$(\w+)[.\[]", w)
+            if _PS_INFILE_KEY.match(w):
+                self.events.append(("upload", self.refs(value), False, False))
+            if m:
+                other = m.group(1).lower()
+                self.set_ps(("var", other), value)
+                if name in self.arrays and other != name:
+                    self.arrays[other] = list(map(self.guess, self.arrays[name]))
+                    (self.tables.add if name in self.tables else self.tables.discard)(other)
+            elif member and not _PS_NOT_BODY.match(w):
+                self.set_ps(("table", member.group(1).lower()), value)
+
+    def references(self, seg, head):
+        """`[ref]$x` and `variable:x` can change $x without an assignment."""
+        for k, w in enumerate(seg.raw):
+            m = _PS_REFERENCE.search(w + (seg.raw[k + 1] if w.lower() == "[ref]" and k + 1 < len(seg.raw) else ""))
+            if m and m.group(1):
+                self.set_ps(("var", m.group(1).lower()), _worst(self.vars.get(m.group(1).lower(), "")) or _OPAQUE)
+            elif m and not head.startswith("get-") and head not in ("gi", "gci", "test-path"):
+                self.set_ps(("var", m.group(2).lower()), _UNKNOWN)
+
+    def targets(self, seg):
+        """`$a, $b = value`: set each variable and return the words of the value. None for any other
+        command; if that is an assignment to several variables in a less plain form, each of them
+        may then hold anything. No old value is dropped."""
+        if self.in_params:      # `param($a = 1, $b = 2)`
+            return None
+        counts, cur, before, names, plain, k = Counter(seg.equals), "", "", set(), None, 0
+        scanned = False
+        for n, word in enumerate(seg.raw[:seg.equals[-1] + 1]):
+            self.tick()
+            parts = word.split("=") if counts[n] > 1 else word.split("=", 1) if counts[n] else [word]
+            for part in parts[:-1]:
+                self.tick()
+                left, cur = (cur + part).rstrip("+?-*/%"), ""
+                before += left
+                if left[:1] in ("$", "[") and ("," in left or "(" in seg.openers and "\x00" in left
+                                               and not _PS_MEMBER_OF.match(left)):
+                    plain, k = self.target_names(seg, left) if len(seg.equals) == 1 else None, n
+                    for body in [before] + (seg.bodies if not scanned else []):
+                        names.update(v.lower() for v in re.findall(r"\$(?:\w+:)?(\w+)", body))
+                    before, scanned = "", True
+            cur += parts[-1]
+        if not names:
+            return None
+        if plain is None:
+            value = "".join(self.expand(w, True) for w in seg.words)
+            for name in names:
+                self.keep(name, _UNKNOWN if _UNKNOWN in value else _OPAQUE)
+            seg.several = sorted(names)
+            return None
+        names = plain
+        right = seg.words[k].partition("=")[2]
+        rest = ([right] if right else []) + seg.words[k + 1:]
+        at = k if right else k + 1
+        seg.literal = bool(rest) and (seg.quoted[at] or rest[0][:1] in "$[" or _NUMBER.match(rest[0]) is not None)
+        items = None if right else self.ps_items(seg, k + 1)
+        value = _worst("".join(self.expand(w, True) for w in rest)) or _OPAQUE
+        for n, name in enumerate(names):
+            self.keep(name, items[n] if items and len(items) == len(names) else value)
+        seg.several = names
+        return rest
+
+    @staticmethod
+    def target_names(seg, left):
+        """The names in `$a,$b` or `($a,$b)`, None if it is anything else."""
+        paren = _SUBST.fullmatch(left)
+        if paren and seg.openers[int(paren.group(1))] == "(":
+            left = re.sub(r"\s+", "", seg.bodies[int(paren.group(1))])
+        parts = [_PS_ASSIGN.match(p) for p in left.split(",")]
+        return [m.group(1).lower() for m in parts] if all(parts) else None
+
+    def keep(self, name, value):
+        """Set $name to `value`, or to what it held before."""
+        outer, self.maybe = self.maybe, True
+        self.set_ps(("var", name), self.guess(value))
+        self.maybe = outer
+
+    def guess(self, value):
+        """`value`, or "anything" if the command may change a variable in a way the walk cannot see."""
+        return _OPAQUE if self.indirect and _worst(value) != _UNKNOWN else value
+
+    def named_variables(self, head, words, known, seen_in):
+        """Variables a cmdlet sets by name: -OutVariable, Tee-Object -Variable, Set-Variable. Each may
+        fail or append, so the old value is kept too."""
+        outer, self.maybe = self.maybe, True
+        self.set_named(head, words, known, seen_in)
+        self.maybe = outer
+
+    def set_named(self, head, words, known, seen_in):
+        low = [w.lower().partition(":") for w in words]
+        for k, (flag, colon, _v) in enumerate(low):
+            if flag in ("-outvariable", "-ov", "-pipelinevariable", "-pv", "-informationvariable", "-iv",
+                        "-warningvariable", "-wv", "-errorvariable", "-ev") or head in ("tee", "tee-object") and (
+                    len(flag) > 1 and "-variable".startswith(flag)):
+                name = words[k].partition(":")[2] if colon else words[k + 1] if k + 1 < len(words) else ""
+                self.set_ps(("var", name.lstrip("+").lower()), _OPAQUE if known and seen_in else _UNKNOWN)
+        if head in ("set-variable", "sv", "new-variable", "nv"):
+            named, pos, k = {}, [], 1
+            while k < len(words):
+                flag, colon, value = words[k].partition(":")
+                key = next((f for f in ("-name", "-value", "-scope", "-option", "-description", "-visibility")
+                            if len(flag) > 1 and f.startswith(flag.lower())), None)
+                if key and not colon:
+                    k += 1
+                    value = words[k] if k < len(words) else ""
+                if key:
+                    named[key] = value
+                elif not flag.startswith("-"):
+                    pos.append(words[k])
+                k += 1
+            name = named.get("-name") or (pos.pop(0) if pos else "")
+            given = [named["-value"]] if "-value" in named else pos
+            value = given[0] if len(given) == 1 else _worst("".join(given)) or (
+                _OPAQUE if given or seen_in else _UNKNOWN)
+            self.set_ps(("var", name.lower()), _UNKNOWN if _worst(value) == _UNKNOWN else self.guess(value))
+
+    def ps_call(self, seg, words, stdin, depth):
+        """Record what a call of a PowerShell function gives its body."""
+        body = self.ps_bodies.get(seg.head, "")
+        if stdin[0] and not stdin[1] and re.search(r"\$(?:input|_|psitem)\b", body, re.I):
+            outer = {k: self.vars.get(k) for k in ("_", "input", "psitem")}
+            self.vars.update(dict.fromkeys(outer, _UNKNOWN))
+            self.walk(body, "ps", depth + 1, stdin)
+            self.vars.update({k: v for k, v in outer.items() if v is not None})
+        # A file named in a call may be what the body uploads. It is scanned if it exists; a directory
+        # or a path that cannot be a local file here is not an upload.
+        if MENTION.search(body):
+            named = [p for a in words[1:] for p in re.sub(r"^-\w+:", "", a).split(",") if p and p[0] not in "-@"]
+            refs = [r for p in named for r in self.refs(p, False) if "$" not in r.path]
+            refs = [r for r in map(self.local, refs) if r.bases]
+            self.events.append(("upload", refs, False, False))
+
+    def local(self, ref):
+        """`ref` with only the base folders where it could name a local file."""
+        self.tick()
+        rooted, bases = re.match(r"[/\\~]|[A-Za-z]:", ref.path), []
+        for b in ref.bases:
+            full = self.resolve(ref.path, b or self.cwd) if b or rooted else "//"
+            if not re.match(r"[/\\]{2}", full) and not os.path.isdir(full):
+                bases.append(b)
+        return ref._replace(bases=tuple(bases))
+
     def ps_assignment(self, seg, table):
+        several = self.targets(seg) if seg.equals else None
+        if several:
+            return several
         words, glued = seg.words, 0
         if words and re.match(r"^(?:(?:\[[\w.\[\]]+\])?\$[\w:.\[\]]+|[\w-]+)\+?=", words[0]):
             left, _eq, right = words[0].partition("=")
@@ -1163,8 +1511,11 @@ class _Walk:
         for w in words:  # a parameter table: @{ InFile='f' } or $p.Add('InFile','f')
             if re.match(r"^infile[=,]", w, re.I):
                 self.events.append(("upload", self.refs(self.expand(w[7:], True)), False, False))
-        added = next((m for m in map(_PS_ADD.match, words) if m), None)
-        if added and seg.inner:
+        added = next((m for m in map(_PS_ADD.match, seg.raw) if m), None)
+        items = self.added_items(seg) if added else None
+        if items is not None:       # $list.Add('-d')
+            self.arrays.setdefault(added.group(1).lower(), []).extend(items)
+        elif added and seg.inner:
             text = "".join(self.expand(w, True) for s in seg.inner[0] for w in s.words)
             if text.lower().startswith("infile,"):
                 self.events.append(("upload", self.refs(text[7:]), False, False))
@@ -1184,7 +1535,8 @@ class _Walk:
             return words[2:]
         if loop:
             items = self.ps_values(seg)
-            self.vars[m.group(1).lower()] = self.each(items) if items else _OPAQUE
+            value = self.each(items) if items else _OPAQUE
+            self.vars[m.group(1).lower()] = self.guess(value) if any("\x00" in w for w in seg.raw) else value
             self.arrays.pop(m.group(1).lower(), None)
             seg.target = ("var", m.group(1).lower())
             return words[2:]
@@ -1211,6 +1563,9 @@ class _Walk:
             self.set_ps(("table", name), marks)
             return words[2:]
         items = self.ps_items(seg, 0 if glued else len(seg.words) - len(words) + 2)
+        if items is None:
+            items = self.split_items(seg, glued)
+            items = items and list(map(self.guess, items))
         if items is None and opener in ("@(", "("):
             inner = seg.inner[int(table.group(1))]
             lists = [self.ps_items(s, 0) or [self.expand(w, True) for w in s.words] for s in inner if s.words]
@@ -1226,6 +1581,31 @@ class _Walk:
             self.set_ps(seg.target, value, add)
         return words[2:]
 
+    def added_items(self, seg):
+        """The literal items `$list.Add('a')` or `.AddRange(@('a','b'))` adds; None for a key and its
+        value, or anything that is not a literal."""
+        live = [s for s in seg.inner[0] if s.words] if seg.inner else []
+        if len(live) != 1 or live[0].parts:
+            return None
+        items = self.ps_values(live[0])
+        return items if items and not any("$" in v for v in items) else None
+
+    def split_items(self, seg, glued):
+        """The items of `'-d @f'.Split(' ')` or `'-d @f' -split ' '`, else None. Any separator is
+        taken to split on spaces and punctuation, so no item is overlooked."""
+        raw = [seg.raw[0].partition("=")[2]] + seg.raw[1:] if glued else seg.raw[2:]
+        m = _PS_SPLIT.match(raw[0]) if len(raw) == 1 else None
+        if len(raw) > 1 and re.match(r"-[ci]?split$", raw[1], re.I):
+            text = raw[0]
+        elif len(raw) == 2 and raw[0].lower() == "-split":
+            text = raw[1]
+        elif m:
+            text = m.group(1)
+        else:
+            return None
+        text = self.expand(text, True)
+        return re.split(r"[\s,;|]+", text) if "$" not in text else None
+
     def ps_mark(self, seg):
         """What a walked entry `key = value` of a table holds: text only when it is a literal."""
         if seg.literal and not seg.called:
@@ -1236,6 +1616,8 @@ class _Walk:
         """The values a segment yields when it is `'a','b'`, `$list` or an assignment of one of
         those; None when it is anything else."""
         words = seg.words
+        if seg.head in ("get-item", "gi") and not seg.called and not seg.target and words:
+            return self.item_values(seg)
         if not seg.literal or seg.called or not words:
             return None
         glued = _PS_GLUED.match(words[0])
@@ -1243,10 +1625,37 @@ class _Walk:
         items = self.ps_items(seg, first)
         if items is None and len(words) == first + 1:
             word = words[first].partition("=")[2] if glued else words[first]
-            m = re.match(r"^\$(\w+)$", word)
+            whole = None if glued else _SUBST.fullmatch(seg.raw[first])
+            if whole and seg.openers[int(whole.group(1))] in ("@(", "("):
+                items = self.list_values(seg.inner[int(whole.group(1))])
+                if items is not None:
+                    return items
+            m = _PS_WHOLE_VAR.match(word)
             name = m.group(1).lower() if m else None
             items = self.arrays[name] if name in self.arrays.keys() - self.tables else [self.expand(word, True)]
         return items
+
+    def list_values(self, segs):
+        """The values of `@(...)` when all of it is literal, else None."""
+        out = []
+        for seg in segs:
+            items = self.ps_values(seg) if seg.words and not seg.target else None if seg.words else []
+            if items is None:
+                return None
+            out.extend(items)
+        return out or None
+
+    def item_values(self, seg):
+        """The files `Get-Item a,b` yields, else None."""
+        out = []
+        for k, w in enumerate(seg.words[1:], 1):
+            if w.startswith("-") and w.lower() not in ("-path", "-literalpath"):
+                return None
+            if not w.startswith("-"):
+                out.extend(self.expand(v, True) for v in seg.parts.get(k, [w]) if v)
+        if not out or any("$" in v or "\x00" in v for v in out):
+            return None
+        return ["$\x00-%s\x00" % v for v in out]
 
     def ps_items(self, seg, first):
         """The items when the words from `first` on are a comma list of literals, else None."""
@@ -1276,16 +1685,47 @@ class _Walk:
             raise ValueError("too many directory changes")
 
     # -- commands --
+    def note_run(self, seg, words, ps):
+        """Record a directory the command makes, or that it may have put files in one in a way the walk
+        does not record. An archive of a directory made here is judged by the files copied into it,
+        so only the plainest commands may have run before it."""
+        head, args = seg.head, [w for w in words[1:] if not w.startswith("-")]
+        flags = [w.lower() for w in words[1:] if w.startswith("-")]
+        if head in ("mkdir", "md") and all(_PLAIN_FLAG.match(f) or f == "--parents" for f in flags):
+            for a in args:
+                self.made(a)
+            return
+        if head == "new-item" and flags == ["-itemtype"] and len(args) == 2 and args[0].lower() == "directory":
+            self.made(args[1])
+            return
+        if head in _PLAIN_COPIES:
+            plain = all(map(_PLAIN_FLAG.match, flags)) and not (
+                any(not _PLAIN_PATH.match(a) or ps and ("*" in a or "?" in a) for a in args))
+        elif head in ("tar", "zip", "compress-archive"):
+            flag = _PLAIN_PACK[head]
+            plain = all(flag.match(w) for w in words[1:] if w.startswith("-") and w != "-") and (
+                head != "tar" or self.creates(words[1:]) and flag.match(words[1]) is not None)
+        else:
+            plain = head in _PLAIN_RUNS or not head and len(seg.equals) < 2 or (
+                ps and seg.literal and not seg.called and not seg.equals)
+        if not plain or ps and any(_PS_METHOD.search(w) for w in seg.raw):
+            self.events.append(("ran",))
+
+    @staticmethod
+    def xargs(words, at, stdin):
+        """(what xargs puts in the command's arguments, the -I placeholder it replaces or None)."""
+        slot = next((w[2:] or (words[k + 1] if k + 1 < at else "") for k, w in enumerate(words[:at])
+                     if w.startswith("-I")), None)
+        return _UNKNOWN if stdin[0] and not stdin[1] else _OPAQUE, slot
+
     def upload(self, seg, words, at, stdin, ps):
         tool, args = _base(words[at]), words[at + 1:]
         if "xargs" in _before(words, at):   # stdin becomes arguments
-            marker = _UNKNOWN if stdin[0] and not stdin[1] else _OPAQUE
-            slot = next((w[2:] or (words[k + 1] if k + 1 < at else "") for k, w in enumerate(words[:at])
-                         if w.startswith("-I")), None)
+            marker, slot = self.xargs(words, at, stdin)
             args = [a.replace(slot, marker) for a in args] if slot else args + [marker]
         if _LIST in args or tool in _WEB_CMDLETS and any(re.match(r"^@\w+$", a) for a in args):
             raise ValueError("upload arguments come from a list that cannot be resolved")
-        refs, reads_stdin = [], tool in _WEB_CMDLETS and stdin[0]
+        refs, reads_stdin, piped = [], tool in _WEB_CMDLETS and stdin[0], False
         if "xargs" in _before(words, at) and "-a" in words[:at - 1]:
             self.read(words[words.index("-a") + 1])
         carries, body = any(self.dynamic(a, ps) for a in args), False
@@ -1297,6 +1737,9 @@ class _Walk:
                 if kind in _BODY_KINDS and _UNKNOWN in value:
                     raise ValueError("uploaded text is the output of another program")
                 for path, required, config in _kind_files(kind, value):
+                    if path == _PIPE and not config:
+                        piped = True
+                        continue
                     if path not in _STDIN:
                         refs.extend(self.refs(path, required, config))
                         continue
@@ -1312,7 +1755,9 @@ class _Walk:
                 if len(name) > 7 and any(f.startswith(name) for f in ("--post-file", "--body-file")):
                     if not eq:
                         value = args[n + 1] if n + 1 < len(args) else _UNKNOWN
-                    if value in _STDIN:
+                    if value == _PIPE:
+                        piped = True
+                    elif value in _STDIN:
                         reads_stdin = True
                     else:
                         refs.extend(self.refs(value))
@@ -1334,6 +1779,9 @@ class _Walk:
         unseen_doc = self.unseen_string(seg, ps) or any(_UNKNOWN in self.expand(self.docs[d][0], ps) for d in seg.docs)
         if reads_stdin and (stdin[0] and not stdin[1] and not seg.docs and not seg.ins or unseen_doc):
             raise ValueError("uploaded stdin is the output of another program")
+        if self.sourced and (reads_stdin or any("$" in a for a in args)):
+            refs.extend(self.sourced)
+        reads_stdin = reads_stdin or piped
         self.events.append(("upload", refs, carries or reads_stdin, body or reads_stdin))
 
     def reads(self, seg, words, stdin, ps):
@@ -1361,9 +1809,11 @@ class _Walk:
         (so it fails closed); anything else is scanned if it names an existing file."""
         flags, program = _VALUE_FLAGS.get(head, "").split(), head in _PROGRAM_FIRST
         tree = head in _ARCHIVERS or head in ("grep", "rg")
+        outer = args
         archive, args = self.archive(head, args)
         if head == "zip":
             args = args[:next((k for k, a in enumerate(args) if a in ("-x", "-i")), len(args))]
+        some = head == "zip" and ("-x" in outer or "-i" in outer) or any(a.startswith("--exclude") for a in outer)
         packs = archive or head == "zip" or head == "tar" and self.creates(args)
         bases, n = self.bases, 0
         moves = 0
@@ -1402,7 +1852,7 @@ class _Walk:
                 operand = False
             if a and (tree or a.strip("./")):
                 unresolved = operand and "$" in a and not _EACH.search(a) and not _ITEM.match(a)
-                self.read(a, required="tree" if packs else unresolved)
+                self.read(a, required=("part" if some else "tree") if packs else unresolved)
         self.bases = bases
         if archive:
             self.write(archive, stdin_seen)
@@ -1446,32 +1896,47 @@ class _Walk:
             return
         if at is None:      # ./script.sh, source script.sh
             k = 1 if seg.head in ("source", ".") or words[:1] == ["."] else 0
-            if k < len(words):
-                self.run_script(words, k, dialect, depth, stdin)
+            if k < len(words) and not self.run_script(words, k, dialect, depth, stdin) and k:
+                self.sourced.extend(r for r in self.refs(words[k], False) if r not in self.sourced)
+                if len(self.sourced) > _MAX_BASES:
+                    raise ValueError("too many sourced files")
             return
         runner = _base(words[at])
         inner = "ps" if runner in _PS_RUNNERS or (runner == "eval" and dialect == "ps") else "posix"
         if runner in _SHELLS and "-n" in words[at + 1:at + 2]:
             return          # a syntax check
+        def uploads(text):      # it names a tool, or a function that was exported
+            return MENTION.search(text) or inner == "posix" and self.funcs and any(
+                w in self.funcs for w in re.findall(r"[\w-]+", text))
+        extra = []
+        if "xargs" in _before(words, at):       # stdin becomes arguments, or replaces the -I text
+            marker, slot = self.xargs(words, at, stdin)
+            if slot:
+                words = words[:at + 1] + [w.replace(slot, marker) for w in words[at + 1:]]
+            else:
+                extra = [marker] * 10
         for k in range(at + 1, len(words)):
             if self.run_script(words, k, inner, depth, stdin):
                 break
-            if MENTION.search(words[k]):
-                self.walk_with(words[k + 2:], words[k], inner, depth, stdin)
+            if uploads(words[k]):
+                given = words[k + 1:] + extra
+                self.walk_with(given[1:], words[k], inner, depth, stdin, given[0] if given else None)
         if at:
             return
         texts = [self.docs[d][0] for d in seg.docs] + [self.expand(w) for w in seg.strings]
         if n and segs[n - 1].op == "|":      # echo '...' | bash
             texts += [" ".join(segs[n - 1].words[1:])] + [self.docs[d][0] for d in segs[n - 1].docs]
+        s = next((k for k, w in enumerate(words) if k and re.match(r"-[a-z]*s$", w)), None)
+        given = words[s + 1:] if s and runner in _SHELLS else []       # bash -s -- args
         for x in texts:
-            if MENTION.search(x):
-                self.walk_with([], x, inner, depth, (False, True))
+            if uploads(x):
+                self.walk_with(given[given[:1] == ["--"]:], x, inner, depth, (False, True))
 
-    def walk_with(self, args, text, dialect, depth, stdin):
+    def walk_with(self, args, text, dialect, depth, stdin, zero=None):
         """walk() with the positional parameters a new shell or a function sees."""
-        outer, self.args = self.args, args
+        outer, self.args, self.zero = (self.args, self.zero), args, zero
         self.walk(text, dialect, depth + 1, stdin)
-        self.args = outer
+        self.args, self.zero = outer
 
     def key(self, path):
         return _norm(self.resolve(path, self.bases[-1] or self.bases[0]))
@@ -1502,7 +1967,9 @@ class _Walk:
             named = any(w.startswith("-") and len(w) > 3 for w in args)
             for w in pos[:-1]:
                 self.read(w, required="$" in w)
-                self.write(pos[-1].rstrip("/\\") + "/" + re.split(r"[/\\]", w.rstrip("/\\"))[-1], not named)
+                self.events.append(("copied", self.refs(w, "part")))
+                self.write(pos[-1].rstrip("/\\") + "/" + re.split(r"[/\\]", w.rstrip("/\\"))[-1], not named, w)
+                self.write(pos[-1], not named, w)
             for w in pos if named else pos[-1:]:
                 self.write(w, not named)
         elif head in _CONTENT_WRITERS:
@@ -1510,6 +1977,16 @@ class _Walk:
                 self.write(w, seen)
                 if head == "tee":
                     self.save_script(seg, w)
+        elif head in ("7z", "7za", "7zz") and args[:1] in (["a"], ["u"]):
+            for w in pos[1:2]:
+                self.write(w, False)
+                self.write(w + ".7z", False)
+        elif head == "openssl" and "-out" in args[:-1]:
+            self.write(args[args.index("-out") + 1], False)
+        elif head == "dd":
+            for w in args:
+                if w.startswith("of="):
+                    self.write(w[3:], False)
         elif not known:
             for k, w in enumerate(args):
                 flag, eq, value = w.partition("=")
@@ -1529,6 +2006,7 @@ def upload_file_refs(cmd, cwd, powershell, resolve, tick=lambda: None):
     walk = error = None
     for dialect in (("ps", "posix") if powershell else ("posix",)):
         walk = _Walk(cwd, resolve, tick)
+        walk.indirect = _PS_INDIRECT.search(cmd.replace("`", "")) is not None
         try:
             walk.walk(cmd, dialect)
             error = None
@@ -1546,15 +2024,18 @@ def _uploaded(walk):
     """The refs to scan: every file an upload names, and every file read where the content can
     still reach an upload (stdin, a variable, a file written from it)."""
     events, written = walk.events, {}
-
     def record(event):
+        seen = event[2] and not any(written.get(k) is False for k in event[3])
         for key in event[1]:
-            written[key] = event[2] and written.get(key, True)
+            written[key] = seen and written.get(key, True)
+            if not written[key]:
+                unseen.add(key)
 
     def writer(ref):
         """None: not written by this command. False: from content the guard cannot see."""
         found = [written[k] for k in walk.keys(ref.path, ref.bases) if k in written] if written else []
         return all(found) if found else None
+    unseen = set()          # the keys of `written` whose content the guard cannot see
     # Uploads after this event may send what a loop read from a program the guard cannot see.
     unseen_from = min([e[1] for e in events if e[0] == "unseen"] or [len(events)])
     last = -1               # the last upload that can carry content read earlier
@@ -1566,14 +2047,21 @@ def _uploaded(walk):
             last = n
     if last >= 0 and walk.ps_functions:
         last = len(events)  # a function body runs when it is called, not where it is written
-    refs = []
+    refs, made, ran, copied = [], set(), walk.unordered, []
     written.clear()
+    unseen.clear()
     for n, event in enumerate(events):
         walk.tick()
         if event[0] == "write":
             record(event)
             continue
-        if event[0] == "unseen":
+        if event[0] == "made":
+            made.update(event[1])
+        ran = ran or event[0] == "ran"
+        if event[0] == "copied":
+            copied.extend(ref._replace(written=writer(ref) is not None or any(
+                k in made for k in walk.keys(ref.path, ref.bases))) for ref in event[1])
+        if event[0] in ("unseen", "made", "ran", "copied"):
             continue
         if event[0] == "upload" and n >= unseen_from and (event[3] or any(writer(r) is not None for r in event[1])):
             raise ValueError("uploaded text is the output of another program")
@@ -1589,5 +2077,14 @@ def _uploaded(walk):
             from_text = writer(ref)
             if from_text is False and ref.required:
                 raise ValueError("an uploaded file is written by the same command")
+            if ref.required == "tree":
+                walk.tick()
+                keys = walk.keys(ref.path, ref.bases)
+                if unseen and any(u.startswith(k.rstrip(os.sep) + os.sep) for k in keys for u in unseen):
+                    raise ValueError("an archived directory holds a file written by the same command")
+                if not from_text and not ran and any(k in made for k in keys):
+                    from_text = True    # it holds what was copied into it, so all of that must be found
+                    refs.extend(copied)
+                    copied = []
             refs.append(ref._replace(written=bool(from_text)))
     return refs
