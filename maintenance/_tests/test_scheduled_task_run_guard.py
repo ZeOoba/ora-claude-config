@@ -223,11 +223,6 @@ NO_SIDE_EFFECT_REVIEWED = {
     # Its only commands are git status/log and session reads. UNTRACKED, so this suite
     # failed only in the live working tree.
     "ora-ltv-register-resume-2026-10-23",
-    # One-time 2026-12-31 cleanup, approved by Gabriel (read 2026-12-23). It DOES delete, but
-    # only hook-test folders older than 7 days in this machine's Temp folder, so nothing
-    # leaves the machine: "Send no email." and "CONNECTOR SCOPE: none." A second fire applies
-    # the same 7-day rule to whatever is left. Spec is committed on the live branch only.
-    "ora-delete-old-test-folders",
 }
 
 # Guarded tasks whose ordering regex cannot settle, checked by hand instead.
