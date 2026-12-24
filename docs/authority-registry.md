@@ -23,7 +23,7 @@
 | Override authorization | `hooks/lib/override_tokens.py` contract; tokens at `hooks/sessions/<sid>/overrides/` | flat `hooks/overrides/` RETIRED (archived) | test-override-token-hygiene |
 | Cross-session claims | `hooks/lib/claim_work.py` (`hooks/active-work/`) + `chip-claims.log` | — | active-work-broadcast · config-write-guard claim-lock |
 | Environment inventory (durable) | `memory/tech.md` | CLAUDE.md Tools & data (pointer summary) | connector-drift-probe |
-| Environment inventory (volatile snapshot) | `docs/system-inventory.md` (GENERATED weekly, ora-weekly-hygiene Block H) | — | Block H owns overwrite |
+| Environment inventory (volatile snapshot) | `docs/system-inventory.md` (FROZEN 2026-11-08; its writer, ora-weekly-hygiene, was retired 2026-12-24. Live state: `maintenance/fleet-status.py --summary`) | — | none |
 | Secrets locations | `memory/tech.md` §7 (locations only, never values) | — | setup-self-audit secret scan · scrub-before-optin · lib/secret_patterns.py (canonical patterns) |
 | Skills source (ORA store) | `ZeOoba/ora-skills` repo | AppData/staging runtime cache (DERIVED, converges with lag — never edit) | ora-skill-store-drift-check · ora-skill-text-audit |
 | Skill routing / tie-breaks | CLAUDE.md § Skill tie-breaks | — | doctrine-integrity-probe (skill refs) |

@@ -460,7 +460,7 @@ Follow [`docs/MIGRATION_RUNBOOK.md`](docs/MIGRATION_RUNBOOK.md), re-checking eac
 ## Known caveats
 
 - The live checkout often holds uncommitted work from other sessions. Confirm a file is yours before committing it.
-- [`docs/system-inventory.md`](docs/system-inventory.md) is a generated snapshot. Treat it as stale once its stamp is more than 8 days old.
+- [`docs/system-inventory.md`](docs/system-inventory.md) is a frozen snapshot from 2026-11-08; the task that refreshed it was retired 2026-12-24.
 - A tracked task spec does not mean the task is enabled. Only the live registry shows that.
 - Some older documents and file headers still call this repository private. It is public.
 

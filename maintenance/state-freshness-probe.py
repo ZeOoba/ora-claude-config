@@ -102,6 +102,9 @@ NOT_PERIODIC = {
         "frozen: its only producer, ora-sofr-direct-prefetch, was retired 2026-12-24",
     "deal-stage-snapshot.json":
         "frozen: its only producer, ora-open-sessions-board, was retired 2026-12-24",
+    "session-env-retention.log":
+        "frozen: its only scheduled producer, ora-weekly-hygiene, was retired 2026-12-24; "
+        "session-env-retention.ps1 stays for manual use",
     "xref-extra-roots.json":
         "hand-written input: the extra search roots session-context-xref-probe.py reads",
 }
@@ -119,8 +122,7 @@ PRODUCER_TASKS = {
     "log-liveness.json": ("ora-health-guard",),
     "wake-cause.json": ("ora-health-guard",),
     "prepush-gate-sweep.json": ("ora-prepush-gate-sweep",),
-    "override-token-sweep.log": ("ora-weekly-hygiene",),
-    "session-env-retention.log": ("ora-weekly-hygiene",),
+    "override-token-sweep.log": ("ora-automation-health-monitor",),
     "checkout-merge-forward-last-run.json": ("ora-checkout-merge-forward",),
 }
 

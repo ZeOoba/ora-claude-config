@@ -4,8 +4,8 @@
 # session-env\ holds UUID-named, empirically-empty per-session scratch dirs created by the
 # Claude app itself (~150-350/day; see memory/reference_session_env_retention_proposal.md).
 # Policy: dirs older than 90 days are MOVED (never deleted -- ORA archive invariant) to
-# session-env\_archive\. Invoked weekly by the ora-weekly-hygiene scheduled task; safe to
-# run ad hoc. Exit 0 always (fail-open maintenance posture).
+# session-env\_archive\. No scheduled caller since ora-weekly-hygiene was retired
+# 2026-12-24; run it by hand. Exit 0 always (fail-open maintenance posture).
 #
 # Safety checks, in order (proposal's belt-and-suspenders retained even at 90 days):
 #   1. Re-read ~/.claude/sessions/*.json fresh; never touch a dir whose name matches a live sessionId.

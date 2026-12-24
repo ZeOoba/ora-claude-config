@@ -55,7 +55,9 @@ CONTRACTS = [
         "producer": "registry-membership-probe.py",
         "output_file": os.path.join(STATE_DIR, "registry-membership.json"),
         "consumer": "_shared/write-doctrine-status.py (reads registry-membership.json as an input)",
-        "max_age_hours": 36,  # producer runs daily via ora-setup-audit STEP 1
+        # Weekly producer (ora-task-integrity-guard, Mon 07:05): the 192h fleet norm. The old
+        # 36h dated from the retired daily ora-setup-audit and flagged a healthy file.
+        "max_age_hours": 192,
     },
     {
         "name": "write-doctrine-status -> git-prepush-doctrine-gate",

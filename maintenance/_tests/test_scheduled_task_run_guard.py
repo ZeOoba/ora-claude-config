@@ -142,7 +142,7 @@ UNGUARDED_BACKLOG = {
     # ora-pm-monthly-billing left this list 2026-11-05: Step 0 month claim (ratchet).
     "ora-routine-pause-resume-2026-09-11",
     "ora-site-exposure-probe",
-    "ora-task-integrity-guard", "ora-weekly-hygiene",
+    "ora-task-integrity-guard",
     # Added 2026-09-10 after review: all four were wrongly cleared by the
     # literal-identifier-only detector, and all four write outside this machine.
     "ora-psa-drift-watch",                       # appends a DISPUTED banner to live
@@ -314,6 +314,10 @@ ORDERING_VERIFIED_BY_HAND = {
     # silently. Side effects all follow: Deal Sourcing Log creates :96, COM send :125,
     # Ops Hub failure log :127. Off UNGUARDED_BACKLOG in the same change (ratchet).
     "ora-entry-market-scan": "claim@33 precedes Notion creates@96, send@125, Ops Hub@127",
+    # Read by hand 2026-12-24 (new task): the sole claim is the unfenced step 2 line at
+    # :18. Step 1 only computes the date. The work file (step 3), report (step 6), the one
+    # COM send (step 7, from :36) and its exit 7 draft all follow.
+    "ora-signature-watch": "claim@18 precedes work file, report, send@36 and exit 7 draft",
     # Read by hand 2026-09-23 (new task, guard added before its first live fire): the
     # sole claim is the unfenced GUARD 1 line at :12. GUARD 0 (:8) only reads the scan's
     # done-marker file and ends silently -- no write, no send. Side effects all follow:
