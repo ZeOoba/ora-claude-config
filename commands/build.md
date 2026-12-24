@@ -14,7 +14,7 @@ Use when constructing something new. Size it first.
 4. **superpowers:subagent-driven-development** — one task at a time (sequential implementer + 2-stage spec/quality review each), under **superpowers:test-driven-development** (test first, watched to fail).
 5. Pull IMPLEMENT skills as needed (frontend-design, mcp-builder, skill-creator, xlsx/docx/pdf/pptx) and **context7** before any library/API work.
 6. **superpowers:verification-before-completion** + the repo gate.
-7. **superpowers:requesting-code-review** (LOCAL). Cloud `/code-review ultra` ONLY if the repo is not in `confidential-repos.json` AND you explicitly opt in.
+7. **superpowers:requesting-code-review** (LOCAL). Cloud `/code-review ultra` ONLY if the repo is not in `confidential-repos.json` AND you explicitly opt in. On financial-decision, security-gate or shared-state-writer code, also dispatch the `adversarial-reviewer` agent with `model: opus` set explicitly (the done bar requires it).
 8. **superpowers:receiving-code-review** → fix Critical/Important.
 9. **superpowers:finishing-a-development-branch** → merge / PR / keep / discard.
 10. PERSIST → `memory/event_log.md`; `conversation-archival` if institutional.

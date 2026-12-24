@@ -58,7 +58,13 @@ ALL_IN_WF = "all-in basis (price + 2% closing + CapEx + lease-up carry; [est] wh
 # and workflow floor site, strip the bound clauses that may carry numbers, then forbid
 # any remaining percentage and every known wrong-numerator / wrong-denominator /
 # wrong-verdict phrasing.
+# Land credit (acquisition-underwriting v4.53): only this exact sentence may carry its 60% cap.
+LAND_CREDIT = re.compile(
+    r"with at least 3 executed land sales \(same zoning class, same submarket, within 36 months\), "
+    r"subtract market land value, capped at 60% of all-in basis, before testing the floor\. "
+    r"Never use an assessor land value, and credit nothing until a FEMA/flood determination clears the land\.")
 ALLOWED_NUMERIC = [
+    LAND_CREDIT,
     re.compile(r"\*\*65% \(1995 or earlier\) down to 60% \(2005 or later\) discount below\*\*"),
     re.compile(r"65% at/below 1995 " + "(?:->|→)" + r" 60% at/above 2005"),
     re.compile(r">8% stabilized yield-on-cost"),

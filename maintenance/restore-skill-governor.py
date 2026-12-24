@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """ORA skill-governor restore (companion to governor-drift-probe).
 
-deal-comparison and portfolio-growth are Cowork CLOUD-synced skills (no on-disk durable
-source), so a Cowork re-sync can revert the G5 governor fix (DSCR 1.75x -> 1.25x) in the
+deal-comparison is a Cowork CLOUD-synced skill, so a Cowork re-sync can revert the G5 governor fix (DSCR 1.75x -> 1.25x) in the
 live AppData runtime copies. governor-drift-probe.py DETECTS that; this script FIXES it,
 idempotently, in one command. Safe to run anytime (no-op if already correct). Does NOT
 need the app closed (these are plain files the runtime reads).
@@ -17,8 +16,10 @@ for _s in (sys.stdout, sys.stderr):
     except Exception: pass
 
 HOME = os.path.expanduser("~")
-TARGET_SKILLS = ("deal-comparison", "portfolio-growth")
-# governor-context replacements (all 1.75 occurrences in these 2 files are DSCR-governor refs)
+# portfolio-growth is excluded: it carries a ratified PORTFOLIO-level 1.75x figure that this
+# blind replacement would overwrite. Its source of record is the ora-skills repo.
+TARGET_SKILLS = ("deal-comparison",)
+# governor-context replacements (all 1.75 occurrences in this file are DSCR-governor refs)
 REPLACEMENTS = (("1.75x", "1.25x"), ("1.75-1.99", "1.25-1.99"), ("1.75 ", "1.25 "))
 
 def discover_skills_root():
@@ -53,7 +54,7 @@ def main():
         if dirty:
             print("DRIFT: 1.75 governor value present in: %s — run without --check to fix." % ", ".join(dirty))
             sys.exit(1)
-        print("OK — deal-comparison + portfolio-growth at 1.25x governor.")
+        print("OK — deal-comparison at 1.25x governor.")
         sys.exit(0)
     if changed:
         print("RESTORED 1.25x governor in: %s (skills root: %s)" % (", ".join(changed), root))

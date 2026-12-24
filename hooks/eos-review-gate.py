@@ -241,7 +241,7 @@ _CONFIG_EXTS = {".json", ".toml", ".yaml", ".yml", ".ini", ".cfg"}
 # get boundary protection.
 _FINANCE_TOKENS_SUBSTR = (
     "governor", "dscr", "hurdle", "cap_rate", "caprate",
-    "underwrit", "valuation", "capital_config", "capital_alloc", "capital-alloc",
+    "underwrit", "valuation", "capital_config", "capital-config", "capital_alloc", "capital-alloc",
     "replacement_cost", "replacement-cost", "benchmark", "scoring", "waterfall",
     "amortiz",
 )

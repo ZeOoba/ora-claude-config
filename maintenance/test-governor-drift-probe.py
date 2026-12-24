@@ -1679,6 +1679,10 @@ def test_missing_required_root_fails_closed_e2e():
         ("memory dir", lambda h: os.path.join(h, *_MEM_REL)),
         ("CLAUDE.md", lambda h: os.path.join(h, ".claude", "CLAUDE.md")),
         ("oxford-command-center/src", lambda h: os.path.join(h, "oxford-command-center", "src")),
+        ("oxford-command-center/server",
+         lambda h: os.path.join(h, "oxford-command-center", "server")),
+        # Renamed, not deleted: git object files are read-only on Windows.
+        ("ora-skills", lambda h: os.path.join(h, "ora-skills")),
     ]
     for label, path_of in cases:
         with _fixture_home() as home:
@@ -1687,7 +1691,7 @@ def test_missing_required_root_fails_closed_e2e():
                 r.returncode, r.stdout, r.stderr)
             target = path_of(home)
             if os.path.isdir(target):
-                shutil.rmtree(target)
+                os.rename(target, target + "-moved")
             else:
                 os.remove(target)
             r = run_probe(home=home)
@@ -1865,6 +1869,7 @@ def test_e2e_outcome_independent_of_ambient_home_e2e():
         _write(os.path.join(poisoned, ".claude", "CLAUDE.md"), _FIXTURE_CANON_LINE)
         _write(os.path.join(poisoned, *(_MEM_REL + ("standards.md",))), _FIXTURE_CANON_LINE)
         _write(os.path.join(poisoned, "oxford-command-center", *_BRAIN_GOV_REL), _BRAIN_GOV_TS)
+        os.makedirs(os.path.join(poisoned, "oxford-command-center", "server"))
         _commit_fixture_skills(poisoned, "init")
         r = run_probe(home=poisoned)
         assert r.returncode == 0 and "worktrees" not in r.stdout, (
