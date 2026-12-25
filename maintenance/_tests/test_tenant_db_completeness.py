@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for maintenance/tenant-db-completeness.py. All tenants are invented."""
 import json
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import subprocess
 import sys

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for maintenance/esign-pending.py. All titles are invented."""
 import datetime as dt
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import importlib.util
 import json
 import os
