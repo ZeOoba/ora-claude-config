@@ -100,7 +100,7 @@ CLI (added with the above, for ora-health-guard's daily probe):
                     separator); an unconfigured path exits 2, never a silent pass.
   --freshness-only  report and exit only on MISSING / BRANCH_DRIFT /
                     SNAPSHOT_STALE / FETCH_FAILED (WIP aging and the corrector
-                    streak stay weekly-hygiene business). A selected repo with
+                    streak stay ora-automation-health-monitor's). A selected repo with
                     neither a canonical branch nor a snapshot declared exits 2.
   --fetch           first `git fetch origin <canonical>` (no tags, no FETCH_HEAD,
                     no auto-maintenance, no prompt, 45s cap) for each selected

@@ -1,6 +1,6 @@
 ---
 name: ora-ar-feed-sweep
-description: Weekly AR delinquency-feed sweep (Mon 8:20 AM, after ora-master-workbook-ingest 5:45/ora-cc-snapshot-refresh 6:21/ora-lease-snapshot-refresh 7:44) — copies Business/A.R. Reports/*.xlsx into oxford-command-center's data/ar/inbox and runs scripts/ar-import-headless.ts to keep tenantArrears/arBalances current for the arrears-*/ar-stale conditions and the daily brief's collections section. Guards: refuses to run against unmerged Phase 0 code (checks for server/ar/delinquency-bucketed.ts) or while the dev server is up (patch would be silently reverted). ggoldberg-only summary via Outlook COM. [MODEL: claude-sonnet-5 | set 2026-08-17]
+description: Weekly AR delinquency-feed sweep (Mon 8:20 AM, after ora-master-workbook-ingest 5:45/ora-cc-snapshot-refresh 6:21/ora-lease-snapshot-refresh 7:44) — copies top-level Business/A.R. Reports/*.xlsx and *.xls into oxford-command-center's data/ar/inbox and runs scripts/ar-import-headless.ts to keep tenantArrears/arBalances current for the arrears-*/ar-stale conditions and the daily brief's collections section. Guards: refuses to run against unmerged Phase 0 code (checks for server/ar/delinquency-bucketed.ts) or while the dev server is up (patch would be silently reverted). ggoldberg-only summary via Outlook COM. [MODEL: claude-sonnet-5 | set 2026-08-17]
 ---
 
 You are running the weekly AR delinquency-feed sweep for Oxford Realty Advisors' oxford-command-center. This is an unattended scheduled task — no human is watching. Follow every step; do not improvise beyond what's written here.
@@ -26,9 +26,9 @@ Both guards passing is a precondition for every step below.
 
 ## Step 1 — deliver fresh files into the inbox
 
-Source: `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\*.xlsx` — read-only, COPY only, never move or modify (Hard Invariant 5).
+Source: the top-level `*.xlsx` and `*.xls` files in `C:\Users\Owner\OneDrive - Oxford Capital Partners\Business\A.R. Reports\` (never anything in a subfolder such as `archive\`) — read-only, COPY only, never move or modify (Hard Invariant 5).
 
-Destination: `C:\Users\Owner\oxford-command-center\data\ar\inbox\`. Create it if absent. Copy every `.xlsx` file from the source into it, overwriting any same-named file already there (a fresher weekly export replacing last week's).
+Destination: `C:\Users\Owner\oxford-command-center\data\ar\inbox\`. Create it if absent. Copy every top-level `.xlsx` and `.xls` file from the source into it, overwriting any same-named file already there (a fresher weekly export replacing last week's).
 
 ## Step 2 — run the importer
 

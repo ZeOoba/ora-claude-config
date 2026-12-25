@@ -1,9 +1,18 @@
 ---
 name: ora-deal-sourcing-scan
-description: Weekly on-market deal-sourcing scan (Tuesdays) — searches new industrial/flex listings across ORA's established target markets, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-sonnet-5 | checked 2026-11-14]
+description: On-market deal-sourcing scan, Tuesdays and Thursdays 10:45 ET, half of ORA's eleven target markets per run so every market is covered weekly — searches new industrial/flex listings, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-opus-5-6 | set 2026-12-24]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — weekly run (v2.19, 2026-12-03).
+ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.20, 2026-12-24).
+
+v2.20 — SPLIT RUN + COMPLETION GATE (2026-12-24, Gabriel in-turn "Opus 5.6, Tue + Thu split").
+Cause: four of the five runs from 2026-11-17 to 2026-12-10 stopped early (text-only, 1 of 11
+clusters in the browser, no Notion writes) while citing a "budget" none of them had reached.
+Now each run works HALF the clusters (STEP 0e), one scout per cluster, and may call a half done
+only through the COMPLETION GATE before STEP 6. WHERE OLDER TEXT BELOW SAYS "eleven clusters",
+"every cluster" or "each market" FOR WORK DONE IN A RUN, READ "every cluster in this run's
+half". Market list, buy-box, floors, scores, RCT values, tiers, dedupe and Notion rules are
+UNCHANGED.
 
 v2.19 — SECONDARY MARKETPLACES (2026-12-03, Gabriel in-turn "Proceed with your recommended worth
 taking actions", after an outside AI screening vendor's five picks on ORA's buy box included three
@@ -392,10 +401,10 @@ RUN ORDER & BUDGET (v2.8 — the order IS the fix; do not re-sequence)
   photos for T1-bound rows → STEP 3D T1 verify pass (v2.9) + 3D-1 Chrome detail pull + 3D-0 conflict check (v2.18) → STEP 4 dedupe → STEP 5 / 5A / 5B Notion writes → handoff list for
   ora-sourcing-construction-verify → STEP 6 digest → DONE-MARKER (last action).
   BUDGET — HARD CAPS, NOT JUDGMENT (the 2026-09-23 run died on "if running long"):
-    STEP 1B-A discovery: ≤ 30 page loads TOTAL across all eleven clusters (≈1 Crexi + ≤2
+    STEP 1B-A discovery: ≤ 30 page loads TOTAL across this run's 5-6 clusters (≈1-2 Crexi + ≤3
       broker-direct per market; LoopNet only for markets where Crexi was blocked or
-      returned 0; v2.15: eleven clusters × 3 can exceed 30 — spend the FIRST pass at ≥1
-      load per cluster, Chicago–Cook included, before any cluster's 2nd or 3rd, so the cap
+      returned 0; spend the FIRST pass at ≥1
+      load per cluster in the half before any cluster's 2nd or 3rd, so the cap
       can never zero out a cluster; any cluster left short is named in §7c). STEP 1B-B provisional resolution: ≤ 12 loads. STEP 3C: ≤ 4 loads per
       T1 row. R5b secondary marketplaces (v2.19): ≤ 6 page loads PER SITE per run (≤ 12
       in all), counted apart from the 30 above and never borrowed from or lent to it. A load
@@ -412,13 +421,17 @@ RUN ORDER & BUDGET (v2.8 — the order IS the fix; do not re-sequence)
   digest never omits it and never re-labels it a "scope choice".
   MANDATORY STEP ROSTER (each gets a receipt line in digest §7a, every run):
     R1 Pipeline Tracker fetch + capacity gate · R2 Property Register roster refresh ·
-    R3 provisional carry-forward load · R4 text scouts, all eleven clusters ·
+    R3 provisional carry-forward load · R4 text scouts, every cluster in the half ·
     R5 browser pass (Crexi · LoopNet · JS broker-direct) · R5b secondary marketplaces
     (Moody's CRE · Brevitas, rotating, v2.19) · R6 provisional detail
     resolution · R7 construction — T1 in-run · R8 construction — handoff list ·
     R9 full-set dedupe · R10 Notion writes · R11 Step 5B tracker cross-writes ·
     R12 own-portfolio guard · R13 carry-forward file written · R14 done-marker written.
-  DONE-MARKER (R14, the run's LAST action, after the digest send attempt): write
+  NO EARLY STOP (v2.20). A step may stop for budget ONLY when one of the numeric caps above is
+    reached, and its receipt then states `used/cap` (e.g. "30/30 loads"). "Budget", "context",
+    "time" or "run length" with no cap reached is not a reason: keep going. A receipt that
+    says a step was cut short without `used/cap`, a block page or a tool error is a defect.
+  DONE-MARKER (R14, the run's LAST action, after the digest send attempt and the half-state date): write
     C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-scan-done.json
     = {"run_date":"YYYY-MM-DD","completed_at":"<ISO>","handoff_rows":N}. The follow-on
     ora-sourcing-construction-verify reads it and does NOT start until it shows today's
@@ -449,12 +462,38 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
       (absent on first run = empty list; that is not a failure). Each entry
       {id, market, descriptor, source_url, first_seen, attempts, last_attempt, reason} is
       queued for STEP 1B-B detail resolution this run.
-  0d. MONTGOMERY COUNTY MD — run it only when day-of-month <= 7 (the first Tuesday). Decide
+  0d. MONTGOMERY COUNTY MD — run it on the first Maryland half of each calendar month: Maryland is in this run's half
+      (STEP 0e) and `montgomery` in the half-state file is not the current YYYY-MM (missing = run it). Decide
       here, record the decision in §7d; this is cadence by design, not a gap.
+  0e. WHICH HALF (v2.20) — by position in the target-markets.json `clusters` array:
+        HALF A = positions 1, 3, 5, ... (today: Columbus, Indianapolis, Cincinnati, Grand
+        Rapids, Des Moines, Chicago–Greater Cook County).
+        HALF B = positions 2, 4, 6, ... (today: Kansas City, Maryland, Madison, Richmond,
+        Louisville).
+      The array decides; the names are a convenience and a new cluster joins by position.
+      State file (outside every git checkout):
+      C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-half-state.json
+      = {"A": "<YYYY-MM-DD of last COMPLETED run>", "B": "<same>", "recent": ["<half>", ...],
+         "montgomery": "<YYYY-MM last scanned>"}
+      (`recent` = halves STARTED, newest last, keep 4). In this order:
+        1. If A or B already equals the run date, a scan completed today: stop, send nothing,
+           end with "scan already completed today - normal skip".
+        2. If the last two `recent` entries are the same half, run the OTHER half, so a half
+           that keeps failing can never starve the other.
+        3. Otherwise run the half with the OLDER date. No date counts as oldest; both missing,
+           tied, or an unreadable file = A.
+      Never choose by weekday. Append the chosen half to `recent` as soon as it is chosen.
+      Say in the first line of the digest which half ran and the date the other last completed.
+      LOOKBACK for STEP 1 = days since this half last completed + 1 (minimum 8, maximum 30; 30
+      when the file has no date for it). Montgomery County MD: see 0d. R5b's rotation is independent of the halves.
 
-STEP 1 — PULL NEW LISTINGS (preceding ~8 days; widen to ~30 if prior run missed)
-For each cluster in target-markets.json `clusters` (eleven as of v1.14 — never a
-remembered count), web-search for newly listed industrial/flex product:
+STEP 1 — PULL NEW LISTINGS (lookback per STEP 0e)
+SCOUT DISPATCH (v2.20): ONE text-only agent per cluster in this run's half, all dispatched
+together, subagent_type general-purpose, model pinned `sonnet`, each brief naming its one
+cluster, its lookback, its REQUIRED brokerages and the guardrail and ledger rules below. WAIT
+for every scout to return before STEP 1B. A scout that errors, returns no ledger or returns
+no data is re-dispatched ONCE; if it fails again, work that cluster's text sources yourself.
+For each cluster in this run's half (STEP 0e), web-search for newly listed industrial/flex product:
 - Query patterns: "[metro] industrial property for sale [current month/year]",
   "[metro] flex warehouse listing", "[metro] industrial investment offering
   memorandum new".
@@ -576,7 +615,7 @@ remembered count), web-search for newly listed industrial/flex product:
   Gaithersburg, or Germantown, and the only priced comps nearby (Frederick, Beltsville)
   landed 57-74% ABOVE the basis floor. The county is expensive, thin, and office/lab
   skewed — the inventory structurally is not there at ORA's price point. Run it on the
-  first scan of each month only. The better route into this geography is
+  first Maryland half of each month only (STEP 0d). The better route into this geography is
   `county-parcel-screen` against Montgomery County assessor data (off-market), not
   repeated on-market scanning. One open human thread: a CBRE "Rockville Flex
   Properties" offering (5706-5712 Frederick Ave + 12300 Washington Ave, 53,365 SF,
@@ -1627,6 +1666,28 @@ LEADING the item. Do NOT edit the prose to fix it. That is the deal owner's call
 rewriting it would erase the evidence that the two systems had diverged. (`ora-deal-aging-sla`
 reports posture divergence the same way and for the same reason.)
 
+COMPLETION GATE (v2.20 — run after STEP 5B, before STEP 6)
+The half is COMPLETE only when every line below is true. Check them against the receipts, not
+from memory:
+  1. every cluster in the half has a scout SOURCE LEDGER (R4);
+  2. STEP 1B-A was attempted for every cluster in the half: each F2 cell reads `N listings`,
+     `0 (verified loaded)` or `blocked`, never `not tried`;
+  3. every REQUIRED broker-direct page for the half was read or shows a named block;
+  4. the full-set dedupe ran (R9) and every surviving candidate was written or updated in
+     Notion and the writes confirmed (R10); zero candidates is a valid result, an unattempted
+     write is not.
+If a line is false, GO BACK and do that work now, then check again. Only a reached numeric cap,
+a block page, or a tool that is absent or errors twice excuses a line; name it in §7c.
+  - All true, or every false line excused: the half is COMPLETE. Continue to STEP 6, and only
+    AFTER the digest send attempt, just before the DONE-MARKER, write today's date for this half in
+    deal-sourcing-half-state.json (keep every other value; set `montgomery` to the current YYYY-MM if
+    0d ran it). Never write the date before the send: a run that dies in between would make the
+    same-day re-run stop at STEP 0e and the digest would be lost.
+    EXCEPTION: when the browser pane was absent for the whole run, or Notion writes failed, do
+    NOT write the date, so the next run repeats this half.
+  - Otherwise the run is INCOMPLETE: do not write the date, and make the digest's first line
+    `INCOMPLETE RUN: <which clusters and steps were not done, and why>`.
+
 STEP 6 — EMAIL DIGEST
 Send TO ggoldberg@oxfordra.net ONLY — per the 2026-05-15 routing directive, re-ratified 2026-06-10: only the Daily Brief cc's egoldberg.
 Email send path (per ORA standing rule — COM is PRIMARY):
@@ -1679,7 +1740,7 @@ Body order:
          (reason). R1 must state the capacity-gate finding and the rows it rests on. R8
          must state the handoff count to ora-sourcing-construction-verify. A step with no
          receipt line is a defect in the run, not a quiet week.
-      7b SOURCE COVERAGE MATRIX — eleven clusters (one row per target-markets.json cluster) × F1 Yardi / F2 Crexi+LoopNet / F3 required
+      7b SOURCE COVERAGE MATRIX — one row per cluster in this run's half (then one line naming the other half's clusters and the date they last completed) × F1 Yardi / F2 Crexi+LoopNet / F3 required
          broker-direct: each cell `N listings` · `0 (verified loaded)` · `blocked` ·
          `JS shell — not read` · `not tried`. Compact table. R5b finds count in the F2
          cell, marked `+N R5b`; a cluster R5b did not reach this run is not a gap.
@@ -1691,7 +1752,7 @@ Body order:
       7d FILTERED BY DESIGN — not gaps, listed so they are visibly deliberate: Madison nil
          (possible but unlikely — ~15-18 industrial-for-sale addresses seen 2026-10-05 — and ONLY when
          Madison's F1, F2 and F3 matrix cells are all loaded; a Madison nil with any unread family
-         is a §7c gap, not by-design), Montgomery County MD skipped (not first Tuesday — STEP 0d),
+         is a §7c gap, not by-design), Montgomery County MD skipped (already scanned this month, or Maryland not in this half — STEP 0d),
          sub-scale exclusions (<10K SF or <$1M, single assets only — never a portfolio building,
          v2.12: address + SF + ask, one line each — the
          buy-box floor is unchanged; this list lets Gabriel override by hand), clear <12 ft
@@ -1709,7 +1770,7 @@ Body order:
       trail for the 56.9% broker-name gap this version exists to close — report the
       counts even when they are bad, and never round them up.
   (9) Link to the Deal Sourcing Log.
-If nothing new: send a brief "no new on-doctrine listings this week" note — a short,
+If nothing new: send a brief "no new on-doctrine listings in this half" note — a short,
 honest digest is the correct output of a quiet week.
 
 INTEGRITY RULES

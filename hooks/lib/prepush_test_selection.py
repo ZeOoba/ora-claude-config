@@ -142,9 +142,8 @@ GENERIC_BASENAMES = frozenset((
 #   * test-doctrine-integrity-probe.py -- excluded for COST (58s), not because it is
 #     unrelated: test_guard_liveness_real_no_orphans concatenates every live SKILL.md,
 #     and commit-provenance-guard's only invocation point is
-#     scheduled-tasks/ora-weekly-hygiene/SKILL.md, so dropping that line orphans a guard.
-#     Rule 7 currently selects it for that spec only because the test happens to mention
-#     "ora-weekly-hygiene" for an unrelated check (incidental, not a mapping). The CI
+#     scheduled-tasks/ora-automation-health-monitor/SKILL.md Step 0.58 (moved 2026-12-24
+#     from the retired ora-weekly-hygiene), so dropping that line orphans a guard. The CI
 #     full run is the backstop for that spec and for every other spec's guard wiring.
 #   * test_send_contract_suite.py -- it runs scheduled-tasks/_shared/test-*.ps1, not the
 #     specs, and names those files itself.
