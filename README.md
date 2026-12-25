@@ -314,7 +314,7 @@ For current file counts, run `git ls-files | cut -d/ -f1 | sort | uniq -c`.
 
 **Agents, deals and diligence:** `deal-flow-triage`, `deal-recon`, `dd-package-sweep`, `estoppel-reconciler`, `psa-redline-checker`, `underwriting-checker`, `broker-coverage-scout`, `mfg-investment-scout`.
 
-**Agents, leasing and operations:** `renewal-desk`, `lease-abstract-verifier`, `listing-channel-scout`, `listing-poster`, `listing-syndication-auditor`, `vacancy-listing-packager`, `noi-opportunity-scout`, `portfolio-anomaly-scout`, `tax-appeal-scout`, `insurance-declaration-checker`.
+**Agents, leasing and operations:** `renewal-desk`, `lease-abstract-verifier`, `cam-statement-checker`, `listing-channel-scout`, `listing-poster`, `listing-syndication-auditor`, `vacancy-listing-packager`, `noi-opportunity-scout`, `portfolio-anomaly-scout`, `tax-appeal-scout`, `insurance-declaration-checker`.
 
 **Agents, review and verification:** `adversarial-reviewer`, `security-auditor`, `site-qc-reviewer`, `comms-qc-reviewer`, `report-tie-out-checker`, `research-citation-verifier`, `repro-isolator`, `open-items-triage`.
 

@@ -9,7 +9,7 @@
 2. **superpowers:using-git-worktrees** for anything multi-file.
 3. Refactor — one concern, no speculative changes, no feature additions.
 4. Keep tests green; **superpowers:verification-before-completion**.
-5. **superpowers:requesting-code-review** (LOCAL).
+5. **superpowers:requesting-code-review** (LOCAL). On financial-decision, security-gate or shared-state-writer code, also dispatch the `adversarial-reviewer` agent with `model: opus` set explicitly (the done bar requires it).
 
 ## Honest guarantee
 Behavior preserved **within the captured suite + named invariants**. NOT guaranteed: performance, memory, timing, error text. State explicitly what changed and what did NOT, and the verification method.

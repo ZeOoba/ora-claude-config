@@ -13,7 +13,8 @@ Design notes (precision over recall, to avoid false positives):
   * The known-wrong historical value 1.75 co-occurring with DSCR/governor is always
     flagged UNLESS the line is an audit note ("corrected ...") that also states 1.25.
   * Exit 0 = clean; exit 1 = drift found; exit 2 = probe error (fail loud, not silent -- I5).
-    A missing required root (memory, CLAUDE.md, oxford-command-center/src) or a run that read
+    A missing required root (memory, CLAUDE.md, oxford-command-center/src and /server,
+    the ora-skills repo) or a run that read
     no governor constants file is a probe error (exit 2), never "OK" (2026-11-08 audit).
 
 Usage: python governor-drift-probe.py            # scan default roots
@@ -84,8 +85,8 @@ def build_targets():
     # hold retired/in-progress content, not live governor declarations -- excluded in iter_files()
     # the same way node_modules/dist/.git already are.
     # Read from committed refs (origin/main + local main), not the working tree -- see GitRefTree.
-    if os.path.isdir(ORA_SKILLS_REPO):
-        targets.append((ORA_SKILLS_REPO, GitRefTree((".md", ".json"))))
+    # Appended even when absent, so required_roots() reports the gap instead of skipping it.
+    targets.append((ORA_SKILLS_REPO, GitRefTree((".md", ".json"))))
     brain = os.path.join(HOME, "oxford-command-center")
     for sub in ("src", "server", "scripts", "data"):
         targets.append((os.path.join(brain, sub), (".ts", ".tsx", ".js", ".json", ".md")))
@@ -130,14 +131,16 @@ _PRUNE_PREFIX = ("_archive_", "_staging_")
 
 # REQUIRED roots (audit governor-probe-missing-root-fail-open, 2026-11-08). Every other root is
 # optional and skipped when absent (a fleet root on a machine without that fleet, etc.), but these
-# three hold the governor's doctrinal homes (standards.md / rules.md in memory, CLAUDE.md) and its
-# ONE code source (governor-constants.ts under oxford-command-center/src). Skipping one used to
+# hold the governor's doctrinal homes (standards.md / rules.md in memory, CLAUDE.md), its ONE code
+# source (governor-constants.ts under oxford-command-center/src), the server code that applies it,
+# and the ora-skills repo. Skipping one used to
 # end in "OK" over a tree the probe never read -- a clean verdict nothing supports. A missing
 # required root is now a probe ERROR (exit 2, the I5 fail-loud contract), as is a run that
 # scanned zero GOVERNOR_CODE_FILES (the deletion guard below only fires when the file exists).
 def required_roots():
     return (MEM, os.path.join(CLAUDE, "CLAUDE.md"),
-            os.path.join(HOME, "oxford-command-center", "src"))
+            os.path.join(HOME, "oxford-command-center", "src"),
+            os.path.join(HOME, "oxford-command-center", "server"), ORA_SKILLS_REPO)
 
 
 def _is_pruned_dir(name):
@@ -2566,7 +2569,7 @@ def main():
             return fh.read()
 
     targets = build_targets()
-    # Required = the required roots this run actually targets (all three under the default
+    # Required = the required roots this run actually targets (all of them under the default
     # build_targets(); a harness that narrows build_targets() narrows the requirement with it).
     _norm = lambda p: os.path.normcase(os.path.normpath(p))
     target_roots = {_norm(r) for r, _ in targets}
