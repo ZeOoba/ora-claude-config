@@ -26,7 +26,7 @@ Render the actionable items as an interactive elicitation form (visualize MCP: `
 
 **Stale-card cross-check (MANDATORY before rendering — a stale card presents a superseded deal decision as live):** for any card touching a deal, read the "Active deal pipeline" table in memory `projects.md` first. If the session's pending ask conflicts with newer deal state (price/structure/dates have moved), mark the card "⚠ possibly superseded — [newer fact]" or omit it and say why. Never present a stale deal decision as live. Skip sessions already in `answered.json` unless they have newer activity than their `decidedAt`.
 
-The scheduled twin of this command is `ora-open-sessions-board` (daily 17:00 ET) — same procedure, self-contained in its SKILL.md.
+The scheduled twin, `ora-open-sessions-board`, was retired 2026-12-24 (spec in `scheduled-tasks/_archive_2026-12-24_retired/`). This command is the only board. `answered.json` stays at the path above on purpose.
 - Summarize, don't dump: lead with NEEDS-ANSWER, then STALLED/INTERRUPTED. Cap at ~15 items; note "+N more" beyond that.
 - If Gabriel wants the unarchived-but-done list, re-run with `--all` — those NO-ACTION rows are archive candidates. Archiving must happen from the app sidebar or a supervised session (`archive_session` is approval-gated and unavailable under bypassPermissions).
 

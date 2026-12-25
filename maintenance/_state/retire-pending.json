@@ -66,6 +66,118 @@
       "reason": "It committed the memory folder to ora-claude-config and opened a PR, which OI-408 / PR #476 (2026-11-20) ruled out by making that folder local-only; ora-memory-private-backup (every 2h, private repo) is the live backup.",
       "lesson": "mcp-delete-guard.py refuses delete_scheduled_task in any session that began as a scheduled run and honours no override there, so a retirement ratified in such a session has to be handed to a normal supervised one.",
       "history": "memory/event_log.md 2026-12-12"
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-cc-acq-sync-weekly",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "absorbed by ora-cc-weekly-data-refresh Step 3. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-ar-feed-sweep",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "absorbed by ora-cc-weekly-data-refresh Step 2. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-sofr-direct-prefetch",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "redundant with ora-am-brief Block A's direct SOFR pull. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-routine-pause-resume-12-20",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "spent one-time resume; re-running it could re-enable tasks Gabriel left off. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-tenant-hubspot-reconciliation",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "covered by ora-renewal-hubspot-reconcile. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-hubspot-renewal-closeout-tasks",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "mostly covered by ora-renewal-hubspot-reconcile; deals closed by hand lose their reminder (accepted). RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-deal-command-board",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "covered by ora-deal-aging-sla, which now holds its next-action-date rule. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-open-sessions-board",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "the /open-sessions command does this on demand; answered.json stays in place for it. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-claude-setup-audit",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "the ora-setup-audit skill does this on demand. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-excess-usage-sweep",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "spent leftover usage on backlog work. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-pm-ledger",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "off since September; Gabriel ruled retire. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-monthly-portfolio-briefing",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "off since September; Gabriel ruled retire. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-lease-snapshot-refresh",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "duplicate of ora-cc-snapshot-refresh. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-recorded-sales-import-weekly",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "merged into ora-cc-weekly-data-refresh Step 4b. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-portfolio-delta-brief",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "merged into ora-rent-roll-snapshot Part 2. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
+    },
+    {
+      "fleet": "cc",
+      "id": "ora-vacancy-aging-report",
+      "ratified": "2026-12-24",
+      "completed": "2026-12-24",
+      "reason": "merged into ora-listing-syndication-audit Step 2B. RATIFIED by Gabriel in-turn 2026-12-24 (scheduled-task review)."
     }
   ]
 }

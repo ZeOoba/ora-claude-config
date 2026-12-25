@@ -129,7 +129,7 @@ def discover_live_store():
 # ora-cowork-heartbeat joined 2026-10-30: migrated LAMS -> CC (the dead-man producer must live
 # on the fleet that actually fires); the union check below still finds it on either fleet.
 EXPECTED_FLEET = {"ora-am-brief", "ora-health-guard",
-                  "ora-pm-ledger", "ora-deal-sourcing-scan", "ora-cowork-heartbeat"}
+                  "ora-deal-sourcing-scan", "ora-cowork-heartbeat"}  # ora-pm-ledger retired 2026-12-24
 live_path, live = discover_live_store()
 live_tasks = (live or {}).get("scheduledTasks", []) or []
 live_enabled = {t.get("id") for t in live_tasks if t.get("enabled")}

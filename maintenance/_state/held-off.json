@@ -19,23 +19,7 @@
     },
     {
       "fleet": "cc",
-      "id": "ora-sofr-direct-prefetch",
-      "reason": "Held off deliberately: redundant with ora-am-brief Block A's direct SOFR pull (2026-09-22 ruling); retirement candidate, not yet ratified.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-10-30",
-      "reviewBy": "2026-12-31"
-    },
-    {
-      "fleet": "cc",
       "id": "ora-acquisition-underwriting-eval-harness",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-ar-feed-sweep",
       "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
       "ruledBy": "Gabriel",
       "ruledOn": "2026-11-05",
@@ -59,38 +43,6 @@
     },
     {
       "fleet": "cc",
-      "id": "ora-claude-setup-audit",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-deal-aging-sla",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-deal-command-board",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-excess-usage-sweep",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
       "id": "ora-forward-calendar-digest",
       "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
       "ruledBy": "Gabriel",
@@ -99,55 +51,7 @@
     },
     {
       "fleet": "cc",
-      "id": "ora-hubspot-renewal-closeout-tasks",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
       "id": "ora-incentive-registry-refresh",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-lease-snapshot-refresh",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-monthly-portfolio-briefing",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-noi-opportunity-digest",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-open-sessions-board",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-pm-ledger",
       "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
       "ruledBy": "Gabriel",
       "ruledOn": "2026-11-05",
@@ -164,30 +68,6 @@
     {
       "fleet": "cc",
       "id": "ora-recovery-structure-audit-annual",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-renewal-hubspot-reconcile",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-tenant-hubspot-reconciliation",
-      "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
-      "ruledBy": "Gabriel",
-      "ruledOn": "2026-11-05",
-      "reviewBy": "2026-12-01"
-    },
-    {
-      "fleet": "cc",
-      "id": "ora-vacancy-aging-report",
       "reason": "Off since the stalled 2026-09-28 resume; deferred by Gabriel 2026-10-30 and re-confirmed 2026-11-05 (keep off, review 12-01). At review: re-enable through register-scheduled-task, or retire.",
       "ruledBy": "Gabriel",
       "ruledOn": "2026-11-05",

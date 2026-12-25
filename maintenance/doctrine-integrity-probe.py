@@ -73,11 +73,11 @@ Checks:
      Code-surface scope only (no OneDrive LAMS fleet I/O); an unreadable source
      downgrades an unresolved guard to a soft WARN, never a false orphan  [WARN only;
      no guard list in either home = hard MISSING, fail closed]
- 14. Stage-exclusion four-site sync: the five ratified terminal Stage values
-     must be present at all four sites that carry the list --
-     ora-deal-command-board STEP 1, ora-deal-aging-sla STEP 1,
-     ora-health-guard 4d (all exclusion) and ora-weekly-hygiene   [WARN only]
-     check C (the inclusion complement). Value-PRESENCE, not byte-identity:
+ 14. Stage-exclusion sync: the five ratified terminal Stage values must be
+     present at every live site that carries the list -- ora-deal-aging-sla
+     STEP 1 and ora-health-guard 4d (the other two sites,
+     ora-deal-command-board and ora-weekly-hygiene, were retired   [WARN only]
+     2026-12-24). Value-PRESENCE, not byte-identity:
      the sites legitimately differ in syntax, so a byte compare would fail
      against correct files. Origin: 4d was found carrying three of the five
      on 2026-08-03, enforced until then only by prose in the four files.
@@ -1469,7 +1469,7 @@ def collect_identity_emitters():
     return out
 
 
-# --- Check 14 (2026-08-12): four-site stage-exclusion list sync. -----------
+# --- Check 14 (2026-08-12): stage-exclusion list sync (four sites then, two now).
 # The five terminal Stage values were ratified 2026-07-27 and extended to
 # ora-health-guard block 4d on 2026-08-03, when 4d was found carrying only
 # THREE of the five. The "all four sites stay identical" rule is stated only in
@@ -1491,10 +1491,10 @@ STAGE_TERMINAL_VALUES = (
     "Killed — Note/Short-Sale in Discussion",
 )
 STAGE_EXCLUSION_SITES = (
-    ("ora-deal-command-board", "STEP 1"),
+    # ora-deal-command-board STEP 1 and ora-weekly-hygiene check C (the inclusion form)
+    # left this list when those tasks were retired 2026-12-24.
     ("ora-deal-aging-sla", "STEP 1"),
     ("ora-health-guard", "block 4d"),
-    ("ora-weekly-hygiene", "check C (inclusion complement)"),
 )
 
 
@@ -2545,32 +2545,29 @@ def main():
                           "(%s across %d live emitter(s))"
                           % (canon, len(emitters)))
 
-    # --- 14. four-site stage-exclusion list sync (2026-08-12). Live-mode only:
-    # it reads the four scheduled-task SKILL.mds, which do not exist beside a
+    # --- 14. stage-exclusion list sync (2026-08-12). Live-mode only:
+    # it reads the scheduled-task SKILL.mds, which do not exist beside a
     # single fixture path. WARN-only, fail-open. ---
     if live_mode:
         sites = collect_stage_exclusion_sites()
         if len(sites) < len(STAGE_EXCLUSION_SITES):
             seen = set(lbl for lbl, _ in sites)
             absent = [n for n, _ in STAGE_EXCLUSION_SITES if n not in seen]
-            warn("Stage-exclusion four-site sweep: only %d of %d SKILL.md "
+            warn("Stage-exclusion sweep: only %d of %d SKILL.md "
                  "readable (absent: %s) -- sweep PARTIAL, not asserted. A "
                  "silent pass on an unread site is the inferred-null failure."
                  % (len(sites), len(STAGE_EXCLUSION_SITES), ", ".join(absent)))
         if sites:
             drift = check_stage_exclusion_sync(sites)
             if drift:
-                warn("Stage-exclusion list DRIFT -- %d of the four ratified "
-                     "sites disagree: %s. The failure directions are opposite "
-                     "and both silent: a missing value in the three exclusion "
-                     "sites leaks a retired deal onto a live board, while in "
-                     "ora-weekly-hygiene's inclusion form it means retired "
-                     "artifacts are never flagged for archival. Match on the "
-                     "em-dash -- a hyphen fails the comparison. Fix all four "
-                     "in ONE session (each SKILL.md carries the rule)."
-                     % (len(drift), ascii_safe(" | ".join(drift))))
+                warn("Stage-exclusion list DRIFT -- %d of the %d sites lack a "
+                     "ratified value: %s. A missing value silently leaks a "
+                     "retired deal onto a live board. Match on the em-dash "
+                     "-- a hyphen fails the comparison. Fix every site in "
+                     "ONE session (each SKILL.md carries the rule)."
+                     % (len(drift), len(STAGE_EXCLUSION_SITES), ascii_safe(" | ".join(drift))))
             else:
-                print("Stage-exclusion four-site sync: clean (%d values across "
+                print("Stage-exclusion sync: clean (%d values across "
                       "%d site(s))"
                       % (len(STAGE_TERMINAL_VALUES), len(sites)))
 

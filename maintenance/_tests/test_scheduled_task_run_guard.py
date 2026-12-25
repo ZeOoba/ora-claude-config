@@ -132,24 +132,23 @@ CLAIM_ONLY_FLAGS = {"--ttl-min": 1, "--force": 0, "--slot-times": 1, "--schedule
 # retrofitted en masse"), ranked there by the consequence of a duplicate.
 UNGUARDED_BACKLOG = {
     "ora-aaos-expire-leases", "ora-aaos-publish-contracts", "ora-appsec-sweep",
-    "ora-ar-feed-sweep", "ora-calibration-snapshot",
+    "ora-calibration-snapshot",
     "ora-cc-snapshot-refresh", "ora-checkout-merge-forward",
-    "ora-command-center-mirror-drift-check", "ora-deal-command-board",
+    "ora-command-center-mirror-drift-check",
     "ora-deal-sourcing-scan", "ora-doctrine-integrity-guard",
     "ora-financial-code-integrity-sweep",
-    "ora-lease-snapshot-refresh", "ora-master-workbook-ingest",
-    "ora-model-release-watch", "ora-pm-daily-crons", "ora-pm-ledger",
+    "ora-master-workbook-ingest",
+    "ora-model-release-watch", "ora-pm-daily-crons",
     # ora-pm-monthly-billing left this list 2026-11-05: Step 0 month claim (ratchet).
     "ora-routine-pause-resume-2026-09-11",
-    "ora-site-exposure-probe", "ora-sofr-direct-prefetch",
-    "ora-task-integrity-guard", "ora-weekly-hygiene",
+    "ora-site-exposure-probe",
+    "ora-task-integrity-guard",
     # Added 2026-09-10 after review: all four were wrongly cleared by the
     # literal-identifier-only detector, and all four write outside this machine.
     "ora-psa-drift-watch",                       # appends a DISPUTED banner to live
                                                  # Notion pipeline rows; posts a run report
     "ora-acquisition-underwriting-eval-harness", # "Post to Notion" on doctrine change
     "ora-cc-schematic-refresh",                  # republishes a live Claude Artifact
-    "ora-claude-setup-audit",                    # publishes an Automation Audit rev-band
     # Tracked on main but NOT in the live CC registry, and its SKILL.md is staged
     # for deletion in the shared checkout (` D` in git status) -- a retirement in
     # progress, per the CC order "delete_scheduled_task first, archive second". Not
@@ -167,7 +166,6 @@ UNGUARDED_BACKLOG = {
     # inventory and UNTRACKED until that PR, so this suite passed at every commit and
     # failed only in the live working tree. Each has a real side effect and no run guard;
     # adopt the guard per task (README-DOUBLE-FIRE-GUARD.md) and remove the entry then.
-    "ora-hubspot-renewal-closeout-tasks",        # creates HubSpot tasks (manage_crm_objects)
     "ora-incentive-registry-refresh",            # emails a summary
     "ora-jackson-boe-prep-reminder",             # one-time reminder email
     "ora-loopnet-listings-sync",                 # git push
@@ -204,7 +202,6 @@ UNGUARDED_BACKLOG = {
     # idempotency guard. No block-sentinel claim yet: adopt it per task and remove the entry.
     "ora-annual-budget-kickoff",                 # emails the FY budget draft; Notion Ops Hub page
     "ora-year-end-review",                       # emails the year-in-review; Notion Ops Hub page
-    "ora-cc-acq-sync-weekly",                    # emails ggoldberg only on a failed sync
     # Added 2026-12-23 (dirty-tree triage, Gabriel in-turn). One-time 2026-12-31 14:20 ET.
     # NOT harmless: its script permanently deletes leftover hook-test folders older than
     # 7 days from %LOCALAPPDATA%\Temp, which no SIDE_EFFECTS pattern matches. No run guard: a
@@ -229,6 +226,30 @@ NO_SIDE_EFFECT_REVIEWED = {
 # Listing one is a claim that someone READ it and confirmed the claim precedes every
 # side effect. A NEW guarded task whose ordering is unverifiable FAILS until read.
 ORDERING_VERIFIED_BY_HAND = {
+    # Read by hand 2026-12-24, after the change brief (retired ora-portfolio-delta-brief) became
+    # Part 2. Part 1's one connector write, the failure page (step 7), follows its own
+    # `failure-page` claim. Part 2 builds the body locally (B1-B3), claims in B4
+    # (`change-brief-email` or `change-brief-notice`), and only then sends the one email (B5) and
+    # creates its failure page (B6). Steps 2-5 and B1-B3 run before the claims on purpose, so a
+    # same-day re-run still refreshes the feed. The event-log appends are not deduped.
+    "ora-rent-roll-snapshot": "step 7 claim precedes its failure page; B4 claim precedes the only send (B5) and page (B6); steps 2-5 and B1-B3 are local",
+    # Read by hand 2026-12-07 (guard added the same day). :15 only defines SEND. The sole
+    # claim is Step 0.2 at :26; before it the run only computes the date and run id. Every
+    # action follows: data-surface claim :29, imports :34/:38, acq sync :43, server restart
+    # :56, the one email :64, complete/fail :72-73.
+    "ora-cc-weekly-data-refresh": "claim@26 (Step 0.2) precedes imports@34,38, sync@43, restart@56, email@64; :15 is a definition",
+    # Read by hand 2026-12-07. The guard existed from the first fire but was spelled
+    # `<python> <sentinel> claim`, which CLAIM_LINE cannot see; the path is now literal. The
+    # sole claim is step 2 at :21. Step 1 only computes the date and run id. The filer script
+    # (:24), the email (:28, FAILED variant :30) and the event-log append (:33) all follow.
+    "ora-executed-agreements-filer": "claim@21 (step 2) precedes filer@24, email@28,30, event-log@33",
+    # Read by hand 2026-12-07. One claim per email kind (<block> = email-report or
+    # email-failed) at :30, immediately before the only send at :32. Before it, step 2 is a
+    # read-only due check, step 3 only READS Notion, and step 4 writes a new versioned report
+    # file (no overwrite), so nothing leaves the machine by mail or connector. The event-log
+    # append (:37) follows. The claim guards the email, not the report file; --check-due
+    # (:19) is what stops a second report in the month.
+    "ora-lease-terms-reconciliation": "claim@30 precedes the only send@32; steps 2-4 read Notion and write a report file",
     # Read by hand 2026-12-01 (new task, guard added before its first fire; Gabriel in-turn
     # "Schedule the dormant agents next"). :13 is a HARD RULES prose line naming the send
     # script, not an action. The sole claim is the STEP 0 line at :17, the run's first
@@ -293,6 +314,10 @@ ORDERING_VERIFIED_BY_HAND = {
     # silently. Side effects all follow: Deal Sourcing Log creates :96, COM send :125,
     # Ops Hub failure log :127. Off UNGUARDED_BACKLOG in the same change (ratchet).
     "ora-entry-market-scan": "claim@33 precedes Notion creates@96, send@125, Ops Hub@127",
+    # Read by hand 2026-12-24 (new task): the sole claim is the unfenced step 2 line at
+    # :18. Step 1 only computes the date. The work file (step 3), report (step 6), the one
+    # COM send (step 7, from :36) and its exit 7 draft all follow.
+    "ora-signature-watch": "claim@18 precedes work file, report, send@36 and exit 7 draft",
     # Read by hand 2026-09-23 (new task, guard added before its first live fire): the
     # sole claim is the unfenced GUARD 1 line at :12. GUARD 0 (:8) only reads the scan's
     # done-marker file and ends silently -- no write, no send. Side effects all follow:
@@ -308,8 +333,6 @@ ORDERING_VERIFIED_BY_HAND = {
     # fenced or on a STEP_LINE. The STEP 4 Outlook COM draft (CreateItem/.Save()
     # at :227-232) is no SIDE_EFFECTS kind at all. Every one follows the claim.
     "ora-broker-touch-cadence": "claim@23 precedes email@80,277 and COM draft@227",
-    "ora-monthly-portfolio-briefing": "claim@17 precedes sends@40,59",
-    "ora-open-sessions-board": "claim@13 precedes send@65",
     # :8 is a RESTORATION NOTE naming send-via-outlook.ps1 in prose, not a step.
     # Real sends are :195 and :233, both after claim@15.
     "ora-passed-deal-tracker": "claim@15 precedes real sends@195,233 (:8 is prose)",
@@ -318,20 +341,6 @@ ORDERING_VERIFIED_BY_HAND = {
     # Real claim is @18; real send is @69, both unfenced/unmarked so the regex can't
     # see them either, same shape as ora-deal-aging-sla/ora-passed-deal-tracker above.
     "ora-forward-calendar-digest": "claim@18 precedes send@69 (:3 is frontmatter prose)",
-    # Computed via claim_lines()/first_side_effect(lines) (any-mode), 2026-09-18: claim
-    # is the sole fenced block at :13. The email side effect is STEP 5's unfenced prose
-    # paragraph at :62 ("Send ONE summary email via ... send-via-outlook.ps1 ..."), which
-    # matches neither a fence nor STEP_LINE -- same unfenced-prose shape as
-    # ora-deal-aging-sla/ora-passed-deal-tracker above.
-    "ora-excess-usage-sweep": "claim@13 precedes send@62",
-    # Computed the same way, 2026-09-18: claim is the sole fenced block at :13. The
-    # email side effect is STEP 6's unfenced prose sentence at :70 ("TO
-    # `ggoldberg@oxfordra.net` ONLY ... via the sole send path `...send-via-outlook.ps1`.
-    # On non-zero exit: retry once; ..."). The STEP 1c fail-loud-gate send (an earlier,
-    # conditional path) is prose too ("send the email anyway with subject ...") and does
-    # not literally match the SIDE_EFFECTS email regex (no "send-via-outlook" substring
-    # on that line), so :70 is genuinely the first regex-matchable occurrence either way.
-    "ora-vacancy-aging-report": "claim@13 precedes send@70",
 }
 
 # Guarded entrypoints whose guard does NOT yet satisfy a check below. Each entry

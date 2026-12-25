@@ -18,7 +18,7 @@ fact against live state first — this doc is as-of 2026-06-11. Full sprint cont
 >    fail-closed and now also checks credential patterns (`hooks/lib/secret_patterns.py`).
 >    The `.git/hooks/pre-push` shim runs three gates in order (doctrine gate, hook-tests
 >    gate, then this scan); see README §4a.
-> For current counts and layout, prefer `README.md` §3 and `docs/system-inventory.md`
+> For current counts and layout, prefer `README.md` §3 and `maintenance/fleet-status.py --summary`
 > (check its "Generated" stamp first).
 
 ## B0. Decisions already made (Gabriel, 2026-06-11)

@@ -1,5 +1,8 @@
 # Claude Code / Cowork System Inventory
 
+> **FROZEN.** The task that refreshed this file, `ora-weekly-hygiene`, was retired 2026-12-24.
+> Everything below is history from 2026-11-08; do not read it as current.
+
 > **Generated 2026-11-08 20:36 ET** — `ora-weekly-hygiene` Block H, scheduled run (Sunday
 > 2026-11-08, on-cadence; prior fire 2026-11-02 was itself a catch-up fire after a 7-week gap).
 > **Treat this file as STALE once its stamp is more than 8 days old**; re-run
