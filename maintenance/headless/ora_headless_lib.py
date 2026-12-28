@@ -180,8 +180,8 @@ def render_body(result):
 
 
 # The script retries once by itself. An Outlook call that cannot be interrupted holds one attempt for about
-# 137 s (Stop-Job waits), so two attempts plus the delay take about 280 s, after a cold start of up to 133 s.
-SEND_TIMEOUT_SECONDS = 450
+# 137 s (Stop-Job waits), so two attempts plus the delay take about 280 s, after a cold start wait of up to 240 s.
+SEND_TIMEOUT_SECONDS = 720
 
 
 def page(result, findings_paths=None, send_script=None, desktop_alert=None):

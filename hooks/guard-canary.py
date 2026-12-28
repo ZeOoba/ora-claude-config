@@ -1318,7 +1318,7 @@ def send_alert(failures, settings_path, retry_delay, test_sender=False, kind="FA
     try:
         for attempt in (1, 2):
             try:
-                p = subprocess.run(argv, capture_output=True, timeout=180)
+                p = subprocess.run(argv, capture_output=True, timeout=720)
             except Exception as e:  # noqa: BLE001
                 return False, "alert not sent: sender could not run (%s)" % e
             if p.returncode == 0:
