@@ -40,6 +40,7 @@ param(
     [string]  $LedgerPathOverride,
     [string[]]$StoreRootsOverride,
     [string]  $CcRepoOverride,
+    [string]  $IdCollisionAckPathOverride,
     # Compute and report every decision, WRITE NOTHING (no canonical, no mirrors, no ledger).
     # maintenance/dry-run-task-integrity-guard.ps1 calls the real engine; without this it was
     # a "dry run" that mutated the live ledger and mirrors.
@@ -200,10 +201,14 @@ try {
     # / ora-appsec-sweep/suppressions.md: added deliberately with a dated reason, never to quiet a
     # noisy run. Fail-open: an absent or unparseable ack file suppresses nothing.
     $idCollisionAckPath = 'C:\Users\Owner\.claude\maintenance\_shared\id-collision-acknowledged.json'
+    if ($IdCollisionAckPathOverride) { $idCollisionAckPath = $IdCollisionAckPathOverride }
     $idCollisionAcks = @()
     try {
         if (Test-Path -LiteralPath $idCollisionAckPath) {
-            $idCollisionAcks = @(Get-Content -LiteralPath $idCollisionAckPath -Raw | ConvertFrom-Json)
+            # Assign first, THEN wrap: PowerShell 5.1 emits a JSON array as ONE pipeline object,
+            # so @(... | ConvertFrom-Json) is a 1-element array and no ack in a 2+ file matches.
+            $parsedAcks      = Get-Content -LiteralPath $idCollisionAckPath -Raw | ConvertFrom-Json
+            $idCollisionAcks = @($parsedAcks)
         }
     } catch { $idCollisionAcks = @() }
 
