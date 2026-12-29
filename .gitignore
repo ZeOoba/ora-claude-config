@@ -157,6 +157,7 @@ obsidian-fleet-mirror/session-state.d/
 !/scheduled-tasks/_shared/send-contract-harness.ps1
 !/scheduled-tasks/_shared/test-send-contract-legacy.ps1
 !/scheduled-tasks/_shared/test-send-contract-keyed.ps1
+!/scheduled-tasks/_shared/test-send-outlook-ready.ps1
 # (2026-12-22) Runner both ora-native-* monthly audits depend on. Same per-file rule, no glob.
 !/scheduled-tasks/_shared/run-native-audit.ps1
 # (2026-11-12) Snapshot guard shared by ora-cc-snapshot-refresh and ora-lease-snapshot-refresh

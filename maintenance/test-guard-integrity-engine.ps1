@@ -40,6 +40,9 @@ function Check($label, $cond) {
 $guard = Join-Path $PSScriptRoot '..\scheduled-tasks\ora-task-integrity-guard\guard.ps1'
 if (-not (Test-Path -LiteralPath $guard)) { Write-Output "FAIL  cannot locate guard.ps1 at $guard"; exit 1 }
 
+# Never read the live ack file: calls without their own fixture ack get a path that does not exist.
+$NO_ACK = Join-Path $env:TEMP ('no-such-ack-' + [Guid]::NewGuid().ToString('N') + '.json')
+
 $NEW_CONTENT = "# SKILL v2 -- the 2026-08-05 rewrite that must survive`nlocal-first beacon`n"
 $OLD_CONTENT = "# SKILL v1 -- superseded 2026-08-03 text`n"
 
@@ -72,9 +75,11 @@ function New-Fixture {
 }
 
 function Invoke-Guard($fx) {
+    $ack = if ($fx.Ack) { $fx.Ack } else { $NO_ACK }
     return & $guard -GovOverride $fx.Gov -LocalOverride $fx.Local `
                     -LedgerPathOverride $fx.Ledger -StoreRootsOverride @($fx.Store) `
-                    -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo')
+                    -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo') `
+                    -IdCollisionAckPathOverride $ack
 }
 
 function New-TempRoot {
@@ -185,7 +190,7 @@ $root = New-TempRoot
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'empty-store') | Out-Null
 $o = & $guard -GovOverride (Join-Path $root 'g') -LocalOverride (Join-Path $root 'l') `
               -LedgerPathOverride (Join-Path $root 'led.json') `
-              -StoreRootsOverride @((Join-Path $root 'empty-store')) `
+              -StoreRootsOverride @((Join-Path $root 'empty-store')) -IdCollisionAckPathOverride $NO_ACK `
               -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo')
 $code = $LASTEXITCODE
 Check "checked==0 still reported as an engine error" ($o -match 'checked==0')
@@ -244,7 +249,7 @@ New-Item -ItemType Directory -Force -Path $storeDir | Out-Null
 $fxg = [PSCustomObject]@{ Gov = $govD; Local = $locD; Store = (Join-Path $root 'store'); Ledger = (Join-Path $root 'l.json') }
 function Invoke-GuardRepo($fx, $repoPath) {
     return & $guard -GovOverride $fx.Gov -LocalOverride $fx.Local -LedgerPathOverride $fx.Ledger `
-                    -StoreRootsOverride @($fx.Store) -CcRepoOverride $repoPath
+                    -StoreRootsOverride @($fx.Store) -CcRepoOverride $repoPath -IdCollisionAckPathOverride $NO_ACK
 }
 Invoke-GuardRepo $fxg $repo | Out-Null                      # adopt + create absent mirrors
 Remove-Item -LiteralPath $canonFile -Force
@@ -356,7 +361,7 @@ Set-Content -LiteralPath $fx.CanonFile -Value $NEW_CONTENT -NoNewline
 $govBefore = Get-Content -LiteralPath "$($fx.Gov)\t1\SKILL.md" -Raw
 Remove-Item -LiteralPath $fx.Ledger -Force
 $out = & $guard -GovOverride $fx.Gov -LocalOverride $fx.Local -LedgerPathOverride $fx.Ledger `
-                -StoreRootsOverride @($fx.Store) -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo') `
+                -StoreRootsOverride @($fx.Store) -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo') -IdCollisionAckPathOverride $NO_ACK `
                 -ReportOnly | ConvertFrom-Json
 Check "ReportOnly is flagged in the output"    ($out.report_only -eq $true)
 Check "ReportOnly wrote NO ledger"             (-not (Test-Path -LiteralPath $fx.Ledger))
@@ -364,7 +369,7 @@ Check "ReportOnly did not touch the mirrors"   ((Get-Content -LiteralPath "$($fx
 
 Remove-Item -LiteralPath $fx.CanonFile -Force
 $out = & $guard -GovOverride $fx.Gov -LocalOverride $fx.Local -LedgerPathOverride $fx.Ledger `
-                -StoreRootsOverride @($fx.Store) -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo') `
+                -StoreRootsOverride @($fx.Store) -CcRepoOverride (Join-Path $env:TEMP 'no-such-repo') -IdCollisionAckPathOverride $NO_ACK `
                 -ReportOnly | ConvertFrom-Json
 Check "ReportOnly reports a WOULD-restore"     ((@($out.restored) -match 'WOULD restore').Count -gt 0)
 Check "ReportOnly did NOT recreate canonical"  (-not (Test-Path -LiteralPath $fx.CanonFile))
@@ -420,6 +425,60 @@ $out = Invoke-Guard $fx2 | ConvertFrom-Json
 Check "14c an enabled LAMS entry beats a disabled CC one" ((Get-Content -LiteralPath "$($fx2.Local)\t1\SKILL.md" -Raw) -eq $OLD_CONTENT)
 Check "14c collision still reported"                  (@($out.id_collisions).Count -eq 1)
 Remove-Item -Recurse -Force $root, $root2
+
+# ===========================================================================
+# 15. Dated acks with TWO OR MORE entries. Windows PowerShell 5.1 emits a JSON array from
+#     ConvertFrom-Json as ONE pipeline object, so wrapping the pipeline in @() gave a 1-element
+#     array holding the whole file: task_id/paths were member-enumerated across every entry and
+#     no acknowledged collision was ever suppressed. A 1-entry file hid the fault.
+# ===========================================================================
+function Set-AckFixture($fx, [string]$Root, [object[]]$Entries) {
+    $path = Join-Path $Root 'ack.json'
+    ConvertTo-Json -InputObject @($Entries) -Depth 5 | Set-Content -LiteralPath $path
+    $fx | Add-Member -NotePropertyName Ack -NotePropertyValue $path -Force
+}
+$OTHER_ACK = @{ task_id = 'other'; paths = @('C:\nowhere\a\SKILL.md', 'C:\nowhere\b\SKILL.md') }
+
+$root = New-TempRoot
+$fx = New-CollisionFixture $root $true $false
+$t1Ack = @{ task_id = 't1'; paths = @($fx.CcCanon, $fx.LamsCanon) }
+Set-AckFixture $fx $root @($OTHER_ACK, $t1Ack)
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "15a 2-entry ack file suppresses the acknowledged collision" (@($out.id_collisions).Count -eq 0)
+Check "15a suppressed collision is still reported"                 (@($out.id_collisions_suppressed).Count -eq 1)
+
+# Entry order must not matter.
+Set-AckFixture $fx $root @($t1Ack, $OTHER_ACK)
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "15b matching entry listed first also suppresses" `
+    (@($out.id_collisions).Count -eq 0 -and @($out.id_collisions_suppressed).Count -eq 1)
+
+# A single-entry file (the shape that always worked) must keep working.
+Set-AckFixture $fx $root @($t1Ack)
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "15c 1-entry ack file still suppresses" `
+    (@($out.id_collisions).Count -eq 0 -and @($out.id_collisions_suppressed).Count -eq 1)
+
+# The fix must not over-suppress: the ack stays pinned to (id, path pair).
+Set-AckFixture $fx $root @($OTHER_ACK, @{ task_id = 't1'; paths = @($fx.CcCanon, 'C:\nowhere\c\SKILL.md') })
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "15d right id, different path pair stays live" `
+    (@($out.id_collisions).Count -eq 1 -and @($out.id_collisions_suppressed).Count -eq 0)
+
+# Id from one entry and paths from another must never combine into a match.
+Set-AckFixture $fx $root @(@{ task_id = 't1'; paths = $OTHER_ACK.paths }, @{ task_id = 'other'; paths = $t1Ack.paths })
+$out = Invoke-Guard $fx | ConvertFrom-Json
+Check "15e id and paths from different entries do not combine" `
+    (@($out.id_collisions).Count -eq 1 -and @($out.id_collisions_suppressed).Count -eq 0)
+
+# Fail-open: an empty or unparseable ack file suppresses nothing.
+foreach ($bad in @('[]', '{ not json', '')) {
+    Set-Content -LiteralPath $fx.Ack -Value $bad
+    $out = Invoke-Guard $fx | ConvertFrom-Json
+    Check "15f ack file [$bad] suppresses nothing" `
+        (@($out.id_collisions).Count -eq 1 -and @($out.id_collisions_suppressed).Count -eq 0)
+}
+Remove-Item -Recurse -Force $root
 
 # ===========================================================================
 if ($script:failures.Count -eq 0) {

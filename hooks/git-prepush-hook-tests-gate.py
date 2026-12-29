@@ -364,6 +364,7 @@ NOT_RUN = {
     "maintenance/test-wake-cause-lib.ps1": _PS_MAINT,
     "scheduled-tasks/_shared/test-send-contract-keyed.ps1": _PS_SEND,
     "scheduled-tasks/_shared/test-send-contract-legacy.ps1": _PS_SEND,
+    "scheduled-tasks/_shared/test-send-outlook-ready.ps1": _PS_SEND,
     "scheduled-tasks/_shared/test-send-via-outlook.ps1": _PS_SEND,
     "skills/county-parcel-screen/workflows/test-pipeline-match.mjs": _NO_NODE,
     "workflows/_tests/cc-eval-plan-premortem.args.test.mjs": _NO_NODE,

@@ -140,7 +140,7 @@
       1 = usage error. Never retried.
       2 = Outlook COM failure BEFORE Send() was invoked, or Send() rejected by the callee with
           RPC_E_CALL_REJECTED (0x80010001, nothing was sent). Retry-safe.
-      3 = Outlook stuck on a startup/profile wizard (preflight-detected, no COM attempted). Never retried.
+      3 = Outlook on a startup/profile wizard, or not responding (preflight-detected, no COM attempted). Never retried.
           In contract mode this applies only to a run that could still send: the read-only dedup
           lookup runs first, so a duplicate (key already sent -> DEDUP-SKIP exit 0), a key whose
           state is unknown (exit 6) and an unreadable send-log (exit 6) are decided without
@@ -869,16 +869,26 @@ if ($ContractMode -and -not $ForceResend -and -not ($WhatIf -and -not $Simulatin
     $EarlyDedup = Get-DedupState -Path $LogPath -Key $DedupKey
 }
 $EarlyResolved = [bool]($EarlyDedup -and $EarlyDedup.State -ne 'PROCEED')
+# A process that is only not responding (e.g. still starting: 2026-12-28, about 3.5 min) is not a wizard;
+# say which, so nobody is sent to dismiss a dialog that is not there.
+function Get-OutlookBlockMessage {
+    param($Proc)
+    if ($Proc.MainWindowTitle -match 'Welcome to Microsoft Outlook|Choose Profile|New Profile|Profile') {
+        return "Outlook stuck on startup wizard (PID=$($Proc.Id), title='$($Proc.MainWindowTitle)') - human must dismiss"
+    }
+    if (-not $Proc.Responding) {
+        return "Outlook not responding (PID=$($Proc.Id), title='$($Proc.MainWindowTitle)') - it may still be starting; human must check"
+    }
+    return $null
+}
 $existingOutlook = if ($SkipPreflight) { $null } else { Get-Process OUTLOOK -ErrorAction SilentlyContinue }
 $stuckMsg = $null
 if ($ForcePreflightStuck) {
     $stuckMsg = "Outlook stuck on startup wizard (PID=0, title='simulated by ORA_SEND_FORCE_PREFLIGHT_STUCK') - human must dismiss"
 } elseif ($existingOutlook) {
     foreach ($proc in $existingOutlook) {
-        if ((-not $proc.Responding) -or ($proc.MainWindowTitle -match 'Welcome to Microsoft Outlook|Choose Profile|New Profile|Profile')) {
-            $stuckMsg = "Outlook stuck on startup wizard (PID=$($proc.Id), title='$($proc.MainWindowTitle)') - human must dismiss"
-            break
-        }
+        $stuckMsg = Get-OutlookBlockMessage -Proc $proc
+        if ($stuckMsg) { break }
     }
 }
 if ($stuckMsg -and -not $EarlyResolved) {
@@ -1189,14 +1199,14 @@ function Invoke-OutlookSend {
 # the 15s-bounded send. No effect when Outlook is already running.
 function Ensure-OutlookReady {
     if (Get-Process OUTLOOK -ErrorAction SilentlyContinue) { return }
-    Write-Log "WARN" "OUTLOOK-COLDSTART: no OUTLOOK process; launching and waiting up to 120s for COM"
+    Write-Log "WARN" "OUTLOOK-COLDSTART: no OUTLOOK process; launching and waiting up to 240s for COM"
     try {
         $exe = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE' -ErrorAction Stop).'(default)'
         Start-Process -FilePath $exe
     } catch {
         try { Start-Process -FilePath 'outlook.exe' } catch { Write-Log "WARN" "OUTLOOK-COLDSTART: could not launch Outlook ($($_.Exception.Message))" }
     }
-    $deadline = (Get-Date).AddSeconds(120)
+    $deadline = (Get-Date).AddSeconds(240)
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 3
         $p = Get-Process OUTLOOK -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1209,7 +1219,7 @@ function Ensure-OutlookReady {
             } else { Stop-Job $j; Remove-Job $j -Force }
         }
     }
-    Write-Log "WARN" "OUTLOOK-COLDSTART: COM not ready after 120s; attempting send anyway"
+    Write-Log "WARN" "OUTLOOK-COLDSTART: COM not ready after 240s; attempting send anyway"
 }
 
 # --- R-05 legacy quarantine. A caller WITHOUT a dedup key may still carry the old "retry once

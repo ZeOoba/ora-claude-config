@@ -107,7 +107,7 @@ class Paging(unittest.TestCase):
 
     def test_a_killed_send_is_never_relaunched(self):
         """The kill may land inside Send(), so a second launch could send twice."""
-        calls, how, text = self._page_with(subprocess.TimeoutExpired("powershell.exe", 450))
+        calls, how, text = self._page_with(subprocess.TimeoutExpired("powershell.exe", 720))
         self.assertEqual((len(calls), how), (1, "desktop-file"))
         self.assertIn("may or may not have gone out", text)
 
@@ -117,10 +117,10 @@ class Paging(unittest.TestCase):
         self.assertIn("rc=7", text)
 
     def test_timeout_covers_both_attempts_of_the_script(self):
-        """Cold start 133 s + two blocked attempts of 137 s + 5 s delay (measured 2026-12-18)."""
+        """Cold start wait 240 s + 120 s for a blocked last probe + two blocked attempts of 137 s + 5 s delay (measured 2026-12-18)."""
         calls, how, _ = self._page_with(0)
         self.assertEqual(how, "email")
-        self.assertGreaterEqual(calls[0]["timeout"], 133 + 2 * 137 + 5)
+        self.assertGreaterEqual(calls[0]["timeout"], 240 + 120 + 2 * 137 + 5)
 
     def test_routing_is_ggoldberg_only(self):
         """Routing canon: automated output goes to ggoldberg ONLY, never cc Eric."""
