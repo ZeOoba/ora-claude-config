@@ -34,7 +34,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $script = Join-Path $repo 'maintenance\pause-resume-guard.py'
 
 $action = New-ScheduledTaskAction -Execute $PythonExe -Argument "`"$script`"" -WorkingDirectory $repo
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -DontStopOnIdleEnd -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 
 # Every 6 hours, offset from the hourly mirror-deploy cadence and the 4h-cycle
 # GitHub Actions watchdogs so nothing collides by coincidence.

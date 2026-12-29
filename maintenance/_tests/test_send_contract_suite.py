@@ -46,7 +46,8 @@ SHARED = os.path.join(CLAUDE, "scheduled-tasks", "_shared")
 SCRIPT = os.path.join(SHARED, "send-via-outlook.ps1")
 SUITES = [os.path.join(SHARED, "test-send-contract-legacy.ps1"),
           os.path.join(SHARED, "test-send-contract-keyed.ps1"),
-          os.path.join(SHARED, "test-send-via-outlook.ps1")]
+          os.path.join(SHARED, "test-send-via-outlook.ps1"),
+          os.path.join(SHARED, "test-send-outlook-ready.ps1")]
 GTRI = os.path.join(CLAUDE, "maintenance", "ground-truth-run-index.py")
 DEADLINE_SECONDS = 200
 ENV_SKIP_SENTINEL = "CANNOT RUN:"
@@ -147,7 +148,7 @@ for label, other in (
 # always run. If the diff cannot be computed the suites run (fail toward testing).
 SEND_PATH_RE = re.compile(
     r"^(scheduled-tasks/_shared/(send-via-outlook|test-send-via-outlook|send-contract-harness|test-send-contract-legacy|"
-    r"test-send-contract-keyed)\.ps1|maintenance/_tests/test_send_contract_suite\.py)\Z")
+    r"test-send-contract-keyed|test-send-outlook-ready)\.ps1|maintenance/_tests/test_send_contract_suite\.py)\Z")
 
 
 def touches_send_path(names):

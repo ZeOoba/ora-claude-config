@@ -33,7 +33,7 @@ continuation and silently buffers the send until a stray blank line flushes it
 
    `send-via-outlook.ps1` exit codes (R-05 contract, 0-7): 0 = sent OK (or DEDUP-SKIP in contract
    mode), 1 = usage error, 2 = Outlook COM failure before Send() or Send() rejected with
-   RPC_E_CALL_REJECTED (nothing sent), 3 = Outlook stuck on a startup wizard, 4 = timeout before
+   RPC_E_CALL_REJECTED (nothing sent), 3 = Outlook on a startup wizard or not responding, 4 = timeout before
    Send(), 5 = refused (external recipient or attachment + external), 6 = send state UNKNOWN (the
    message MAY have gone out), 7 = internal-only send that failed twice with nothing sent
    (`FALLBACK_DRAFT_REQUIRED`: create one unsent Outlook draft, see `EMAIL_DELIVERY.md` Step 4).
