@@ -3,7 +3,15 @@ name: ora-deal-sourcing-scan
 description: On-market deal-sourcing scan, Tuesdays and Thursdays 10:45 ET, half of ORA's eleven target markets per run so every market is covered weekly — searches new industrial/flex listings, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-opus-5-6 | set 2026-12-24]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.20, 2026-12-24).
+ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.21, 2026-12-29).
+
+v2.21 — SOURCE ACCESS REFRESH (2026-12-29, Gabriel in-turn; everything below measured on that day's
+Half A run). STEP 1B-A: the old Crexi URL now lands on an unfiltered national page and is replaced
+by the city-path search form; tall viewport for virtualized cards; Crexi detail pages; working
+URLs for four broker-direct sources and Moody's CRE. STEP 0b: Tenant DB data source ID. STEP 5:
+rule for when Notion refuses new pages at the plan's block limit. Pointers in STEP 1 (agent
+capture), STEP 3D-1 and the COMPLETION GATE match. SOURCE ACCESS AND WRITE FALLBACK ONLY: NO
+SCORE, WEIGHT, GATE THRESHOLD, FLOOR, LOAD CAP, TIER RULE OR GOVERNOR CHANGED.
 
 v2.20 — SPLIT RUN + COMPLETION GATE (2026-12-24, Gabriel in-turn "Opus 5.6, Tue + Thu split").
 Cause: four of the five runs from 2026-11-17 to 2026-12-10 stopped early (text-only, 1 of 11
@@ -450,7 +458,9 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
       SKIP 5B (write nothing to the tracker), and say both in the digest header line —
       never fall back silently on the "last known" note above.
   0b. PROPERTY REGISTER ROSTER REFRESH — read collection://24d6a531-f4b7-4c38-87fb-3b1be4a4f1f3
-      (Address column) and the Tenant DB 'Property Address' options; diff against
+      (Address column) and the Tenant DB 'Property Address' options
+      (Tenant DB data source = collection://b12f4cfd-a995-4755-8341-6435ae8173b4; 8dbbaec0 is
+      the DATABASE id and fails as a collection URL); diff against
       _shared\ora-own-portfolio-exclusions.json. Every owned address missing from the
       roster is added to an IN-MEMORY supplement for this run's STEP 2(e) check (treat as
       owned) and reported "ROSTER DRIFT: <address>" in R2. Do not edit the roster file.
@@ -675,7 +685,8 @@ For each cluster in this run's half (STEP 0e), web-search for newly listed indus
      firm switchboard number, no agent. Try it (browser pane if WebFetch is empty, per
      the BROWSER-TOOL REQUIREMENT above) but do not spend a run's budget here.
   3) Crexi / LoopNet — DO NOT COUNT ON THESE. Both 403 on BOTH the search index and the
-     listing detail page to automated fetch (re-confirmed 2026-09-19). A blocked
+     listing detail page to automated fetch (re-confirmed 2026-09-19). EXCEPTION (v2.21): a
+     Crexi detail page opened in the browser pane shows the broker (STEP 1B-A). A blocked
      aggregator is `AGENT NOT CAPTURED`, reason `aggregator blocked` — it is NEVER a
      reason to guess, and NEVER a reason to attempt a login, a paywall bypass or a
      CAPTCHA (see the standing rule above).
@@ -810,30 +821,31 @@ tripped "Access Denied" at ~25 loads in a few minutes on 2026-09-18 — see
 ora-loopnet-listings-sync). A block on LoopNet here can also block Monday's
 ora-loopnet-listings-sync, so stay well inside the pace.
   1B-A  DISCOVERY (receipt R5) — per market, in this order, within the HARD CAPS:
-        · Crexi public marketplace — MEASURED 2026-09-23 (logged-out, browser pane): the
-          public search DOES load and filters work. WORKING URL FORM:
-            https://www.crexi.com/properties?types%5B%5D=Industrial&placeIds%5B%5D=<Google place id>
-          (Columbus OH = ChIJcd6QucGJOIgRM7Wxz_hmMuQ, verified — the tab title resolved to
-          "Columbus, OH Industrial For Sale | Crexi"). For other metros do NOT build the URL by
-          hand: `address_value=<City>` alone (no placeIds) returns an EMPTY SHELL with the generic
-          title "Commercial Real Estate For Sale | Crexi" (measured 2026-10-05, Cincinnati and
-          Baltimore). Instead load https://www.crexi.com/properties?types%5B%5D=Industrial, click
-          the location box (~(160,54) at 1280x900), REMOVE any existing metro chip first (its x —
-          typing with a chip present adds a second blank entry and returns the old metro's cards),
-          type "<City>, <ST>", click the FIRST "Map search" suggestion (~(131,112)), wait ≥10 s,
-          then click empty page space to close the recents dropdown. Metro title appears BEFORE
-          the cards refresh (observed: Baltimore header/facets over Kansas City cards for >30 s
-          and across an F5): if card addresses don't name the metro, reload plain /properties
-          and redo the autocomplete — never read cards under a mismatched header. A location-
-          sharing prompt may leave the pane in map view; dismiss it. Verified this way
-          2026-10-05: Columbus 49, Cincinnati 49, Kansas City 63, Baltimore 36 industrial cards.
-          The city-path form (/properties/OH/Columbus?...) HUNG on a spinner — do not use it.
-          Results hydrate SLOWLY: wait ≥10 s and confirm the tab title names the metro
-          before reading — an early read returns a 51-character shell that looks like
-          "no listings". Extract cards with javascript_tool: unique hrefs matching
-          /properties/<id>/ plus the enclosing tile's innerText (walk up the parent chain
-          until the text is >60 chars; cap 300 chars per card). If the pane is HIDDEN and a
-          script times out, retry once with a shorter script, then record `pane throttled`.
+        · Crexi public marketplace — MEASURED 2026-12-29 (logged-out, browser pane). WORKING URL:
+            https://www.crexi.com/search/industrial-properties-for-sale/<city>-<st>
+          Verified slugs: columbus-oh, cincinnati-oh, indianapolis-in, grand-rapids-mi,
+          des-moines-ia, and cook-county-il (all of Cook County). Other metros: same pattern, not
+          yet verified, so say in the source ledger whether each one loaded. Page 2 is `?page=2` (a separate
+          load); 60 cards per page. Cook County showed the 'New Listings' sort by default.
+          DO NOT USE https://www.crexi.com/properties?types[]=Industrial&placeIds[]=<id>: it now
+          redirects to an unfiltered national page.
+          READING IT: cards are virtualized, so only a few render at 1280x900. resize_window to
+          1280x8000 before reading and all 60 render at once. Hydration takes 10-30 s: wait until
+          cards are present, up to 30 s, before calling a page empty. Screenshots come back grey
+          while the pane is hidden, so read with javascript_tool, not screenshots. Extract unique
+          hrefs matching /properties/<id>/ plus the enclosing tile's innerText (walk up the parent
+          chain until the text is >60 chars; cap 300 chars per card). Before using any card,
+          confirm the addresses are in the metro you asked for; if they are not, the page is
+          unfiltered, so discard it and never record it as that metro's result.
+          SLUG FAILS (wrong-metro cards, or no cards after 30 s): try one other city slug for that
+          market, then treat Crexi as having returned 0 for it, use LoopNet (next bullet) for its F2
+          cell, and name the failed slug in §7c. No Half B slug is verified yet; start Maryland
+          with baltimore-md. The older /properties/OH/Columbus form hung; do not use it. If a script times
+          out, retry once with a shorter script, then record `pane throttled`.
+          DETAIL PAGES: https://www.crexi.com/properties/<id> loads logged out in the pane and
+          gives days on market, clear height, docks, acreage, broker and photos. Anchor the text
+          extraction on 'Listed by'; 'Lease Data' is missing on some pages.
+          Set the viewport back to 1280x900 after the last Crexi page.
         · LoopNet public search — only where Crexi was blocked or returned 0 for the metro
           (protects Monday's ora-loopnet-listings-sync from an Access-Denied block).
         · SECONDARY MARKETPLACES (v2.19; receipt R5b; OWN CAP ≤ 6 loads per site, outside the
@@ -842,8 +854,9 @@ ora-loopnet-listings-sync, so stay well inside the pace.
           login and shows for-sale industrial cards.
             - Moody's CRE Marketplace (former Catylist exchange; listings come from brokers on
               the Moody's/Catylist platform): https://www.moodyscre.com/marketplace — it
-              redirects to /marketplace/search/map@<lat>,<lng>,<zoom>/ with a `listedStatus`
-              filter. Pan or zoom to the metro, set Type = Industrial and status = for sale,
+              redirects to /marketplace/search/map@<lat>,<lng>,<zoom>/. Load the metro already
+              filtered (measured 2026-12-29) by putting this path on www.moodyscre.com:
+              /marketplace/search/map@<lat>,<lng>,10/?bounds=<maxLat>,<maxLng>,<minLat>,<minLng>&listedStatus=AVAILABLE_SALE&spaceCategories=INDUSTRIAL
               then read cards (property type, address, SF, price).
             - Brevitas: https://brevitas.com/search — set the location box to "<City>, <ST>"
               and pick the first suggestion (a hand-built city path such as
@@ -876,6 +889,12 @@ ora-loopnet-listings-sync, so stay well inside the pace.
           ledger line says empty/JS shell (plus any other empty/JS-shell ledger line, budget
           permitting). Record listings found; "loaded, 0 for-sale listings" is a legitimate
           verified-empty result — "never loaded" is not.
+          WORKING BROKER ROUTES (measured 2026-12-29, browser pane):
+            - Colliers: colliers.com/en/properties#q=<city>&numberOfResults=100&f:listingtype=[For%20Sale]&f:propertytype=[Industrial]&f:recenttransactions=[0]
+            - NAI Ohio Equities: read the buildout.com inventory iframe embedded in its site.
+            - Bradley: bradleyco.com/listings/#/?type=industrial&transaction=sale&view=sidebar
+            - NAI Wisinski: read its carwm.resimplifi.com embed. carwm.com listing detail pages
+              also load with plain WebFetch.
         New finds here join the candidate list exactly like scout finds (same Step 1 record,
         same agent capture, same DATE-BASIS). For a candidate already found via Yardi, read
         its Crexi/LoopNet card only to get DOM / listed date — do not duplicate it.
@@ -1307,7 +1326,8 @@ append-only dated line in Notes / Flags (`YYYY-MM-DD [FLAG] field: A vs B`) and 
 
 STEP 3D-1 — CHROME DETAIL PULL (v2.18). For each T1/T2 candidate whose Crexi or LoopNet DETAIL page
 failed through WebFetch, follow listing-enrichment-gate v1.5 § Chrome detail pull: find the listing
-ID by web search (never build a Crexi search URL — it does not resolve), then in Claude in Chrome
+ID by web search (build no Crexi search URL
+except the STEP 1B-A form), then in Claude in Chrome
 `tabs_context_mcp` → `navigate` → `get_page_text`, batched per site, and close the tabs this pass
 opened. Read only: never click download, LOI, contact or sign-in buttons. Each page read feeds
 STEP 3D-0 as a new source. Budget: counts against the STEP 3D ≤ 4 loads per row. Chrome
@@ -1435,6 +1455,14 @@ when one of these is true:
 
 STEP 5 — WRITE TO NOTION (canonical record — write BEFORE email)
 CREATE-VERIFY (Deal Sourcing Log rows AND new Broker Relationships rows): if a create returns a grace/quota notice or no page ID, look for it — query the data source for the row's natural key (address / `Listing URL`; `Broker Name` + `Company / Brokerage`), then search by that key (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED — name it under the digest's coverage gaps. Quota errors → `notion-quota-fallback` skill.
+BLOCK LIMIT (v2.21): when Notion refuses NEW pages because the workspace is at its plan's block
+limit (seen 2026-12-29; a creation limit, not the query quota above), stop creating pages but KEEP
+UPDATING existing rows (price cuts, re-sightings, resolutions, STEP 5B). Run the CREATE-VERIFY
+lookup on the refused create first; then save every row that was not created, with the same columns
+as the 2026-12-29 file in that folder, to
+C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-pending-notion-rows_<run date>.csv
+and leave this half's date UNWRITTEN in deal-sourcing-half-state.json. R10 = FAILED
+("block limit"), with the updated count, the pending count and the CSV path in the digest.
 Create/update Deal Sourcing Log records: Deal Name / Address; Metro / Submarket;
 Source (v2.10 — per SOURCE MAPPING below; never 'Other' by default); **`Listing URL`** (the working public URL captured in Step 1 — field added
 2026-08-12; before that STEP 1 was told to capture a URL for every listing and STEP 5 had
@@ -1677,14 +1705,16 @@ from memory:
      Notion and the writes confirmed (R10); zero candidates is a valid result, an unattempted
      write is not.
 If a line is false, GO BACK and do that work now, then check again. Only a reached numeric cap,
-a block page, or a tool that is absent or errors twice excuses a line; name it in §7c.
+a block page, a tool that is absent or errors twice, or (line 4) Notion refusing new pages at the
+block limit (STEP 5; do not retry those creates) excuses a line; name it in §7c.
   - All true, or every false line excused: the half is COMPLETE. Continue to STEP 6, and only
     AFTER the digest send attempt, just before the DONE-MARKER, write today's date for this half in
     deal-sourcing-half-state.json (keep every other value; set `montgomery` to the current YYYY-MM if
     0d ran it). Never write the date before the send: a run that dies in between would make the
     same-day re-run stop at STEP 0e and the digest would be lost.
-    EXCEPTION: when the browser pane was absent for the whole run, or Notion writes failed, do
-    NOT write the date, so the next run repeats this half.
+    EXCEPTION: when the browser pane was absent for the whole run, or Notion writes failed
+    (including new pages refused at the block limit, STEP 5), do NOT write the date, so
+    the next run repeats this half.
   - Otherwise the run is INCOMPLETE: do not write the date, and make the digest's first line
     `INCOMPLETE RUN: <which clusters and steps were not done, and why>`.
 
