@@ -3,7 +3,24 @@ name: ora-deal-sourcing-scan
 description: On-market deal-sourcing scan, Tuesdays and Thursdays 10:45 ET, half of ORA's eleven target markets per run so every market is covered weekly — searches new industrial/flex listings, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-opus-5-6 | set 2026-12-24]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.21, 2026-12-29).
+ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.22, 2026-12-30).
+
+v2.22 — CONSTRUCTION-ADJUSTED BASIS GATE (2026-12-30, PROPOSED: takes effect only when Gabriel merges
+it). STEP 3A now tests basis against the construction-adjusted RCT LOW, before adders, as
+acquisition-underwriting has since v4.37; the scan had kept the unadjusted tilt-up LOW. Unknown
+type takes the strictest multiplier, as it does there. "Clears at" and "dies above" asks use the same
+denominator, and a type settled later in the run re-runs the test. Vacant or available buildings
+also carry a reported (not gated) lease-up note. NO RCT VALUE, MULTIPLIER VALUE, FLOOR %, SCORE
+WEIGHT, TIER THRESHOLD OR GOVERNOR CHANGED. The gate is stricter for block, hybrid, metal and
+unknown types, unchanged for tilt-up/precast, and looser for confirmed brick. The STEP 3B Basis score
+and the "at or above replacement" PASS clause stay on the unadjusted LOW. STEP 4 re-tests rows whose
+type ora-sourcing-construction-verify (v1.3) settles, and works through rows written before v2.22.
+Rule Evidence: RE-SCAN-2.22-1. Incidents: 2. (1) 2026-12-24, an Indianapolis listing whose ledger row
+records that the scan's tilt-up threshold was too loose. (2) 2026-12-29, a South Holland IL listing
+the digest reported as clearing the floor and the SCREEN failed. Re-test of the 2026-12-29 run: 13 of 39
+floor-clearing listings fail on this denominator (34 new rows, in _state\deal-sourcing-pending-
+notion-rows_2026-12-29_v02.csv, plus 5 existing rows). Testable: share of scan Floor PASS rows that also
+clear basis at SCREEN. Sunset: the next December back-test.
 
 v2.21 — SOURCE ACCESS REFRESH (2026-12-29, Gabriel in-turn; everything below measured on that day's
 Half A run). STEP 1B-A: the old Crexi URL now lands on an unfiltered national page and is replaced
@@ -382,7 +399,7 @@ ORA BUY-BOX (screening filter — apply unchanged)
   ratified (Gabriel in-turn 2026-11-03, v2.13): a $500K-$1M single asset is not screened here
   but goes on the §7d sub-scale hand-override list, where Gabriel can send it to SCREEN.
 - Capital sleeve: $0.75-5.0M equity at 65% LTV; all-cash close + post-close refi.
-- Hard floors (independent): >=25% discount to replacement cost (basis-buyer
+- Hard floors (independent): the STEP 3A BASIS TEST discount to replacement cost (basis-buyer
   doctrine — basis beats cap rate) AND >8% stabilized yield-on-cost.
 - Value-add preferred over stabilized "almost always" (below-market rents, vacancy,
   short WALT, mismanagement are POSITIVES, not negatives).
@@ -729,7 +746,7 @@ For each cluster in this run's half (STEP 0e), web-search for newly listed indus
     `Construction Type` = 'Unknown — CONFIRM' AND a populated `Listing URL` (except a
     Crexi/LoopNet-only-URL row, which stays BLANK per STEP 5), which is
     exactly the target set of `ora-sourcing-construction-verify` (runs after this scan's
-    done-marker, own budget, corrects the construction score only). Name the handoff count
+    done-marker, own budget, corrects the construction score and queues the STEP 4 basis re-test). Name the handoff count
     in §7a. A handed-off row is NOT a coverage gap — EXCEPT a T2 whose only working URL is
     crexi/loopnet: that task skips those domains, so name it in §7c as "construction
     unverifiable — Crexi/LoopNet-only URL" rather than counting it as handed off.
@@ -1050,7 +1067,31 @@ old $140/$170/$150/$130 constants, the retired C&W-hard figures, or RCT v02.
 
 BASIS TEST (ratified by Gabriel 2026-07-14):
   basis $/SF = (price x 1.02 closing) / FUNCTIONAL SF     <- Step 2.5 SF, not marketed SF
-  CLEARS if  basis $/SF  <=  RCT LOW x (1 - vintage floor)
+  CLEARS if  basis $/SF  <=  ADJUSTED LOW x (1 - vintage floor)
+  ADJUSTED LOW (v2.22) = 0.90 x (market `.point` x construction multiplier). The multiplier comes from
+  the private RCT file's `constructionMultipliers` block. KEY BY TYPE:
+    tilt-up or precast concrete ........................... `tilt-precast`
+    block / CMU, or "masonry" with no brick stated or seen . `cmu`
+    brick, brick-on-block or brick veneer, stated or seen .. `brick`
+    block wainscot + metal panel on a metal frame .......... `hybrid`
+    metal building / steel frame + metal panel ............. `pemb` at its SF band
+    UNKNOWN ................................................ `pemb` at its SF band, never above
+                                                             `unknownCap`; tag `[DATA-GAP: construction type]`
+    Masonry walls with a metal roof are `cmu`, NOT `hybrid` (STEP 3B's 3-point "hybrid" is a score
+    label only). Any other mix: weight the multipliers by facade share; share not known = the lowest
+    multiplier among its parts. A stored 'Masonry / Brick' is `brick` only if the row says brick.
+    A stored 'Hybrid (masonry + metal)' takes its key from the wall findings on the row, by the lines
+    above (masonry walls + metal roof = `cmu`); no wall findings = the lowest multiplier among its parts.
+  BAND SF = the lower of the listing's building SF and the county SF, per building (the one known if
+  only one is). Under 20,000 = `under20k`; 20,000 to under 40,000 = `under40k`; 40,000 to 50,000 =
+  `upTo50k`; above 50,000 = `above50k`, tagged `[EST: outside band]`. The basis $/SF itself still
+  divides by FUNCTIONAL SF.
+  Listing wording may set the type here (a photo or county field is stronger); state type, source and
+  multiplier KEY on the row as `BASIS KEY: <key>` in Notes / Flags (priced or not). No RCT adders are applied at scan time. When STEP 3C, STEP 3D or STEP 4
+  settles the type, re-run this test and TIER ASSIGNMENT. Every "clears at", "would clear" and "dies
+  above" ask = ADJUSTED LOW x (1 - vintage floor) x FUNCTIONAL SF / 1.02.
+  Wherever a basis floor test in this spec says "RCT LOW" or "LOW", read ADJUSTED LOW. The unadjusted
+  `.low` is used in two places only: the STEP 3B Basis score and the "at or above replacement" clause.
   Vintage floor = the linear ramp in the private RCT file's `vintageFloor` block (oldest-
   vintage floor % at or before `oldYear`, newest-vintage floor % at or after `newYear`,
   linear between). Year built UNKNOWN -> default to `oldYear` (the oldest-vintage, highest
@@ -1062,14 +1103,18 @@ BASIS TEST (ratified by Gabriel 2026-07-14):
     (private, outside every repo; the same table acquisition-underwriting and the
     oxford-command-center engine read. If ORA_RCT_TABLE_PATH is set but its file is
     missing, that is the fail-closed case — do not fall back to the default path.)
-    Read: `rctVersion`; `markets[<row>].low` (the denominator), `.point`, `.high`, `.proxy`;
+    Read: `rctVersion`; `markets[<row>].point` (the BASIS TEST input), `.low` (unadjusted tilt-up
+    baseline: STEP 3B score and the "at or above replacement" clause only), `.high`, `.proxy`;
     `vintageFloor` {oldYear, oldPct, newYear, newPct}. Rows are keyed by the cluster's own
     label (e.g. "Columbus OH"); the Maryland/Delmarva leg uses the "Mid-Atlantic" row and
     Chicago–Greater Cook County uses the "Chicago Cook County IL" row.
-    Per-metro floors are computed each run: LOW x (1 - floor%) at each vintage.
+    `constructionMultipliers` {tilt-precast, cmu, brick, hybrid, pemb {under20k, under40k, upTo50k,
+    above50k}, unknownCap} (v2.22).
+    Per-metro floors are computed each run: ADJUSTED LOW x (1 - floor%) at each vintage.
     State `rctVersion` and the private file's path in the digest header.
-    FAIL CLOSED — if the file is missing, unreadable or unparseable, `vintageFloor` is absent,
-    or a scanned cluster has no row: do NOT compute a basis verdict from memory, a prior
+    FAIL CLOSED — if the file is missing, unreadable or unparseable, `vintageFloor` or
+    `constructionMultipliers` is absent or missing any key listed above, a scanned cluster has no row,
+    or any of those values or the row's `.low` or `.point` is missing or not a positive number: do NOT compute a basis verdict from memory, a prior
     digest, Notion, a cached copy, any number elsewhere in this spec, or the text of
     `acquisition-underwriting` / any other skill or repo file. Every priced candidate
     in the affected cluster(s) gets Floor Result `N/A (RCT UNAVAILABLE)`, maximum tier T2
@@ -1120,13 +1165,14 @@ WHY THE FLOOR IS THE PRIVATE FILE'S RAMP, NOT 25% — READ THIS BEFORE YOU "CORR
   basis bargain partly because it was cheap to build, not because it is mispriced.
   Metal is therefore flattered TWICE: cheap to build, and then credited with a
   discount measured against a more expensive form of construction.
-  RULE: any PEMB/metal candidate that clears the basis floor by less than ~15% is
-  SUSPECT — say so explicitly in the digest and in the Notion record, and do not
-  present its basis discount as clean. A masonry/tilt-up building clearing by the
-  same margin is a genuinely better deal at the same $/SF.
-  We do NOT yet have a sourced PEMB $/SF, so no numeric adjustment is applied —
-  flag it, do not fabricate a multiplier. Sourcing a PEMB shell cost is on the
-  same GC/lender email that would settle soft costs and the small-bay premium.
+  RULE (v2.22): the construction multiplier in the BASIS TEST corrects for this, so the old
+  "SUSPECT below ~15%" margin test is retired. Every multiplier is still [EST]: say so for any
+  PEMB, hybrid or unknown-type row that clears by less than ~5%, and never invent a multiplier
+  that is not in the private file.
+  LEASE-UP NOTE (v2.22; REPORTED, NEVER A GATE): the basis test is price x 1.02 only. When a listing is
+  vacant, offered for sale or lease, or silent on occupancy, add `LEASE-UP CARRY NOT TESTED` to Notes
+  / Flags and to its digest line, because SCREEN adds downtime, TI and commission to all-in and
+  that alone can fail a deal that clears here.
 - PHYSICAL FLOORS (v2.9 — numeric): >=200A power, >=2 stalls/1,000 SF parking, and:
     clear height  <12 ft ............ GATE-FLAGGED (AU Stage 0 Gate 4) → Verdict PASS, listed in
                                       §7d for hand override; never T1/T2 on its own
@@ -1153,7 +1199,7 @@ Gate outcomes (write the outcome to Notion `Floor Result`):
   TIER ASSIGNMENT conditions must ALSO hold. [INTERIM v2.9, pending Gabriel ruling] A
   basis-clearing row with a FAILED v2.9 physical floor (clear, coverage, court) is written
   Floor Result PASS; the physical cap is applied in TIER ASSIGNMENT, never by the field.
-- FAIL-BASIS — priced above 75% of replacement. CANNOT BE T1 AT ANY SCORE.
+- FAIL-BASIS — basis $/SF above the BASIS TEST limit. CANNOT BE T1 AT ANY SCORE.
   Maximum tier is T2 WATCH. Log it, state the price at which it WOULD clear, and
   monitor for a cut. Pursuing one requires an explicit Gabriel exception plus a
   named compensating factor written into `Exception Compensating Factor`.
@@ -1192,7 +1238,7 @@ STEP 3B — SCORE (Fit Score 0-100 — RANKS WITHIN A GATE OUTCOME, never overri
   cluster 8; outside 0 (should have been filtered).
 - Product — B/C industrial/flex (15): on-doctrine with USE-CODE VERIFIED (STEP 2.0) 15;
   mixed w/ heavy office, or use [UNVERIFIED] 8; marginal 4. (v2.9)
-- Basis vs replacement (15): >=25% below replacement 15; 10-25% below 9; near
+- Basis vs replacement (15; measured on the unadjusted `.low`, v2.22): >=25% below replacement 15; 10-25% below 9; near
   replacement 4; above 0. Unpriced = 7 provisional. RETAINED as a ranking signal
   (depth of discount legitimately separates two deals that both clear the floor) —
   but it NO LONGER decides the tier. Step 3A does. REWEIGHTED 20 -> 15 in v2.2:
@@ -1274,9 +1320,9 @@ TIER ASSIGNMENT (gate first, score second):
                    text) is NOT a ruling for a portfolio. The flag itself is NEVER a PASS
                    reason, and a building's own failure never PASSes the portfolio. The ONLY
                    PASS / DECLINE clauses that apply to a flagged, unruled portfolio are the
-                   portfolio-level ones (exhaustive): blended basis at or above replacement, or
+                   portfolio-level ones (exhaustive): blended basis at or above replacement (unadjusted `.low`), or
                    score <50 — name the clause and keep the token in Notes / Flags.
-- PASS / DECLINE = priced at or above replacement, OR 2+ failed physical floors, OR
+- PASS / DECLINE = priced at or above replacement (unadjusted `.low`), OR 2+ failed physical floors, OR
                    an instant disqualifier, OR USE-CODE retail/office/Other (re-route), OR
                    clear <12 ft with no bay >=16 ft (gate-flagged), OR score <50. Log with the
                    reason. For a PORTFOLIO (v2.12), the 2+ failed floors, instant disqualifier,
@@ -1300,8 +1346,8 @@ result is NOT a verified-attempt UNKNOWN: it is R7 FAILED for that row, named in
 ("T1 construction unverified — no attributable gallery on <platform>"), with Next Action
 "CONFIRM CONSTRUCTION" on the broker call. Never mark an unattributable page as checked.
 Write the result, the CONSTRUCTION-CHECKED token and any by-products into the row in
-STEP 5. If a confirmed construction type moves the score across the 60 line, re-apply
-TIER ASSIGNMENT (the gate is unchanged; only the 5-pt component moved).
+STEP 5. If a confirmed construction type changes the multiplier key, re-run the BASIS TEST; then
+re-apply TIER ASSIGNMENT whenever Floor Result changed or the score crossed the 60 line.
 
 STEP 3D — T1 VERIFY PASS (v2.9; runs after TIER ASSIGNMENT, same budget class as 3C)
 For every row that would be T1 PURSUE but is T1-PENDING-VERIFY for an UNKNOWN in STEP 2.0,
@@ -1337,7 +1383,7 @@ it in §7c, and continue — never fail the run.
 BENCHMARK HONESTY (mandatory in every digest): the denominator is RCT v03 — SOURCED
 from the C&W 2025 guide and ratified by Gabriel 2026-07-14. State in the digest which
 metro floor was applied, and state the discount as a share of TRUE replacement ("this
-deal buys at 34% of all-in replacement cost"), not as a vague "below replacement."
+deal buys at 34% of all-in replacement cost"; say which figure: the construction-adjusted LOW), not as a vague "below replacement."
 Live caveats that must still be surfaced:
 - THE SOFT/PROFIT/FINANCING MULTIPLIER IS AN [EST] — the only unsourced input in
   the RCT (its value: private RCT file / acquisition-underwriting, v2.17). It is deliberately set at the LOW end of the industry range, so the floor
@@ -1414,7 +1460,18 @@ spot. All 144 priced rows were backfilled on 2026-07-14, so the baseline exists:
   $2,332,000)". No manual arithmetic; read it.
 
 On each run:
-- Existing + unchanged: skip silently.
+- BASIS RE-TEST QUEUE (v2.22; this half's clusters, once per run, whether or not the listing was
+  re-sighted): for every active row whose Notes / Flags holds more `BASIS RE-TEST DUE` than `BASIS
+  RE-TESTED` lines, re-run the BASIS TEST AFTER any price update this run, with the row's current ask
+  and the KEY BY TYPE map (never the stored label alone), update
+  Floor Result, the "clears at" or "dies above" ask and the tier per TIER ASSIGNMENT, and append
+  `BASIS RE-TESTED <run date>: <key>, <old> to <new Floor Result>`. An unpriced row gets the new
+  "dies above" ask only. RCT unavailable = leave it queued. Name every changed row in the digest.
+  ROWS WRITTEN BEFORE v2.22: an active row with Floor Result PASS or the tag `T1-PENDING-PRICE` and
+  neither a `BASIS KEY` nor a `BASIS RE-TESTED` line joins the same queue. Work at most 40 of these
+  per run, highest score first, no page loads; give the number remaining in the digest until it is 0.
+  Older FAIL-BASIS rows are re-tested when next touched.
+- Existing + unchanged (and not in that queue): skip silently.
 - Existing + PRICE CUT: update `Asking Price` and `Price / SF` ONLY. Leave
   `Ask at First Sighting` untouched (except a PROVISIONAL row being resolved, whose empty
   `Ask at First Sighting` is filled once per STEP 1B-B). The formula surfaces the delta. These LEAD the
