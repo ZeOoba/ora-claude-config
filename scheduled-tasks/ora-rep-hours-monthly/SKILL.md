@@ -5,6 +5,8 @@ description: Monthly real estate professional (REP) hour-log check — tallies t
 
 # ORA monthly REP hour-log check
 
+**Completion row (standing, Gabriel 2026-12-31):** create no Notion page or row. Wherever this file says "Notion completion row", append a `run-log` row instead, per `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md`. Reading the REP Hour Log database is unchanged.
+
 Why it exists: REP status keeps roughly [figure: private] a year of rental income out of NIIT (about [figure: private] a year) and made the 2024 Northwood loss deductible. The IRS sustains REP claims on contemporaneous logs, not reconstructions.
 
 ## Run date and guard

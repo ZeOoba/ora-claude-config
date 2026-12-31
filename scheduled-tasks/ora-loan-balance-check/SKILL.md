@@ -3,7 +3,7 @@ name: ora-loan-balance-check
 description: Monthly (21st, 11:35 AM ET) report-only loan balance check: recomputes expected balances for the Loans External notes from documented lender terms, compares them with the Notion Loans DB, and emails differences, the 3540 LTV watch and near maturities to ggoldberg only. Never writes to the Loans DB, the workbook or the terms file. Re-enabled 2026-12-14 (Gabriel in-turn). [MODEL: UNVERIFIABLE | checked 2026-12-14]
 ---
 
-CONNECTOR SCOPE: Notion only (read the Loans DB; write one Operations Hub row). Call no other connector; email goes through the Outlook COM script.
+CONNECTOR SCOPE: Notion only, read-only (the Loans DB). Call no other connector; email goes through the Outlook COM script.
 
 ORA Loan Balance Check (v1.1, created 2026-09-21 at Gabriel's direction: monthly, report-only).
 
@@ -31,10 +31,10 @@ HOW TO READ THE REPORT (do not editorialize beyond this):
 - "Notes": unmodeled Notion records (internal loans: Rarig, Northwood/EGFLLC, Livingston, EGFLLC-from-Oxford, Muirkirk-from-EG) are intentionally not checked; a terms file older than 120 days is flagged for re-verification.
 
 STEP 3 - EMAIL (ggoldberg@oxfordra.net ONLY, no cc, routing canon).
-Send the HTML report via C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA Loan Balance Check -- <YYYY-MM-DD> -- <N> difference(s)" -BodyFile <the html from Step 2>. The email is sent every month (the LTV watch is a standing report). On exit 2 or 4: retry once, then flag loudly in the Ops Hub row (Step 4) and do NOT halt. On exit 5 or 6 (or any code other than 2 or 4) do NOT retry: flag it loudly in the run summary and in the failure record named above, and never resend (exit 6 = send state unknown — the message MAY have gone out), per rules.md §2.
+Send the HTML report via C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1 -To ggoldberg@oxfordra.net -Subject "ORA Loan Balance Check -- <YYYY-MM-DD> -- <N> difference(s)" -BodyFile <the html from Step 2>. The email is sent every month (the LTV watch is a standing report). On exit 2 or 4: retry once, then flag loudly in the Step 4 row and do NOT halt. On exit 5 or 6 (or any code other than 2 or 4) do NOT retry: flag it loudly in the run summary and in the failure record named above, and never resend (exit 6 = send state unknown — the message MAY have gone out), per rules.md §2.
 
-STEP 4 - OPS HUB ROW.
-Post one row to the Notion Operations Hub (parent page 32b6ecd8-9e59-81f2-b329-df3fd0e25062): the date, the number of differences, the watch-list count, and the email send status. This is the only Notion write this task makes. If the create errors or returns a grace/quota notice, look for it — `notion-fetch` the parent for a child carrying this run's date, then search by that date + task name (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the row is UNVERIFIED — say so in the run report and continue to Step 5. Quota errors → `notion-quota-fallback` skill.
+STEP 4 - RUN-LOG ROW.
+Append one `run-log` row (NOTION-FALLBACK.md in scheduled-tasks/_shared): the date, the number of differences, the watch-list count, and the email send status. No Notion write (Gabriel 2026-12-31). On helper exit 2 say so in the run report and continue to Step 5.
 
 STEP 5 - CLOSE.
 Run the Step 0 complete command with --email-sent-at. On any abort run the fail command. Report only what happened; never fabricate a balance or a payment.

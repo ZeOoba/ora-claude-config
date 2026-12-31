@@ -164,6 +164,10 @@ obsidian-fleet-mirror/session-state.d/
 !/scheduled-tasks/_shared/test-snapshot-guard.py
 !/scheduled-tasks/_shared/dq-warn-gate.py
 !/scheduled-tasks/_shared/test-dq-warn-gate.py
+# (2026-12-31) File fallback for Notion page creates: helper, its tests, and the rules 15 tasks read.
+!/scheduled-tasks/_shared/notion_fallback.py
+!/scheduled-tasks/_shared/test_notion_fallback.py
+!/scheduled-tasks/_shared/NOTION-FALLBACK.md
 # (2026-12-11) Run-line wrapper for both snapshot tasks (v2.2): -File invocation keeps the exit code.
 !/scheduled-tasks/_shared/run-snapshot-script.ps1
 # (2026-12-22) Runner both ora-native-* monthly audits depend on. Same per-file rule, no glob.

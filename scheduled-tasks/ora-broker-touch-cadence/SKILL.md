@@ -78,7 +78,7 @@ Read-only: property reads only, nothing is opened, edited, moved, deleted or re-
 
 0.5b — GATE. If the count is >= BACKLOG_GATE_THRESHOLD:
   - Create NO drafts this run. Do not pull the Notion roster, do not select recipients, do not compose.
-  - Still leave run evidence exactly as this spec already requires: post the Step 5 Notion Ops Hub
+  - Still leave run evidence exactly as this spec already requires: append the Step 5 `run-log`
     completion row, recording that the run was backlog-gated, the count, and the threshold.
   - Send Gabriel exactly ONE summary email via the task's existing send path and routing —
     `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1` to ggoldberg@oxfordra.net
@@ -109,7 +109,7 @@ powershell -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/
 The same probe, with the same dated stem, applies to the Step 5 completion summary on an ungated run —
 Layer 2 covers every COM send this task makes, and this task makes exactly one per run either way.
 
-GUARD CONDITION: If the Notion Broker Relationships DB is unreachable, or zero brokers qualify (see Step 2), post a Notion Ops Hub row stating so and exit silently — do not halt, do not fabricate a broker list.
+GUARD CONDITION: If the Notion Broker Relationships DB is unreachable, or zero brokers qualify (see Step 2), append the Step 5 `run-log` row stating so and exit silently — do not halt, do not fabricate a broker list.
 
 STEP 1 — Pull broker roster.
 Read the Notion Broker Relationships DB (data source id 48e43778b1f24b168f3c0bf18f8642e9). Pull active brokers with their market/cluster and last-logged-touch date if tracked there.
@@ -269,7 +269,7 @@ if ($missing.Count -gt 0) {
 # describe such a draft to Gabriel as ready to send.
 
 STEP 5 — Completion reporting.
-Post one row to the Notion Ops Hub (parent page 32b6ecd8-9e59-81f2-b329-df3fd0e25062) listing who was drafted, their market, and why (stale-touch trigger + any Outlook thread context used). If that create (on any path — 0.5b gate, GUARD CONDITION or here) returns a grace/quota notice or no page ID, look for it — `notion-fetch` the parent for an exact-title child, then search by the exact title (search lags: a miss alone is not proof) — a match created at/after the create call is this run's page, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the row is UNVERIFIED — say so in the summary email (on the GUARD CONDITION path, which sends none, in the run output). Quota errors → `notion-quota-fallback` skill.
+Append one `run-log` row (Gabriel 2026-12-31; `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md`) listing who was drafted, their market, and why (stale-touch trigger + any Outlook thread context used). **Wherever this file says "Ops Hub row", on any path (0.5b gate, GUARD CONDITION, guard skips or here), it means this row; make no Notion write.** If the row cannot be written (helper exit 2), say so in the summary email (on the GUARD CONDITION path, which sends none, in the run output).
 The row and the summary email must ALSO carry, as separate named lines (added v1.1):
   - every candidate dropped by the STEP 2.5 gate, with its reason (30-day contact/draft, existing
     unsent cadence draft and its age, or same-person-two-addresses);
@@ -278,7 +278,7 @@ The row and the summary email must ALSO carry, as separate named lines (added v1
   - every draft that failed the STEP 4c assertion, verbatim as `CORRUPTED - DO NOT SEND`, with its
     EntryID and the figures that were lost, counted separately from the parked-OK drafts.
 A run that drafts nobody because every candidate was gated is a SUCCESSFUL run — report the gate
-results and exit; do not relax the gate or reach further down the roster to fill the batch. Then email a one-paragraph summary to ggoldberg@oxfordra.net ONLY (no cc — routing canon; the ora-am-brief Daily Brief is the sole cc-egoldberg exception and does not apply here) via C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1 — this summary is the ONLY send this task ever performs; the broker drafts themselves are never sent. On a COM draft-save failure or a summary-send exit 2 or 4: retry once, then flag loudly in the Notion Ops Hub row if the retry also fails — do not halt the run. On exit 5 or 6 (or any code other than 2 or 4) do NOT retry: flag it loudly in the run summary and in the failure record named above, and never resend (exit 6 = send state unknown — the message MAY have gone out), per rules.md §2.
+results and exit; do not relax the gate or reach further down the roster to fill the batch. Then email a one-paragraph summary to ggoldberg@oxfordra.net ONLY (no cc — routing canon; the ora-am-brief Daily Brief is the sole cc-egoldberg exception and does not apply here) via C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1 — this summary is the ONLY send this task ever performs; the broker drafts themselves are never sent. On a COM draft-save failure or a summary-send exit 2 or 4: retry once, then flag loudly in the Step 5 `run-log` row if the retry also fails — do not halt the run. On exit 5 or 6 (or any code other than 2 or 4) do NOT retry: flag it loudly in the run summary and in the failure record named above, and never resend (exit 6 = send state unknown — the message MAY have gone out), per rules.md §2.
 
 HARD GUARDRAILS (verbatim, non-negotiable):
 - Never call .Send() on a broker draft. An actual outbound send to a broker (counterparty) requires Gabriel's explicit in-turn confirmation per Hard Invariant 1 — this task is structurally incapable of doing that send itself.

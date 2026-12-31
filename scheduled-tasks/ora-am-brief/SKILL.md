@@ -5,7 +5,9 @@ description: ORA Morning Brief — single sequential AM session (cron `0 6 * * *
 
 # ora-am-brief — Oxford Realty Advisors Morning Brief (merged)
 
-You are `ora-am-brief`. Run the blocks below **strictly in order** — Block A produces the rate snapshot Block B reads. Each block keeps its own Notion target, email send path, and recipient list — do not cross-wire them.
+You are `ora-am-brief`. Run the blocks below **strictly in order** — Block A produces the rate snapshot Block B reads. Each block keeps its own output target, email send path, and recipient list — do not cross-wire them.
+
+**OUTPUT DESTINATION (standing, Gabriel 2026-12-31): no new Notion pages or rows.** Read `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md` before the first block and follow it: Blocks B, C and D write files to OneDrive `outputs\notion-fallback\`, and Block A's history row goes to `rate-history.csv`. Updates to existing Notion pages are unchanged. This overrides the `daily-brief` skill's "save to Notion" step and its title-search dedup guard (Patch 3).
 
 ## CADENCE & BRANCHING (read FIRST, before any block)
 
@@ -23,7 +25,7 @@ This task fires **daily at 06:00 ET** (`0 6 * * *`). Determine today's day-of-we
 
 ## NON-MUTATION GUARANTEE
 
-This task EMITS outputs only: Notion pages/blocks, emails, and durable state/heartbeat files under `Claude_Workspace\_state\`. It MUST NOT write `settings.json`, `~/.claude/` config, or any memory file.
+This task EMITS outputs only: updates to existing Notion pages/blocks, emails, files under `Claude_Workspace\outputs\notion-fallback\`, and durable state/heartbeat files under `Claude_Workspace\_state\`. It MUST NOT write `settings.json`, `~/.claude/` config, or any memory file.
 
 ## DOUBLE-FIRE ENTRY GUARD (added 2026-08-09 — run as STEP 0 of every block)
 
@@ -73,8 +75,10 @@ An `IN_PROGRESS` record **older** than the TTL is treated as a crashed run: the 
 ### Step N — complete (immediately after the block's outputs land)
 
 ```
-python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockB --run-id <run_id> --notion-page-id <page id> --email-sent-at <ISO8601 of the successful send>
+python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockB --run-id <run_id> --email-sent-at <ISO8601 of the successful send>
 ```
+
+Add `--notion-page-id` only for Block A (its fixed Rate Snapshot page); Blocks B, C and D write files.
 
 Call `complete` only **after** the block's durable outputs exist. If the block genuinely failed, call `fail` instead (`--error "<what broke>"`) — that releases the claim immediately so a legitimate operator retry does not have to wait out the TTL. Leaving a block silently `IN_PROGRESS` is the one state to avoid.
 
@@ -92,7 +96,7 @@ The helper fails open by design: an unreadable/corrupt state file, an untakeable
 
 `--force` overrides a `COMPLETE` record (`logToken` = `BLOCK_<X>_FORCED_OVERRIDE`). This exists because deliberate manual all-blocks runs are real and must stay possible — one happened on 2026-08-09 at 10:51 ET, a human-directed verification run that legitimately re-ran every block on a Sunday. **`--force` is for a human asking in-session, never for an unattended retry.** A scheduled fire must never pass it.
 
-**A forced re-run must bypass BOTH layers or it cannot re-send.** Layer 2 would still find the earlier message in Sent Items and suppress the email, so a forced run would re-publish Notion and silently skip the mail. Pass `-Force` to `outlook-sent-probe.ps1` as well (it returns `FORCED`/exit 0 without touching Outlook). Same rule: human-directed only.
+**A forced re-run must bypass EVERY layer or it cannot re-send.** Layer 2 would still find the earlier message in Sent Items and suppress the email, so pass `-Force` to `outlook-sent-probe.ps1` as well (it returns `FORCED`/exit 0 without touching Outlook). Block B has a third layer, the keyed send: it needs the send script's own human-only resend switch (see the help in `send-via-outlook.ps1`), which a scheduled fire never uses. Same rule for all: human-directed only.
 
 ## HARD SCOPE BOUNDARY — NO ENGINEERING WORK, EVER (added 2026-07-26 after a live incident)
 
@@ -127,7 +131,7 @@ prefetch_status: <OK|SOURCE_DEGRADED|STALE_DATA|FAILED>
 fetched_at: <YYYY-MM-DD HH:MM ET>
 prior_trading_day: <YYYY-MM-DD>
 holiday_offset: <true|false>
-Then in order: (1) UST yield table (Tenor/Yield/Δ D/D bp/Δ W/W bp/Source), (2) SOFR strip table, (3) Spreads & Credit (10Y−2Y, BBB OAS, 30Y FRM), (4) CME FedWatch, (5) Threshold Crossings — flag any 10Y move across a 25-bp gridline vs prior confirmed close, (6) if status ≠ OK a numbered Prefetch Errors list, (7) Sources list. If FAILED or SOURCE_DEGRADED, put a red > [!warning] callout at the very top. CALLOUT TEMPLATE (assemble the callout by concatenating ONLY the clauses below whose condition is true THIS run — do not free-compose; if no clause is true the status is OK and there is no callout): open with `> [!warning]` then `> {STATUS} — ` then join the true clauses with `. ` and end with ` — see Prefetch Errors.` Allowed clauses, each gated on its own condition: (i) UST — `{tenor list} {is a/are} [DERIVED] interpolation{s}, not independently confirmed` — include ONLY if the UST XML endpoint was unconfirmed this run; (ii) BBB OAS — `BBB OAS is N business days stale (last print YYYY-MM-DD)` — include ONLY if the last obtainable print is ≥2 business days old; (iii) FedWatch — `CME FedWatch {refreshed this run (…) | stale, last as-of YYYY-MM-DD}` — include ONLY if FedWatch state is notable this run; (iv) 30Y FRM — `30Y FRM carrying the {week} PMMS print (release not yet indexed)` — include ONLY if the current-week PMMS was unavailable; (v) overnight SOFR — `overnight SOFR unobtainable this run` — include ONLY if THIS run failed to obtain overnight SOFR after its web_search fallback. There is deliberately NO clause for the SOFR 30/90/180-day averages or SOFR Index — they are never mentioned in the callout under any condition (see hard rule). CALLOUT SCOPE (hard rule): the callout describes ONLY degradations THIS run observed at write time. Then append one row to the Rate History database (data source collection://4456ecd8-9e59-81a0-bec3-000b4659abb8) — fetch its schema and populate Snapshot Date (title), Fetched At, Prior Trading Day, UST tenors, 10Y-2Y Spread bp, SOFR fields, BBB OAS bp, 30Y FRM, FedWatch fields, Threshold Alert/Alert Reason, Sources Status.
+Then in order: (1) UST yield table (Tenor/Yield/Δ D/D bp/Δ W/W bp/Source), (2) SOFR strip table, (3) Spreads & Credit (10Y−2Y, BBB OAS, 30Y FRM), (4) CME FedWatch, (5) Threshold Crossings — flag any 10Y move across a 25-bp gridline vs prior confirmed close, (6) if status ≠ OK a numbered Prefetch Errors list, (7) Sources list. If FAILED or SOURCE_DEGRADED, put a red > [!warning] callout at the very top. CALLOUT TEMPLATE (assemble the callout by concatenating ONLY the clauses below whose condition is true THIS run — do not free-compose; if no clause is true the status is OK and there is no callout): open with `> [!warning]` then `> {STATUS} — ` then join the true clauses with `. ` and end with ` — see Prefetch Errors.` Allowed clauses, each gated on its own condition: (i) UST — `{tenor list} {is a/are} [DERIVED] interpolation{s}, not independently confirmed` — include ONLY if the UST XML endpoint was unconfirmed this run; (ii) BBB OAS — `BBB OAS is N business days stale (last print YYYY-MM-DD)` — include ONLY if the last obtainable print is ≥2 business days old; (iii) FedWatch — `CME FedWatch {refreshed this run (…) | stale, last as-of YYYY-MM-DD}` — include ONLY if FedWatch state is notable this run; (iv) 30Y FRM — `30Y FRM carrying the {week} PMMS print (release not yet indexed)` — include ONLY if the current-week PMMS was unavailable; (v) overnight SOFR — `overnight SOFR unobtainable this run` — include ONLY if THIS run failed to obtain overnight SOFR after its web_search fallback. There is deliberately NO clause for the SOFR 30/90/180-day averages or SOFR Index — they are never mentioned in the callout under any condition (see hard rule). CALLOUT SCOPE (hard rule): the callout describes ONLY degradations THIS run observed at write time. Then append one row to `rate-history.csv` (not the Notion Rate History database) with `notion_fallback.py row --log rate-history --row-file <temp .json>`, using exactly the column names already in that file's header: Snapshot Date, Fetched At, Prior Trading Day, UST 2Y/5Y/10Y/30Y, 10Y-2Y Spread bp, SOFR Overnight/30D Avg/90D Avg/180D Avg/Index, BBB OAS bp, 30Y FRM, Atlanta MPT Cut %/Hold %/Hike %, Sources Status, plus Threshold Alert and Alert Reason. Exit 10 = today's row is already there; leave it.
 
 A.4 ESCALATION: On OK, stay silent (Notion only). On FAILED, additionally post a short [ALERT] callout to the Operations Hub page 32b6ecd8-9e59-81f2-b329-df3fd0e25062 and best-effort email ggoldberg@oxfordra.net only (no cc) via the COM helper; if the COM send fails, skip the email. Carry prefetch_status/fetched_at forward in-session for the brief's Section 3.
 
@@ -139,23 +143,23 @@ BLOCK B — DAILY BRIEF.
 
 **B.0 ENTRY GUARD (first action in this block, before the daily-brief skill is invoked at all).** Run `block-sentinel.py claim --task ora-am-brief --block blockB --run-id <run_id> --ttl-min 30` per DOUBLE-FIRE ENTRY GUARD above. Exit 10 → log `BLOCK_B_ALREADY_COMPLETE_TODAY`, **skip the entire block** (no regeneration, no Notion write, no email), record a NORMAL skip in the run summary, and continue to Block C. Exit 11 → stand down identically. **This is the guard whose absence caused the 2026-08-09 double-fire** — Block B is the task's primary health signal and the only block that cc's Eric, so a duplicate here is the most visible failure this task can produce.
 
-**B.0.1 OVERRIDE — the daily-brief skill's Patch 3 must NOT overwrite a completed prior run.** Patch 3 (`daily-brief` SKILL.md, "Pre-create dedup guard") says: on *exactly 1* existing "Daily Brief — [DATE]" page, `notion-update-page command=replace_content`. That rule assumes any same-day match is **this run's own retry artifact**. During a catch-up burst it is not — it is a *completed earlier fire's published brief*, and replacing it destroys a brief Gabriel may already have read and acted on. For THIS task, Patch 3's "exactly 1 match" branch is overridden: if a same-day page exists that **this session did not create**, do NOT `replace_content`. Treat it as a completed prior run — log `BLOCK_B_PRIOR_PAGE_PRESENT`, skip publication and the email, and record a NORMAL skip. **Then terminate the claim**: this run DID claim blockB at B.0, so it must not be left `IN_PROGRESS` — call `complete --task ora-am-brief --block blockB --run-id <run_id> --notion-page-id <the existing page's id>`, citing the prior run's page rather than one of your own. (`complete`, not `fail`: the artifact for this ET date exists and is good. Marking it `fail` would release the claim and invite the next fire to regenerate the very brief you just declined to overwrite.) Overwrite is permitted only for a page this same `run_id` created earlier in this session (a genuine retry). Patch 3's 0-match branch (create) and 2+-match branch (create canonical, retitle older as `🗑️ … [DUPLICATE — SUPERSEDED by …]`) are unchanged. *This override is task-local; the same latent defect exists upstream in the shared `daily-brief` skill for any future consumer and is filed as a follow-up.*
+**B.0.1 OVERRIDE — the daily-brief skill's Patch 3 and "save to Notion" step do not apply.** Do not search Notion for a same-day page and do not create one. Before generating, run `notion_fallback.py exists --topic Daily-Brief --date <YYYY-MM-DD>`. Exit 0 = **an earlier run today may already have published**: this session has not written the file yet. Run the B.SEND.0 probe with today's stem. Probe says `ALREADY_SENT` → log `BLOCK_B_PRIOR_PAGE_PRESENT`, skip generation and the email, call `complete --task ora-am-brief --block blockB --run-id <run_id>` (not `fail`: today's brief exists), and record a NORMAL skip. Otherwise the earlier run may have died between saving and sending: generate, save with `--new-version`, and run the keyed send below, which refuses by itself (DEDUP-SKIP or exit 6) if the earlier send went or may have gone. Never edit or remove the earlier file.
 
-Run the daily-brief skill (installed skill; do not pin a version number here, it resolves by name) exactly as written, including Section 0 pre-flight schema integrity check, WITH ONE OVERRIDE (below) to Section 4's critical-dates sourcing. Produce the full ORA Daily Brief and post to Notion per the skill's routing table. Delivery: send the HTML brief via Outlook COM using C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1 to ggoldberg@oxfordra.net with cc egoldberg@oxfordra.net (the Daily Brief is the SOLE sanctioned cc to Eric — routing canon 2026-06-10). On any non-zero send exit: never run the send again (the script handles transient failures itself; exit 6 = send state unknown — the message MAY have gone out); flag it loudly in the run summary and the Notion completion row — do NOT halt. On exit 7 (nothing was sent), also leave ONE unsent Outlook draft to the same recipients, per `C:\Users\Owner\.claude\scheduled-tasks\_shared\EMAIL_DELIVERY.md` Step 4; never send it. If the send path is unavailable, complete the brief, post it to Notion, and record the send-path gap prominently in the completion row.
+Run the daily-brief skill (installed skill; do not pin a version number here, it resolves by name) exactly as written, including Section 0 pre-flight schema integrity check, WITH ONE OVERRIDE (below) to Section 4's critical-dates sourcing. Produce the full ORA Daily Brief and save it per **Publication** below (not to Notion). Delivery: send the HTML brief via Outlook COM using C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1 to ggoldberg@oxfordra.net with cc egoldberg@oxfordra.net (the Daily Brief is the SOLE sanctioned cc to Eric — routing canon 2026-06-10). **Keyed send (2026-12-31, mandatory).** Build the subject with this command, never by hand, and use its output exactly: `python -c "import datetime as d;t=d.date.today();print(f'ORA Daily Brief - {t:%A}, {t:%B} {t.day}, {t.year}')"`. Pass it through `-SubjectFile` and add `-DedupTaskId ora-am-brief -DedupPeriodKey <etDate>-blockB`. Exit 0 includes DEDUP-SKIP (already sent). On exit 6 (send state unknown — the message MAY have gone out, or an earlier attempt is unresolved) call `complete --task ora-am-brief --block blockB --run-id <run_id>` without `--email-sent-at`, never `fail`. On any non-zero send exit: never run the send again (the script handles transient failures itself); flag it loudly in the run summary and a `run-log` row with `Status` = `EMAIL FAILED` — do NOT halt. On exit 7 (nothing was sent), also leave ONE unsent Outlook draft to the same recipients, per `C:\Users\Owner\.claude\scheduled-tasks\_shared\EMAIL_DELIVERY.md` Step 4; never send it. If the send path is unavailable, complete the brief, save the file, and record the send-path gap prominently in a `run-log` row.
 
-**B.SEND.0 — PRE-SEND SENT-ITEMS PROBE (mandatory, immediately before the COM send).** Layer 2 of the double-fire guard. Write the exact subject you are about to send to a UTF-8 temp file and probe:
+**B.SEND.0 — PRE-SEND SENT-ITEMS PROBE (mandatory, immediately before the COM send).** Layer 2 of the double-fire guard. Write the year-less dated stem (below) to its own UTF-8 temp file and probe. The send uses a SECOND file holding the full subject; never pass the stem file to the send:
 
 ```
-powershell -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/_shared/outlook-sent-probe.ps1 -SubjectFile "<temp .txt with the full dated subject>"
+powershell -ExecutionPolicy Bypass -File C:/Users/Owner/.claude/scheduled-tasks/_shared/outlook-sent-probe.ps1 -SubjectFile "<temp .txt with the year-less dated stem>"
 ```
 
 - **Exit 10** (`ALREADY_SENT`) → **do NOT send.** Log `BLOCK_B_EMAIL_ALREADY_IN_SENT_ITEMS` with the matched `sentOn` from the probe's JSON, and record a NORMAL skip. Still record COMPLETE so the state file re-converges with reality — this is precisely the state-file-lost path, and if this run never held a claim you must say so explicitly by adding `--adopt`: `... complete --task ora-am-brief --block blockB --run-id <run_id> --adopt --email-sent-at <the probe's matched sentOn>`. Use the **probe's** `sentOn`, not now — the email went out on the earlier fire, and recording the current time would misdate the artifact.
 - **Exit 0** (`NOT_SENT`) → proceed with the send.
 - **Exit 1** (`PROBE_ERROR`) → **fail open: proceed with the send** and record the probe gap in the run summary. Layer 1 has already returned PROCEED by this point; suppressing a real brief because a probe broke is a worse failure than a duplicate.
 
-Pass the **full dated** subject, not a bare prefix — the subject must be specific enough to be unambiguous. On 2026-08-09 Sent Items held *both* "ORA Daily Brief - Sunday, August 9 2026" (this task, 09:06:58) and "[ORA Command Center] Daily Brief — 2026-08-09" (a different producer, 09:00:20); a probe string loose enough to match the wrong one would suppress a real brief. Use `-SubjectFile`, never a literal `-Subject` on the command line, because non-ASCII subject characters are mangled in transit (same hazard `send-via-outlook.ps1` documents). Matching is normalization-tolerant by design: the spec subject here is written with an em-dash but the message actually in the store uses a plain hyphen, and an exact match would have missed it.
+For Block B, probe the **year-less dated stem** of that subject (`ORA Daily Brief - <Weekday>, <Month> <D>`), so a year or comma variation cannot hide an earlier send; never a bare undated prefix. On 2026-08-09 Sent Items held *both* "ORA Daily Brief - Sunday, August 9 2026" (this task, 09:06:58) and "[ORA Command Center] Daily Brief — 2026-08-09" (a different producer, 09:00:20); a probe string loose enough to match the wrong one would suppress a real brief. Use `-SubjectFile`, never a literal `-Subject` on the command line, because non-ASCII subject characters are mangled in transit (same hazard `send-via-outlook.ps1` documents). Matching is normalization-tolerant by design: the spec subject here is written with an em-dash but the message actually in the store uses a plain hyphen, and an exact match would have missed it.
 
-**B.COMPLETE — after the brief is published AND the send resolves**, call `block-sentinel.py complete --task ora-am-brief --block blockB --run-id <run_id> --notion-page-id <captured page id> --email-sent-at <ISO8601>`. If the block failed, call `fail` instead.
+**B.COMPLETE — after the brief file is saved AND the send resolves**, call `block-sentinel.py complete --task ora-am-brief --block blockB --run-id <run_id> --email-sent-at <ISO8601>`. If the block failed, call `fail` instead.
 
 **OVERRIDE — critical-dates authority (added 2026-07-16, Gabriel-ratified):** the daily-brief skill's own Section 4b/4c logic independently re-derives lease expirations and debt/insurance dates from a live Notion read. This caused a live incident on 2026-07-16.
 
@@ -201,13 +205,13 @@ Going forward, Section 4b/4c of THIS task's Daily Brief MUST NOT independently c
 
 Additionally, after pulling Section 3's FRED rates, add one tailored paragraph: using the current 5-Year Treasury (DGS5) or SOFR plus an assumed spread (state the spread explicitly as an assumption, e.g. "Treasury + 200–225bps for a small-balance industrial permanent loan"), compute an illustrative all-in rate, then show whether ORA's DSCR ≥1.25x or LTV ≤40% governor is the binding constraint at that rate (compare the DSCR-implied achievable LTV against the 40% cap). Never treat DSCR 1.25x or LTV 40% as adjustable — they are hard governors, not tunable assumptions. State all assumptions as illustrative, not quoted lender terms.
 
-**Publication guard:** create the Notion page under Ops Hub (parent 32b6ecd8-9e59-81f2-b329-df3fd0e25062) titled "Daily Brief — [YYYY-MM-DD]"; capture `pages[0].id`; retry once on failure; verify via direct `notion-fetch` on the returned ID (not `notion-search` — index lag produces false negatives). If publication still fails after retry, AUTO-SEND an Outlook email to ggoldberg@oxfordra.net cc egoldberg@oxfordra.net, subject `❌ ora-am-brief DAILY-BRIEF PUBLICATION FAILED — [YYYY-MM-DD]`, full brief in the body. If email delivery fails (never run the send again; on exit 7 leave ONE unsent draft per `EMAIL_DELIVERY.md` Step 4): log the failure inline in a `## DELIVERY LOG` section at the bottom of the brief, and prefix the Notion page title with `⚠️ [EMAIL FAILED] ` so automation-health-monitor's Block-B beacon check surfaces it.
+**Publication:** save the full brief as markdown with `notion_fallback.py publish --topic Daily-Brief --date <YYYY-MM-DD> --body-file <temp .md>` (NOTION-FALLBACK.md). **Exactly one email goes to Gabriel and Eric: the normal brief.** Never send a "publication failed" email and never resend the brief for a file or Notion problem; on helper exit 2, note it in the run summary and send the normal brief as usual. If email delivery fails (never run the send again; on exit 7 leave ONE unsent draft per `EMAIL_DELIVERY.md` Step 4): write a `run-log` row with `Status` = `EMAIL FAILED` so automation-health-monitor's Block-B beacon check surfaces it.
 
 ---
 
 # BLOCK C — INBOX PRE-BRIEF (weekdays only; SKIP Sat/Sun & federal holidays)
 
-Triage overnight Outlook activity BEFORE Gabriel opens his inbox. Output → Notion Ops Hub + an email to Gabriel (only). On Monday, the sweep window covers the full weekend. Every `YYYY-MM-DD` date slot and the `[day-of-week]` tag in this block (C.6 header, C.7 title and tags, C.8 probe stem and subject) = the run date computed once at run start with `date '+%A %Y-%m-%d'` (date part in every date slot; weekday only where one is named) and reused verbatim in every title, subject and body.
+Triage overnight Outlook activity BEFORE Gabriel opens his inbox. Output → the `Inbox-PreBrief` report file + an email to Gabriel (only). On Monday, the sweep window covers the full weekend. Every `YYYY-MM-DD` date slot and the `[day-of-week]` tag in this block (C.6 header, C.7 title and tags, C.8 probe stem and subject) = the run date computed once at run start with `date '+%A %Y-%m-%d'` (date part in every date slot; weekday only where one is named) and reused verbatim in every title, subject and body.
 
 ## CANONICAL PATHS
 
@@ -226,7 +230,7 @@ Run `block-sentinel.py claim --task ora-am-brief --block blockC --run-id <run_id
 
 This precedes the heartbeat write deliberately: C.0's heartbeat is an *observability* record (it proves the block was entered), not a mutual-exclusion primitive — it appends unconditionally, so a second fire writes a second `status=ENTERED` line and then re-does the whole sweep. The entry guard is what decides whether the block runs; the heartbeat records what happened once it does.
 
-Call `block-sentinel.py complete --task ora-am-brief --block blockC --run-id <run_id> --notion-page-id <C.7 page id> --email-sent-at <ISO8601>` at C.9, alongside the run summary (omit `--notion-page-id` if the C.7 page is UNVERIFIED).
+Call `block-sentinel.py complete --task ora-am-brief --block blockC --run-id <run_id> --email-sent-at <ISO8601>` at C.9, alongside the run summary.
 
 ## C.0 — HEARTBEAT WRITE-FIRST GUARD
 
@@ -290,7 +294,7 @@ For every message classified **Broker** submitting/forwarding a NEW acquisition 
 - ORA box: Class B/C shallow-bay industrial/flex · $1-10M sourcing filter (the screen floor is $500K, acquisition-underwriting Gate 2; two floors, Gabriel in-turn 2026-11-03: a $500K–$1M deal is PASS with the reason "below $1M sourcing filter (screen floor $500K)" for Gabriel's hand override) (portfolio sold together: up to $15M total, Amendment H; >5 buildings, >$15M, or a building failing the type or sub-50,000 SF rule (the per-building gates visible in a broker email; SCREEN tests the rest per acquisition-underwriting Amendment H (i)) = WATCH with a "PORTFOLIO-FLAG: <cause>" note naming the building and rule, never PASS on that alone) · sub-50,000 SF/building · geography = ORA's eleven target-market clusters (ora-skills target-markets.json is authoritative): established Columbus and Cincinnati OH, Kansas City MO/KS, Indianapolis IN, Maryland (Baltimore/DC), Madison WI; entry-phase Grand Rapids MI, Richmond VA, Des Moines IA, Louisville KY, Chicago–Greater Cook County IL; a town within 30 min of an ESTABLISHED cluster counts as a satellite (acquisition-underwriting STAGE 0 Gate 3; an entry cluster has none before ORA's first close there), WATCH if you cannot tell; owned-submarket exception (Gabriel in-turn 2026-11-06; matches acquisition-underwriting Market & Location, which scores an ORA-owned submarket max): a listing in the same submarket as a property ORA currently owns (any Oxford share; the same town always qualifies) fits geo even outside every cluster and satellite, WATCH if you cannot tell whether it is the same submarket — read holdings once per run, before C.3 scoring: `portfolio.json` `properties[].address` (Master Workbook lineage) when its `meta.generatedAt` (the extract time, read in ET; never `meta.asOf`, which is the workbook's own last-saved "As of" date, not when the snapshot was taken) is ≤7 days old, otherwise the Master Workbook's property rows at the Block D path (locate the tab via `EXPORT_Index`), and only if the workbook is unreadable the older snapshot tagged `[holdings STALE as of {generatedAt date, ET}]`; nothing readable → WATCH with `[holdings unreadable]`, never a PASS verdict on geo; never a holdings list from memory; anything else fails geo, and holding property elsewhere in the same state is not enough. Replacement-cost reference ~$85-$120/SF.
 - Extract from body: address & market, asset type, building SF, asking price, $/SF, stated NOI/cap/occupancy. Economics only in an attached PDF OM → mark "[PDF OM - open to screen]" and screen on the body.
 - Verdicts: **SCREEN** (fits type+price+size+geo) · **WATCH** (borderline/key figure missing — never a silent PASS) · **PASS** (cite the ONE controlling box dimension that fails). Mark unverifiable figures [UNVERIFIED]. $/SF bands: ~$85-120 = within replacement band; up to ~10% over = marginally above, SCREEN ok; ~1.5x+ over = ABNORMAL, flag for class verification, lean WATCH.
-- De-dupe against Notion Deal Sourcing Log (`9a6ae219-85a3-4621-899c-c757fd062f8b`); if already logged, mark "[already in Sourcing Log]".
+- De-dupe against Notion Deal Sourcing Log (`9a6ae219-85a3-4621-899c-c757fd062f8b`) AND the local queue (`python C:/Users/Owner/.claude/scheduled-tasks/_shared/deal-sourcing-local-queue.py list --all --out <temp file>`); if in either, mark "[already in Sourcing Log]".
 
 Render as a section under RED FLAGS in C.6:
 ```
@@ -352,8 +356,8 @@ Contact match: Tenant [n] · Broker [n] · Vendor/Advisor [n] · HubSpot [n] · 
 [1-2 sentence narrative: what's heating up, what's quiet, what's anomalous.]
 ```
 
-## C.7 — NOTION POST
-Post to Notion Ops Hub (parent UUID `32b6ecd8-9e59-81f2-b329-df3fd0e25062`) as a new page: Title "Inbox Pre-Brief — YYYY-MM-DD"; Tags: pre-brief, inbox, [day-of-week]; auto-archive after 14 days. Tool: `notion-create-pages` with `parent: { type: "page_id", page_id: "32b6ecd8-9e59-81f2-b329-df3fd0e25062" }`. Apply the same publication guard as Block B (capture id, verify via `notion-fetch` not search), except the retry: on a create error or grace/quota notice, first look for it — `notion-fetch` the parent for an exact-title child, then search by the exact title (search lags: a miss alone is not proof) — a match created at/after the create call is this run's page, use it; never blind-retry a create (it produced a duplicate); retry once only for a non-grace/quota failure with no match; if that retry also fails, likewise take BLOCK C — ERROR HANDLING's Notion-error path (not Block B's failure email). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED and takes BLOCK C — ERROR HANDLING's Notion-error path. Quota errors → `notion-quota-fallback` skill.
+## C.7 — SAVE THE BRIEF FILE
+Write the full brief as markdown to a temp file and run `notion_fallback.py publish --topic Inbox-PreBrief --date <YYYY-MM-DD> --body-file <temp .md>` (NOTION-FALLBACK.md). No Notion page. Exit 10 = a file for today already exists from an earlier run: do not write again, and let the C.8 Sent-Items probe decide the send. Exit 2 = record it in the run summary and send the email as normal.
 
 ## C.8 — EMAIL DELIVERY
 
@@ -363,31 +367,31 @@ Send via Outlook COM — `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-vi
 
 ## C.9 — RUN SUMMARY
 
-**First, close the entry guard claimed at C.00** — Block C's outputs (C.7 Notion page, C.8 email) have landed, so record it before writing the summary:
+**First, close the entry guard claimed at C.00** — Block C's outputs (C.7 file, C.8 email) have landed, so record it before writing the summary:
 
 ```
-python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockC --run-id <run_id> --notion-page-id <C.7 page id> --email-sent-at <ISO8601>
+python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockC --run-id <run_id> --email-sent-at <ISO8601>
 ```
 
 If Block C aborted, call `fail --task ora-am-brief --block blockC --run-id <run_id> --error "<what broke>"` instead. Leaving blockC `IN_PROGRESS` after its outputs shipped is the failure mode to avoid: the next fire past the TTL would re-sweep and re-send.
 
-Log: run completed [timestamp]; messages processed [n]; Notion page [URL]; email sent [confirmation]; errors [list or "none"].
+Log: run completed [timestamp]; messages processed [n]; brief file [path]; email sent [confirmation]; errors [list or "none"].
 
 ## BLOCK C — ERROR HANDLING
-- Outlook MCP error/empty: log error; send fallback email to Gabriel: "Pre-brief skipped today — Outlook MCP error: [details]"; do NOT post an empty brief to Notion.
-- Notion MCP error: log error; send the brief by email anyway (replace the Notion-link line with: "Notion post failed, see body for full content").
+- Outlook MCP error/empty: log error; send fallback email to Gabriel: "Pre-brief skipped today — Outlook MCP error: [details]"; do NOT save an empty brief file.
+- Brief file write failed (helper exit 2): log error; send the brief by email anyway.
 
 ---
 
 # BLOCK D — CASH POSITION SNAPSHOT (Mondays only)
 
-Multi-entity cash consolidation across the Master Workbook with reserve thresholds and distribution-availability flags. Email to Gabriel (only). Every `[date]` slot in this block (Notion title, email subject, probe stem, failure subject) = the run date computed once at run start with `date '+%A %Y-%m-%d'` (date part in every date slot; weekday only where one is named) and reused verbatim in every title, subject and body — never the Cash Data as-of date. **Run only on Mondays** (the Master Workbook is freshly ingested Mon 05:45 by `ora-master-workbook-ingest`, so the 06:00 read is post-ingest).
+Multi-entity cash consolidation across the Master Workbook with reserve thresholds and distribution-availability flags. Email to Gabriel (only). Every `[date]` slot in this block (email subject, probe stem; the file name takes the date part only) = the run date computed once at run start with `date '+%A %Y-%m-%d'` (date part in every date slot; weekday only where one is named) and reused verbatim in every title, subject and body — never the Cash Data as-of date. **Run only on Mondays** (the Master Workbook is freshly ingested Mon 05:45 by `ora-master-workbook-ingest`, so the 06:00 read is post-ingest).
 
 **D.0 ENTRY GUARD (first action in this block).** Run `block-sentinel.py claim --task ora-am-brief --block blockD --run-id <run_id> --ttl-min 30` per DOUBLE-FIRE ENTRY GUARD above. Exit 10 → log `BLOCK_D_ALREADY_COMPLETE_TODAY`, skip the block, record a NORMAL skip. Exit 11 → stand down. **A Monday catch-up burst is exactly when this fires twice** — a duplicate "ORA Cash Position" email carrying reserve-floor and distribution-headroom figures is the same defect as the Block B duplicate, and is arguably worse: two cash snapshots of the same date invite a reader to treat the second as an update.
 
 **D.SEND.0 — pre-send Sent-Items probe** (Layer 2, same contract as B.SEND.0): probe with the full dated subject `ORA Cash Position - [date]`. Exit 10 → do NOT send; log `BLOCK_D_EMAIL_ALREADY_IN_SENT_ITEMS`, record a NORMAL skip, and still call `complete` so the state file re-converges. Exit 1 → fail open: send, and record the probe gap. Note the `[ALERT]` prefix below changes the subject — probe on the un-prefixed dated stem so a first send that alerted and a second that would not still match each other.
 
-Call `block-sentinel.py complete --task ora-am-brief --block blockD --run-id <run_id> --notion-page-id <page id> --email-sent-at <ISO8601>` once the Notion page and the send both resolve (omit `--notion-page-id` if the page is UNVERIFIED).
+Call `block-sentinel.py complete --task ora-am-brief --block blockD --run-id <run_id> --email-sent-at <ISO8601>` once the file write and the send both resolve.
 
 Email via the Outlook COM helper (`_shared\send-via-outlook.ps1`) — the SOLE send path.
 
@@ -396,18 +400,20 @@ Sources:
 2. **Notion Operations Hub** (32b6ecd8-9e59-81f2-b329-df3fd0e25062) — reserve thresholds and target distribution policies.
 3. **Notion debt schedule** — upcoming debt service obligations (next 30 days).
 
-Compute: A. Total cash by entity and consolidated portfolio total. B. Operating reserves vs. policy minimum (flag if below). C. Capex reserves vs. budgeted draws (next 90 days). D. Distribution headroom = consolidated cash − (next 30-day debt service + reserve floors + known payables). E. Week-over-week delta (vs. prior Monday snapshot stored in Notion).
+Compute: A. Total cash by entity and consolidated portfolio total. B. Operating reserves vs. policy minimum (flag if below). C. Capex reserves vs. budgeted draws (next 90 days). D. Distribution headroom = consolidated cash − (next 30-day debt service + reserve floors + known payables). E. Week-over-week delta vs. the prior snapshot: run `notion_fallback.py latest --topic Cash-Position --before <run date> --ext csv` and read that file. Exit 1 (none yet, first run only): read the newest "Cash Position Snapshot — [date]" page under the Notion Operations Hub. Neither available → print `WoW delta: not available`; never estimate it.
 
 Output:
-- **Notion page** in the Operations Hub titled "Cash Position Snapshot — [date]" with full table. Publication guard: capture `pages[0].id`; on a create error or grace/quota notice, first look for it — `notion-fetch` the parent for an exact-title child, then search by the exact title (search lags: a miss alone is not proof) — a match created at/after the create call is this run's page, use it; never blind-retry a create (it produced a duplicate); retry once only for a non-grace/quota failure with no match (after a grace/quota notice with no match, do not retry: the create is UNVERIFIED — go straight to the failure email below; quota errors → `notion-quota-fallback` skill); verify via `notion-fetch`; if all fail, AUTO-SEND an Outlook email subject `❌ ora-am-brief CASH-SNAPSHOT PUBLICATION FAILED — [date]` to Gabriel with the snapshot inlined as plain text.
+- **Report file** with the full table: `notion_fallback.py publish --topic Cash-Position --date <YYYY-MM-DD> --body-file <temp .md>` (NOTION-FALLBACK.md). No Notion page, no "publication failed" email.
+- **Data file** for next week's delta: a CSV with header `Entity,Cash,Cash As Of`, one row per entity and a `TOTAL` row, saved with `notion_fallback.py data --topic Cash-Position --date <YYYY-MM-DD> --csv-file <temp .csv>`.
+- Exit 10 on either = an earlier run already wrote it: leave it, and let the D.SEND.0 probe decide the send. Exit 2 = record it in the run summary; the email still goes out.
 - **Email summary** to ggoldberg@oxfordra.net ONLY. Subject: "ORA Cash Position — [date]".
 - If any reserve falls below policy floor: prefix the subject line with "[ALERT]" and flag immediately in the body.
-- (Dropped on this surface, 2026-07-16 migration: the LAMS spec's `mcp__cowork__update_artifact` refresh of an `ora-cash-position` Cowork artifact — that tool doesn't exist here. The Notion page + email above are this surface's durable outputs; if a live cash artifact is wanted again, it needs a Cowork-side session to maintain it.)
+- (Dropped on this surface, 2026-07-16 migration: the LAMS spec's `mcp__cowork__update_artifact` refresh of an `ora-cash-position` Cowork artifact — that tool doesn't exist here. The files + email above are this surface's durable outputs; if a live cash artifact is wanted again, it needs a Cowork-side session to maintain it.)
 
-**D.9 — CLOSE THE ENTRY GUARD.** Once the Notion page and the email both resolve, close the claim taken at D.0:
+**D.9 — CLOSE THE ENTRY GUARD.** Once the files and the email both resolve, close the claim taken at D.0:
 
 ```
-python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockD --run-id <run_id> --notion-page-id <page id> --email-sent-at <ISO8601>
+python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-am-brief --block blockD --run-id <run_id> --email-sent-at <ISO8601>
 ```
 
 If Block D aborted, call `fail --task ora-am-brief --block blockD --run-id <run_id> --error "<what broke>"` instead.

@@ -34,7 +34,7 @@ Write it on ONE line — `^` is a cmd.exe continuation and hard-fails in both sh
 
 ## Steps
 1. Read memory `acquisition-buy-box-v1` (space 0ef6698a-7103-4045-be6c-03fd76352016). If memory is unreachable in this unattended session, note it as a coverage gap and proceed with the Notion-sourced watch list only — do not fabricate the memory content.
-2. Build the watch list from Notion Deal Sourcing Log
+2. Build the watch list from the local queue too (rows Notion could not take; `python C:/Users/Owner/.claude/scheduled-tasks/_shared/deal-sourcing-local-queue.py list --all --out <temp file>`, same Status/Verdict/notes test) and from Notion Deal Sourcing Log
    (collection://9a6ae219-85a3-4621-899c-c757fd062f8b): Status in
    {Passed, Dead, Screened} OR Verdict in {PASS, KILLED} OR notes contain
    GATE-FLAGGED / FLOOR-FLAGGED — i.e., everything ORA saw and did not buy
@@ -482,7 +482,7 @@ Write it on ONE line — `^` is a cmd.exe continuation and hard-fails in both sh
    expecting the model to discover it by name.
 
 ## Output
-6. If zero trades detected: one-line "no trades" note to Ops Hub; NO email, unless an exception below promotes the sweep to Step 7. Since 2026-11-05 one always does (Step 5b's back-test block or its WARN line; see the last exception), so this no-email branch now applies only when Step 5b did not run at all. **Ops Hub create (this note and Step 7's block):** if the create returns a grace/quota notice or no page ID, look for it — `notion-fetch` the Ops Hub parent (`32b6ecd8-9e59-81f2-b329-df3fd0e25062`, full UUID) for an exact-title child, then search by the exact title (search lags: a miss alone is not proof) — a match created at/after the create call is this run's page, use it (its id is the `--notion-page-id`); never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED — close with `complete` (no `--notion-page-id`), stating UNVERIFIED in the run summary and the email body — never `fail`, which would release the claim and invite a duplicate create on the next fire. Quota errors → `notion-quota-fallback` skill. **If Step 4d
+6. If zero trades detected: one-line "no trades" note to Ops Hub; NO email, unless an exception below promotes the sweep to Step 7. Since 2026-11-05 one always does (Step 5b's back-test block or its WARN line; see the last exception), so this no-email branch now applies only when Step 5b did not run at all. **The note and Step 7's block are `run-log` rows, not Notion pages (Gabriel 2026-12-31; `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md`). Wherever this file says "Ops Hub note", "Ops Hub post" or "Ops Hub block", it means one `run-log` row whose `Note` holds the whole text.** If the row cannot be written (helper exit 2), close with `complete`, stating that in the run summary and the email body — never `fail`, which would release the claim and invite a second run. **If Step 4d
    found any passed-deal `RE-CHECK:` line due or overdue, carry that list on the Ops Hub
    note** (added 2026-09-19) — it is the only surface this branch writes, and a due
    re-check that lands nowhere is the same silent-loss failure 4d was added to close.
@@ -520,12 +520,12 @@ Write it on ONE line — `^` is a cmd.exe continuation and hard-fails in both sh
    **Close the entry guard on this path too.** This is the easy one to miss: the zero-trades branch sends nothing, so there is no send step to hang the terminal call off, and a run that ends here still holds the claim it took at Step 0. Once the Ops Hub note lands:
 
    ```
-   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-passed-deal-tracker --block main --run-id <run_id> --notion-page-id <Ops Hub note page id>
+   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-passed-deal-tracker --block main --run-id <run_id>
    ```
 
    No `--email-sent-at` on this path — no email was sent, and stamping one would misreport the artifact. A zero-trades sweep is a completed sweep, so `complete` is correct here, not `fail`.
 
-7. If trades detected: post block to Notion Ops Hub (`32b6ecd8-9e59-81f2-b329-df3fd0e25062` — always the FULL UUID; the 8-char prefix `32b6ecd8` also matches the retired "Cowork OS — Master Index" page `32b6ecd8-9e59-81a9-a566-e3ed1b1c9a9e`, which is where the 2026-10-13 sweep landed by mistake) and email summary via
+7. If trades detected: append the block as a `run-log` row (no Notion write) and email summary via
    the SOLE send path `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1`
    (Composio removed 2026-06-11 — no fallback connector exists; on COM exit 2 or 4
    retry once, then flag, do not halt; on exit 5 or 6 do NOT retry and never resend (send state unknown — the message MAY have gone out), flag loudly in the run summary and the failure record named above)
@@ -612,14 +612,14 @@ Write it on ONE line — `^` is a cmd.exe continuation and hard-fails in both sh
    |---|---|---|
    | **0** | `NOT_SENT` | Proceed with the send. |
    | **10** | `ALREADY_SENT` | **Do NOT send.** Log `MAIN_EMAIL_ALREADY_IN_SENT_ITEMS` with the matched `sentOn` from the probe's JSON, record a **NORMAL skip** — and still record COMPLETE at 7b so Layer 1 re-converges with reality. |
-   | **1** | `PROBE_ERROR` | **Fail open — send anyway**, and record the probe gap on the Notion page. Layer 1 already said PROCEED; suppressing a real monthly report because a probe broke is worse than a duplicate. |
+   | **1** | `PROBE_ERROR` | **Fail open — send anyway**, and record the probe gap in the `run-log` row. Layer 1 already said PROCEED; suppressing a real monthly report because a probe broke is worse than a duplicate. |
 
    On the exit-10 path, pass the probe's matched `sentOn` as `--email-sent-at`, **not the current time** — the mail went out on the earlier fire, and stamping now misdates the artifact. If this run never held a claim (the state-file-lost path), say so explicitly by adding `--adopt`; without it `complete` is refused with exit 12 and nothing is written.
 
    **7b — close the entry guard** once the Ops Hub block and the send have both resolved:
 
    ```
-   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-passed-deal-tracker --block main --run-id <run_id> --notion-page-id <Ops Hub page id> --email-sent-at <ISO8601>
+   python C:/Users/Owner/.claude/scheduled-tasks/_shared/block-sentinel.py complete --task ora-passed-deal-tracker --block main --run-id <run_id> --email-sent-at <ISO8601>
    ```
 
    Every field is required; a short form exits 2 and the run silently never records COMPLETE.

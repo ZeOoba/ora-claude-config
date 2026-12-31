@@ -106,11 +106,20 @@ Only with a RATIFIED bounded pause, evidenced by (in order): a FleetPause restor
 Unless Step 0.03 fired, establish `hostAvailableAt` (earliest confirmed dispatch of that day) from, in order: `ora-health-guard` A.0's wake-lateness alert, the Connector Pre-Flight beacon's `wake_cause`, or one run of `PY "C:/Users/Owner/.claude/maintenance/host-availability-report.py"`. A slot before `hostAvailableAt` whose `lastRunAt` is within 60 min after it → `HOST-UNAVAILABLE` (ℹ️, never emailed). More than 60 min after, or a slot that fell while the host was already up, keeps full severity. Report one grouped line. Retiming crons to dodge this was rejected 2026-08-14; do not propose it.
 
 ### 0.5b — HISTORICAL (weekly+ cadence only)
-Run ONE `notion-search` for `Automation Health` scoped to `OPSHUB` (page_size 10, max_highlight_length 0). A weekly+ task's lateness finding is `HISTORICAL` (ℹ️, `carried forward, first reported YYYY-MM-DD`) when a prior page dated after that task's `lastRunAt` exists and its next slot has not arrived. State the basis without overclaiming ("a covering search confirmed dated pages exist; bodies not re-read"). Fetch one page only when its date is within ±1 slot and ambiguous. A newer missed slot is always fresh. On search failure use the unsuppressed verdict and say so. Pages written by the LAMS-era monitor under the same title count as prior reports.
+Run `notion_fallback.py latest --topic Automation-Health --before <RUN_DATE>` and, only if it returns exit 1, ONE `notion-search` for `Automation Health` scoped to `OPSHUB` (page_size 10, max_highlight_length 0). A file counts as a prior page. A weekly+ task's lateness finding is `HISTORICAL` (ℹ️, `carried forward, first reported YYYY-MM-DD`) when a prior page dated after that task's `lastRunAt` exists and its next slot has not arrived. State the basis without overclaiming ("a covering search confirmed dated pages exist; bodies not re-read"). Fetch one page only when its date is within ±1 slot and ambiguous. A newer missed slot is always fresh. On search failure use the unsuppressed verdict and say so. Pages written by the LAMS-era monitor under the same title count as prior reports.
 
 ## Step 0.54 — Email draft fallback (send script exit 7)
 
 Search `C:/Users/Owner/.claude/scheduled-tasks/_shared/send-log.txt` for lines dated in the past 7 days that contain `FALLBACK_DRAFT_REQUIRED`. Each one is an internal email that Outlook COM failed to send twice; the producer was told to leave an unsent Outlook draft. Report each as `SEND-FALLBACK-DRAFT` (⚠️) with its timestamp and its `key=` or `shash=`, unless a later `[OK] Sent` line carries the same `key=` (or, with no key, the same `shash=`): then it is ℹ️ `SEND-FALLBACK-RECOVERED`, and any draft is stale. Never send or delete a draft. If the log cannot be read, report `SEND-FALLBACK-UNVERIFIABLE` (⚠️), never a pass.
+
+## File outputs replace Notion output pages (standing, 2026-12-31)
+
+Read `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md` first. Producers no longer create Notion pages or rows; they write files or `run-log.csv` rows. This applies to Steps 0.5b, 0.55, 0.56, 0.57, 0.9 and 0.95, the `daily` outputs of any producer, and the base skill:
+
+- For a date on or after 2027-01-01, a producer's output is its file (`exists --topic <Topic> --date <D>`) or its `run-log.csv` row (match `Task` and `Date`), never a Notion title search. For 2026-12-31 also accept the normal email or interim file. Earlier dates stay on Notion.
+- A missing file or row is a real miss: **do not apply Step 0.55a (Notion degraded) to it**, whatever `notion-publish-degraded.json` says.
+- A declared `output_contract` of type `notion_page` with a `title_pattern` (a new page each run) resolves the same way. One with a `page_id` (an updated page) is unchanged.
+- Updated-page beacons (Rate Snapshot, cowork heartbeat, preflight) are unchanged.
 
 ## Step 0.55 — Producer-consumer beacon check
 
@@ -119,14 +128,14 @@ Search `C:/Users/Owner/.claude/scheduled-tasks/_shared/send-log.txt` for lines d
 | Producer (block) | Beacon | Freshness / due |
 |---|---|---|
 | `ora-am-brief` Block A (rate) | Notion `Rate Snapshot — Current` `35e6ecd8-9e59-814f-ae22-fe99464084d1` | `prefetch_status` OK/SOURCE_DEGRADED and `fetched_at` = most recent weekday. Weekdays only. |
-| `ora-am-brief` Block B (brief) | Ops Hub child `Daily Brief — YYYY-MM-DD` | Exists for the most recent day, not title-prefixed `🗑️`/`[DUPLICATE]`/`⚠️ [EMAIL FAILED]`. Daily. |
-| `ora-am-brief` Block C (inbox) | Notion `Inbox Pre-Brief — YYYY-MM-DD` + `Claude_Workspace/_state/inbox-pre-brief-heartbeat.log` | Page exists for the most recent weekday and the log line has a terminal status (not stuck `ENTERED`). Weekdays only. |
-| `ora-am-brief` Block D (cash) | Notion `Cash Position Snapshot — YYYY-MM-DD` | Exists. Mondays only. |
+| `ora-am-brief` Block B (brief) | File `Daily-Brief` (`notion_fallback.py exists --topic Daily-Brief --date <D>`) | Exists for the most recent day, and no `run-log` row for `ora-am-brief` that day has `Status` = `EMAIL FAILED`. Daily. |
+| `ora-am-brief` Block C (inbox) | File `Inbox-PreBrief` + `Claude_Workspace/_state/inbox-pre-brief-heartbeat.log` | File exists for the most recent weekday and the log line has a terminal status (not stuck `ENTERED`). Weekdays only. |
+| `ora-am-brief` Block D (cash) | File `Cash-Position` | Exists. Mondays only. |
 | `ora-health-guard` Block B (preflight) | PRIMARY Notion `3a56ecd8-9e59-8152-83b6-c61cec736f2b` (`last_run_et`, `status`, `failed_connectors`, `log_liveness`); backup Sent Items `✅`/`⚠️ ORA Connector Pre-Flight — <date>` | Updated on its most recent Monday slot (05:15 ET). |
 | `ora-health-guard` Block A.0 (wake-lateness alert) | Email `🌙 Overnight machine-offline detected — …` | Not checked. If it and a same-day AM-cluster lateness finding coexist, they are ONE incident. |
 | `ora-cowork-heartbeat` (CC twin) | Notion `35c6ecd8-9e59-81d5-8d2c-d08002458b78` — fetch by ID, never title-search | `last_edited_time` within 16h of its most recent 05:50 slot. |
 | `ora-task-integrity-guard` | silent-on-healthy | `lastRunAt` within 8 days after its Mon 07:05 slot. **A2 beacon — ALARM ⚠️:** `~/.claude/maintenance/_state/registry-membership.log` newest line > 192h old, or `_state/fleet-heartbeat.json` `ts` > 48h old. |
-| `ora-broker-touch-cadence` | Ops Hub STEP 5 completion row | Due on the 2nd of the month only (`40 13 2 * *`). |
+| `ora-broker-touch-cadence` | `run-log.csv` row (STEP 5) | Due on the 2nd of the month only (`40 13 2 * *`). |
 | `ora-appsec-sweep` | Ops Hub completion row with both pinned repo SHAs (ora-pm + oxford-command-center) | Due Wednesdays only (`30 13 * * 3`). |
 
 Retired from the v1.29 table at the port (do not check, do not flag): `ora-pm-ledger` Blocks A/C (CC task disabled; 2026-10-30 Gabriel deferral); `ora-underwrite-doctrine-staleness-check` and `ora-monday-sync` (LAMS-dark, Step L); `ora-health-guard-fail-aging-nudge` (retired 2026-09-22); `ora-setup-audit` (retired 2026-07-07). Re-add a row only when its producer is live on CC.
@@ -178,15 +187,15 @@ Moved here 2026-12-24 from `ora-weekly-hygiene` (retired). Run all five; they ar
 
 ## Step 0.9 — Ops Hub cross-reference
 
-For each enabled task with a Notion-output side effect, search `OPSHUB` for its expected child-page title in the window. Flag: (a) `lastRunAt` older than `expectedFireTime − 30 min`, (b) no Notion output page in the window (subject to Step 0.55a), (d) a Step 0 regression, (e) Step 0.55 producer-stale-output, (f) Step 0.5 WARN-LATE/ALERT-LATE. (The v1.29 inbox-sweep checks — Step 0.75 and item (c) — are permanently retired: spend zero calls.)
+For each enabled task with a file or `run-log` output, look for it in the window (NOTION-FALLBACK.md). Flag: (a) `lastRunAt` older than `expectedFireTime − 30 min`, (b) no output file or row in the window, (d) a Step 0 regression, (e) Step 0.55 producer-stale-output, (f) Step 0.5 WARN-LATE/ALERT-LATE. (The v1.29 inbox-sweep checks — Step 0.75 and item (c) — are permanently retired: spend zero calls.)
 
 ## Step 0.95 — Duplicate-title detection + supersedes cross-link
 
-After Step 0.9, `notion-search` the literal title `Automation Health — <RUN_DATE date>`. If ≥2 pages: log `DUPLICATE-TITLE-COLLISION` (ℹ️); determine the EARLIER page by its own body evidence or `created_time`; do not create a third page; append a `⤵ SUPERSEDED` line to the earlier page and a `⤴ SUPERSEDES` line under the Summary of the later one. Non-blocking: on failure log and continue.
+After Step 0.9, run `notion_fallback.py exists --topic Automation-Health --date <RUN_DATE date>`. If a file already exists, this run writes the next version with `--new-version` and puts `⤴ SUPERSEDES <earlier file name>` under its Summary; never edit the earlier file.
 
-## Step 1 — Notion publication (with publication-success guard)
+## Step 1 — Report file (with publication-success guard)
 
-Create one page under `OPSHUB` titled `Automation Health — <RUN_DATE date>` containing, in order:
+Write one report file (no Notion page): `notion_fallback.py publish --topic Automation-Health --date <RUN_DATE date> --body-file <temp .md>`, titled `Automation Health — <RUN_DATE date>`, containing, in order:
 - The Step 0.03 headline, if any (line 1).
 - `Surface: CC/MCP (ora-automation-health-monitor v2.1, port of LAMS v1.29) · base skill vX.Y` and the liveness-assertion verdict.
 - Summary line: `[V] verified | [W] warn-late | [F] flagged | [H] host-unavailable | [PS] paused-slot | [LD] lams-dark | [P] producer-stale | [M] model-stale/untagged | [R] registry regressions | window [UTC start → UTC end]`
@@ -201,23 +210,21 @@ Create one page under `OPSHUB` titled `Automation Health — <RUN_DATE date>` co
 - Registry diff (both fleets; baseline file names and any skipped baseline with its finding; `SNAPSHOT-WRITE-INVALID` if raised).
 - QUESTIONS FOR GABRIEL (only if any) · Actions taken · audit window (UTC).
 
-While `notion-publish-degraded.json` has `active: true`: attempt the create anyway; if it succeeds and verifies, add the Advisory row `Notion create succeeded — notion-publish-degraded.json may be clearable` (never edit the flag); if it fails, Step 3's email must carry the full report (a bare notice under 5,000 bytes fails the roster's `min_bytes`).
-
-**Publication-success guard.** Capture `pages[0].id` and `url` from `notion-create-pages`. If the response has no page ID: first look for the page (recovery) — `notion-fetch` `OPSHUB` for an exact-title child, then `notion-search` the exact title (search lags; a miss alone is not proof). A match created at/after the call is this run's page: use it, do not retry. After a grace/quota notice with no match, do not retry: the create is UNVERIFIED → Step 3. Otherwise retry ONCE with the same content; never blind-retry. Quota errors → the `notion-quota-fallback` skill. Verify by `notion-fetch` of the returned ID (never `notion-search`): title matches and the ancestor path includes `OPSHUB`. Any failure → Step 3.
+**Publication-success guard.** Exit 0 and the printed `PATH=` is the proof. Exit 2: retry ONCE; still failing → Step 3, whose email must carry the full report (a bare notice under 5,000 bytes fails the roster's `min_bytes`). Do not attempt `notion-create-pages`.
 
 ## Step 2 — Alert email (only when a finding survives suppression)
 
-If any ⚠️/❌ survives (including off-fleet ⚠️/❌ such as `ACTIONS-BILLING-BLOCKED`, `OFF-FLEET-DISAPPEARED`, `BACKUP-FAILED`, `OFF-FLEET-STEP-NOT-LOADED`, `PM-CRONS-RUN-FAILED`, `PM-CRONS-LOG-UNREADABLE`, `PM-CRONS-UNVERIFIABLE`, `PM-CRONS-CHECK-NOT-LOADED`, `SEND-FALLBACK-DRAFT`, `SEND-FALLBACK-UNVERIFIABLE`, `OVERRIDE-SWEEP-FAILED`, `REPO-HOUSEKEEPING`, `BROKEN-GIT-REFS`, `OPEN-ITEM-ID-COLLISION`, `STATE-FILE-STALE`, `HOUSEKEEPING-UNVERIFIABLE`, and `LAMS-RESUMED-AGAINST-RULING`), send via `SEND` with subject `⚠️ ORA Automation Alert — <flagged class/task list> — <RUN_DATE date>`. Body: each flagged item with its class, and the Notion page link. ℹ️-only runs (model-currency, LAMS-DARK, throttle, HISTORICAL, HOST-UNAVAILABLE, PAUSED-SLOT, PROVISIONAL, OFF-FLEET-UNTRACKED) send nothing. **Exception:** `LOG-OFFSET` is ⚠️ but report-only (skill Step 1.85): it never triggers this email, so a run whose only ⚠️/❌ is `LOG-OFFSET` sends nothing. It suppresses no other finding. Pre-authorized internal send under the routing canon.
+If any ⚠️/❌ survives (including off-fleet ⚠️/❌ such as `ACTIONS-BILLING-BLOCKED`, `OFF-FLEET-DISAPPEARED`, `BACKUP-FAILED`, `OFF-FLEET-STEP-NOT-LOADED`, `PM-CRONS-RUN-FAILED`, `PM-CRONS-LOG-UNREADABLE`, `PM-CRONS-UNVERIFIABLE`, `PM-CRONS-CHECK-NOT-LOADED`, `SEND-FALLBACK-DRAFT`, `SEND-FALLBACK-UNVERIFIABLE`, `OVERRIDE-SWEEP-FAILED`, `REPO-HOUSEKEEPING`, `BROKEN-GIT-REFS`, `OPEN-ITEM-ID-COLLISION`, `STATE-FILE-STALE`, `HOUSEKEEPING-UNVERIFIABLE`, and `LAMS-RESUMED-AGAINST-RULING`), send via `SEND` with subject `⚠️ ORA Automation Alert — <flagged class/task list> — <RUN_DATE date>`. Body: each flagged item with its class, and the report file name ("saved in OneDrive outputs\notion-fallback"). ℹ️-only runs (model-currency, LAMS-DARK, throttle, HISTORICAL, HOST-UNAVAILABLE, PAUSED-SLOT, PROVISIONAL, OFF-FLEET-UNTRACKED) send nothing. **Exception:** `LOG-OFFSET` is ⚠️ but report-only (skill Step 1.85): it never triggers this email, so a run whose only ⚠️/❌ is `LOG-OFFSET` sends nothing. It suppresses no other finding. Pre-authorized internal send under the routing canon.
 **Cross-producer dedup:** before composing, one `outlook_email_search` of Sent Items for the run date against `🌙 Overnight machine-offline detected` and `[ORA Command Center] Mirror deploy`. On a same-day match add one body line naming that alert as the same root cause; still send.
 **Confirm, do not assume:** after sending, search Sent Items for the subject and state in the chat summary whether delivery was independently confirmed; also confirm the `[OK] Sent` line in `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-log.txt`.
 
 ## Step 3 — Publication-failure email (only if Step 1 failed after its one retry)
 
-AUTO-SEND via `SEND`: subject `❌ ora-automation-health-monitor PUBLICATION FAILED — <RUN_DATE date>`; body = the full report (summary + per-task verdicts, ≥5,000 bytes), the Notion error, and the parent-ID verification result, tagged `AUTO-SENT — meta-failure path, no human-in-loop available`. This subject matches the degraded-flag roster's fallback pattern for this task.
+AUTO-SEND via `SEND`: subject `❌ ora-automation-health-monitor PUBLICATION FAILED — <RUN_DATE date>`; body = the full report (summary + per-task verdicts, ≥5,000 bytes), the helper's error text, tagged `AUTO-SENT — meta-failure path, no human-in-loop available`. This subject matches the degraded-flag roster's fallback pattern for this task.
 
 ## Step 4 — Chat summary (5–10 lines)
 
-Line 1: the Step 0.03 headline if any, else the publication path (`Notion ✅` / `Notion ❌ → fallback email ✅/❌`). Then: verified/warn-late/flagged counts for CC; LAMS-DARK count + producers-without-successor count; HOST-UNAVAILABLE and PAUSED-SLOT lines (stated as NOT fleet defects; stranded outputs and RESUME-INCOMPLETE on their own line); top 3 latency outliers excluding HOST-UNAVAILABLE; producer-stale and contract-freshness flags; BLOCKED-AWAITING-GABRIEL (above the hygiene lines) with HOLD-CHECK-NOT-RUN count; model-currency count; throttle open/PROVISIONAL counts; off-fleet line (skill version, markers, findings, or `off-fleet: NOT CHECKED`); housekeeping line (Step 0.58: five results, or which did not run); registry diff (deletions/regressions only) with both snapshot file names and validator verdicts; alert-email status and whether delivery was confirmed.
+Line 1: the Step 0.03 headline if any, else the publication path (`Report file ✅` / `Report file ❌ → fallback email ✅/❌`). Then: verified/warn-late/flagged counts for CC; LAMS-DARK count + producers-without-successor count; HOST-UNAVAILABLE and PAUSED-SLOT lines (stated as NOT fleet defects; stranded outputs and RESUME-INCOMPLETE on their own line); top 3 latency outliers excluding HOST-UNAVAILABLE; producer-stale and contract-freshness flags; BLOCKED-AWAITING-GABRIEL (above the hygiene lines) with HOLD-CHECK-NOT-RUN count; model-currency count; throttle open/PROVISIONAL counts; off-fleet line (skill version, markers, findings, or `off-fleet: NOT CHECKED`); housekeeping line (Step 0.58: five results, or which did not run); registry diff (deletions/regressions only) with both snapshot file names and validator verdicts; alert-email status and whether delivery was confirmed.
 
 ## Operational notes
 
