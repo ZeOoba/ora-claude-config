@@ -311,6 +311,61 @@ if issue_script:
     expect("dedupe: class match is exact (floor-lams does not match floor-lams-extra)",
            len(muts) == 1 and muts[0][0] == "create", repr(calls))
 
+# --- recovered alerts are closed -----------------------------------------------------------------------
+close_steps = [s for s in steps if s.get("name") == "Close alerts that recovered"]
+expect("close: step present, runs on healthy and failing runs alike",
+       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success'")
+expect("close: a failure here cannot hide the alert",
+       bool(close_steps) and close_steps[0].get("continue-on-error") is True
+       and steps.index(close_steps[0]) < [s.get("name") for s in steps].index("Fail run on alert"))
+close_script = heredoc(close_steps[0]) if close_steps else ""
+expect("close: step is an extractable python heredoc", bool(close_script))
+
+
+def run_close_step(open_issues, failing):
+    """Execute the close step against a fake `gh`; return the issue numbers it closed."""
+    closed = []
+    real_run = subprocess.run
+
+    def fake_run(argv, *a, **kw):
+        assert argv[0] == "gh" and argv[1] == "issue", argv
+        if argv[2] == "list":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(open_issues), stderr="")
+        assert argv[2] == "close", argv
+        closed.append(int(argv[3]))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    cwd = os.getcwd()
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "deadman-classes.json"), "w", encoding="utf-8") as f:
+        json.dump([{"class": c, "reason": "r"} for c in failing], f)
+    os.environ["GITHUB_REPOSITORY"] = "o/r"
+    subprocess.run = fake_run
+    try:
+        os.chdir(d)
+        exec(compile(close_script, "workflow-close-step", "exec"), {"__name__": "__main__"})
+    finally:
+        subprocess.run = real_run
+        os.chdir(cwd)
+    return closed
+
+
+if close_script:
+    OPEN = [{"number": 1, "title": "FLEET DEAD-MAN [stale]: x"},
+            {"number": 2, "title": "FLEET DEAD-MAN [am-late]: x"},
+            {"number": 3, "title": "FLEET DEAD-MAN: legacy title"},
+            {"number": 4, "title": "Something else [stale]"},
+            {"number": 5, "title": "FLEET DEAD-MAN [unknown-class]: x"}]
+    expect("close: healthy run closes known dead-man classes only", run_close_step(OPEN, []) == [1, 2])
+    expect("close: a class still failing stays open", run_close_step(OPEN, ["am-late"]) == [1])
+    for blind in ("heartbeat-missing", "ts-unparseable", "floors-config"):
+        expect("close: %s means some checks never ran -> closes nothing" % blind,
+               run_close_step(OPEN, [blind]) == [])
+    used = set(re.findall(r'fail\("([a-z-]+)"', script)) | {"floor-cc", "floor-lams", "registry-cc", "registry-lams"}
+    used -= {"floor-", "registry-"}
+    listed = set(re.findall(r'"([a-z-]+)"', re.search(r"CLOSABLE = \{(.*?)\}", close_script, re.S).group(1)))
+    expect("close: its class list matches the evaluator's", used == listed, repr(used ^ listed))
+
 failed = [l for ok, l in results if not ok]
 print("%d/%d passed" % (len(results) - len(failed), len(results)))
 sys.exit(1 if failed else 0)

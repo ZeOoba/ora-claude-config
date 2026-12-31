@@ -46,7 +46,8 @@
 # On failure it opens ONE GitHub issue PER FAILURE CLASS (stale, am-late, am-not-run,
 # floor-cc, floor-lams, registry-cc, registry-lams, heartbeat-missing, ts-unparseable,
 # floors-config), titled "FLEET DEAD-MAN [<class>]: ...", and comments on that class's open
-# issue on repeat. CHANGED 2026-11-05: the old dedupe matched any open "FLEET DEAD-MAN:"
+# issue on repeat, then closes it on the first run where that check passes (2026-12-31).
+# CHANGED 2026-11-05: the old dedupe matched any open "FLEET DEAD-MAN:"
 # title, so every later failure (e.g. the floor drift from 2026-09-22) was appended as a
 # comment to issue #19, opened 2026-07-19 for a stale heartbeat, and a new failure class
 # never opened its own issue or email. That legacy "FLEET DEAD-MAN:" title no longer
@@ -272,6 +273,39 @@ jobs:
                   print("class %s: no open issue -- creating %r." % (cls, title))
                   subprocess.run(["gh", "issue", "create", "--repo", repo, "--title", title,
                                   "--body-file", "deadman-body.md"], check=True)
+          PY
+
+      # An issue left open after recovery turns the next incident into one more comment on it
+      # (OI-323: four sat open for weeks). Close a class's issue once its check runs and passes.
+      # If the heartbeat or the floors could not be read, some checks never ran: close nothing.
+      - name: Close alerts that recovered
+        if: steps.check.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          CLOSABLE = {"stale", "am-late", "am-not-run", "floor-cc", "floor-lams", "registry-cc",
+                      "registry-lams", "heartbeat-missing", "ts-unparseable", "floors-config"}
+          BLIND = {"heartbeat-missing", "ts-unparseable", "floors-config"}
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with open("deadman-classes.json", encoding="utf-8") as f:
+              failing = {e["class"] for e in json.load(f)}
+          if failing & BLIND:
+              print("not every check ran -- closing nothing.")
+          else:
+              res = subprocess.run(["gh", "issue", "list", "--repo", repo, "--state", "open",
+                                    "--limit", "500", "--json", "number,title"],
+                                   capture_output=True, text=True, check=True)
+              for issue in json.loads(res.stdout or "[]"):
+                  m = re.match(r"FLEET DEAD-MAN \[([a-z-]+)\]:", issue["title"])
+                  if m and m.group(1) in CLOSABLE - failing:
+                      print("class %s: recovered -- closing #%s." % (m.group(1), issue["number"]))
+                      subprocess.run(["gh", "issue", "close", str(issue["number"]), "--repo", repo,
+                                      "--comment", "Recovered: this check passed in the latest run. "
+                                      "A new failure opens a new issue."], check=True)
           PY
 
       - name: Fail run on alert
