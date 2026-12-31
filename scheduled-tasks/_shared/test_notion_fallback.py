@@ -1,5 +1,6 @@
 """Tests for notion_fallback.py. Run: python scheduled-tasks/_shared/test_notion_fallback.py"""
 import csv
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import json
 import os
 import subprocess
