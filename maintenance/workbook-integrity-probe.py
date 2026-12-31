@@ -121,11 +121,9 @@ def probe(path):
                         result["offendingSheets"].append(sheet)
 
     if result["totalTargets"] == 0:
-        # No worksheet rels at all is unusual but not itself the defect; say so
-        # rather than reporting a false clean.
-        result["status"] = "clean"
-        result["detail"] = ("no worksheet relationship targets found -- nothing to "
-                            "check (unusual, but not the openpyxl defect)")
+        # The Master Workbook has these; finding none means nothing was checked.
+        result["detail"] = ("no worksheet relationship targets found -- nothing was "
+                            "checked (not the openpyxl defect, but not a clean result)")
         return result
 
     if result["absoluteTargets"]:
