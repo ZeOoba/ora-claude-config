@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """workbook-integrity-probe.py: "clean" means targets were checked and all are relative."""
 import importlib.util
+import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import tempfile
 import unittest
