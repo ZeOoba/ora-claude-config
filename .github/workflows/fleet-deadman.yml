@@ -118,6 +118,8 @@ jobs:
           # GitHub issue, a false negative costs another silent 3-6h gap.
           AM_TZ = ZoneInfo("America/New_York")
           AM_DEADLINE_LOCAL_H, AM_DEADLINE_LOCAL_M = 8, 0
+          # First AM task. The push also runs at logon, so a 00:30 heartbeat says nothing about the cluster.
+          AM_START_LOCAL_H, AM_START_LOCAL_M = 5, 15
 
           reasons, lines = [], []
           classes = {}  # failure class -> first reason; one GitHub issue per class
@@ -173,6 +175,8 @@ jobs:
                       tzinfo=datetime.timezone.utc)
                   age_h = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 3600
                   lines.append("- heartbeat age: %.1fh (max %dh)" % (age_h, MAX_AGE_H))
+                  if age_h < -1:
+                      raise ValueError("heartbeat is dated in the future")
                   checked.update(("stale", "ts-unparseable"))
                   if age_h > MAX_AGE_H:
                       fail("stale", "heartbeat stale (%.1fh > %dh)" % (age_h, MAX_AGE_H))
@@ -194,6 +198,12 @@ jobs:
                       fail("am-not-run",
                           "AM cluster has NOT run today -- newest heartbeat is from %s "
                           "(machine/Desktop app likely still closed)" % ts_local.date())
+                  elif ts_local < now_local.replace(hour=AM_START_LOCAL_H, minute=AM_START_LOCAL_M,
+                                                    second=0, microsecond=0):
+                      fail("am-not-run",
+                          "no heartbeat since the AM cluster was due to start -- newest is %s, "
+                          "before %02d:%02d ET" % (ts_local.strftime("%H:%M %Z"),
+                                                  AM_START_LOCAL_H, AM_START_LOCAL_M))
                   elif ts_local > deadline_local:
                       fail("am-late",
                           "AM cluster completed LATE -- heartbeat pushed %s, %.0f min past "
@@ -206,7 +216,7 @@ jobs:
                   else:
                       checked.add("am-late")
               except Exception:
-                  fail("ts-unparseable", "heartbeat timestamp unparseable (%r)" % ts_raw)
+                  fail("ts-unparseable", "heartbeat timestamp unparseable or in the future (%r)" % ts_raw)
               for label in FLEET_LABELS:  # (b)/(c) counts, (e) existence
                   count = section(hb.get("fleets")).get(label)
                   reg = section(section(hb.get("registries")).get(label))
@@ -298,7 +308,7 @@ jobs:
       # (OI-323: four sat open for weeks). Close a class's issue only when the evaluator says that
       # check ran and passed this time, and only if this workflow's own bot opened the issue.
       - name: Close alerts that recovered
-        if: steps.check.outcome == 'success'
+        if: steps.check.outcome == 'success' && github.ref == 'refs/heads/main'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

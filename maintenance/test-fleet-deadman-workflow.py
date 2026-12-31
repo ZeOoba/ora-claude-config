@@ -317,7 +317,7 @@ if issue_script:
 # --- recovered alerts are closed -----------------------------------------------------------------------
 close_steps = [s for s in steps if s.get("name") == "Close alerts that recovered"]
 expect("close: step present, runs on healthy and failing runs alike",
-       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success'")
+       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success' && github.ref == 'refs/heads/main'")
 expect("close: a failure here cannot hide the alert",
        bool(close_steps) and close_steps[0].get("continue-on-error") is True
        and steps.index(close_steps[0]) < [s.get("name") for s in steps].index("Fail run on alert"))
@@ -379,6 +379,18 @@ if close_script and script:
            and "floor-cc" in got, repr(got))
     got = passed_for(hbfile("2026-09-21T12:30:00Z"))
     expect("passed: late today -> only am-late is missing", got == ALL - {"am-late"}, repr(got))
+    for ts in ("2026-09-21T04:30:00Z", "2026-09-21T09:14:00Z"):  # 00:30 and 05:14 EDT: a logon push
+        alert, body, _, classes = evaluate(hbfile(ts), NOW)
+        expect("not run (f): heartbeat from before the cluster starts -> alert",
+               alert and cls_of(classes) == ["am-not-run"], body)
+        expect("passed: heartbeat from before the cluster starts closes neither AM class",
+               passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
+    expect("passed: heartbeat at the 05:15 start is accepted",
+           passed_for(hbfile("2026-09-21T09:15:00Z")) == ALL)
+    alert, body, _, classes = evaluate(hbfile("2027-09-21T11:30:00Z"), NOW)
+    expect("(a): heartbeat dated in the future -> alert", alert and cls_of(classes) == ["ts-unparseable"], body)
+    expect("passed: heartbeat dated in the future passes no time check",
+           not passed_for(hbfile("2027-09-21T11:30:00Z")) & {"stale", "am-late", "am-not-run"})
     got = passed_for(hbfile("garbage"))
     expect("passed: unreadable time -> no time check passed",
            got is not None and not got & {"stale", "am-late", "am-not-run", "ts-unparseable"}, repr(got))
