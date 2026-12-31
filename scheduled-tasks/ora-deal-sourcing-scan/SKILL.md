@@ -502,8 +502,9 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
         python C:/Users/Owner/.claude/scheduled-tasks/_shared/deal-sourcing-local-queue.py <command>
       State: C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-local-queue.csv
       Run `absorb` (folds in any leftover deal-sourcing-pending-notion-rows_*.csv, then archives it),
-      then `list`. Keep the PENDING rows for STEP 4 and record the count in R3. `queue_exists: false`
-      after absorb = an empty queue, not a failure. Exit 2 or 3 = LOCAL QUEUE UNAVAILABLE: say so in
+      then `list --out <scratch file>` and read that file (inline output can be cut off). Keep the
+      PENDING rows for STEP 4 and record the count in R3. `queue_exists: false` after absorb = an empty
+      queue, not a failure. Name every file absorb lists under `skipped`, with its error, in §7c. Exit 2 or 3 = LOCAL QUEUE UNAVAILABLE: say so in
       R3 and in the digest's first line, and dedupe on Notion alone; refused rows then follow the
       last paragraph of LOCAL QUEUE in STEP 5.
   0d. MONTGOMERY COUNTY MD — run it on the first Maryland half of each calendar month: Maryland is in this run's half
@@ -1445,7 +1446,9 @@ PENDING queue row from STEP 0c-2 (each queue row counts as active unless its Sta
 Passed). A candidate in both: update the Notion row, then `mark-loaded` the queue row with that page's
 ID. A candidate only in the queue is an EXISTING row for every rule in this step, updated with the
 helper's `upsert` and never created again. `upsert` returns PRICE-CUT / PRICE-RAISED with both
-asks and keeps `Ask at First Sighting`; queue cuts lead the digest exactly like Notion cuts. The
+asks and keeps `Ask at First Sighting`; `OLDER-SIGHTING` = blanks filled only; `LOADED-UPDATE-NOTION` =
+the row is already in Notion, so write the change to the returned `page_id`. The recording-error
+exception below is `correct-ask --key <key> --ask <n> --reason "<text>"` for a queue row. Queue cuts lead the digest exactly like Notion cuts. The
 BASIS RE-TEST QUEUE, including its rows written before v2.22, covers PENDING queue rows of this half
 too, inside the same cap of 40.
 
@@ -1536,25 +1539,30 @@ when one of these is true:
   never flip Status unattended.
 
 STEP 5 — WRITE TO NOTION (canonical record — write BEFORE email)
-CREATE-VERIFY (Deal Sourcing Log rows AND new Broker Relationships rows): if a create returns a grace/quota notice or no page ID, look for it — query the data source for the row's natural key (address / `Listing URL`; `Broker Name` + `Company / Brokerage`), then search by that key (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED — name it under the digest's coverage gaps. Quota errors → `notion-quota-fallback` skill.
+CREATE-VERIFY (Deal Sourcing Log rows AND new Broker Relationships rows): if a create returns a grace/quota notice or no page ID, look for it — query the data source for the row's natural key (address / `Listing URL`; `Broker Name` + `Company / Brokerage`), then search by that key (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED — name it under the digest's coverage gaps, and handle it as UNCERTAIN under BLOCK LIMIT below (v2.23). Quota errors → `notion-quota-fallback` skill.
 BLOCK LIMIT (v2.21, changed v2.23): Notion can refuse NEW pages because the workspace is at its plan's
 block limit (`entitlement_required`; a creation limit, not the query quota above). KEEP UPDATING
 existing rows (price cuts, re-sightings, resolutions, STEP 5B) either way.
   PROBE, once per run: attempt ONE real create, the oldest PENDING queue row, or this run's first new
-  row when the queue is empty. First look the row up in Notion by address and Listing URL (Gabriel may
-  have added it by hand): found = no create; `mark-loaded` it if it came from the queue, update it, and
+  row when the queue is empty. First look the row up in Notion by address, Metro and SF within 2%
+  (the STEP 4 key; Gabriel may have added it by hand): found = no create; `mark-loaded` it if it came from the queue, update it, and
   probe with the next row. Never create a test page.
   REFUSED: attempt no more creates this run, Broker Relationships rows included. Run the CREATE-VERIFY
   lookup once on the refused row, then use LOCAL QUEUE below. State the limit in one digest line;
   Gabriel chose on 2026-12-30 to stay on the Free Plan, so do not suggest upgrading or clean-up.
+  UNCERTAIN (no page ID and CREATE-VERIFY finds no match): save the row to the LOCAL QUEUE with the note
+  `CREATE UNVERIFIED <run date>` (a queue row simply stays PENDING and gets that note), attempt no more
+  creates this run, and queue the rest. Once read back it counts as written; the next run's lookup
+  finds the page if it did land.
   ACCEPTED: creates work. `mark-loaded` the probe row if it came from the queue, write this run's rows
   as usual, then load up to 100 more PENDING queue rows, oldest first, each looked up in Notion first,
   created with its stored first-sighting fields unchanged, and `mark-loaded` with its page ID. Give the
   number still queued. A create refused partway: stop, and queue the rest.
 LOCAL QUEUE (v2.23): write every row that was not created to a JSON file, one object per row, keyed by
 the exact Deal Sourcing Log property names in this step, with `Metro` = the canonical cluster label and
-the broker as "Name, Firm" in `Broker / Contact`. Run `upsert --rows <file>`. Then run `list` and
-confirm every one of those rows is there; that read-back is the write confirmation for these rows.
+the broker as "Name, Firm" in `Broker / Contact`. Leave out `Broker (Linked)` and any property the helper
+names as unknown (put its content in Notes / Flags). Run `upsert --rows <file>`. Then run
+`list --all --out <scratch file>` and confirm every one of those rows is there with this run's ask; that read-back is the write confirmation for these rows.
 R10 = `LOCAL QUEUE: <n> new, <n> updated, <n> pending in total`, with the CSV path in the digest.
 Queued rows are invisible to every task that reads only Notion, ora-sourcing-construction-verify
 included: leave them out of `handoff_rows`, and give their T2 UNKNOWN-construction count in §7c. A
