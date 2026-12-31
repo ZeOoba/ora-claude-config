@@ -317,7 +317,8 @@ if issue_script:
 # --- recovered alerts are closed -----------------------------------------------------------------------
 close_steps = [s for s in steps if s.get("name") == "Close alerts that recovered"]
 expect("close: step present, runs on healthy and failing runs alike",
-       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success' && github.ref == 'refs/heads/main'")
+       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success' && github.ref == 'refs/heads/main' "
+       "&& github.run_attempt == 1")
 expect("close: a failure here cannot hide the alert",
        bool(close_steps) and close_steps[0].get("continue-on-error") is True
        and steps.index(close_steps[0]) < [s.get("name") for s in steps].index("Fail run on alert"))
@@ -375,22 +376,34 @@ if close_script and script:
            repr(passed_for(hbfile(OK_TS))))
     got = passed_for(hbfile("2026-09-20T11:30:00Z", cc=43))
     expect("passed: machine down today -> am-late was never checked, so it did not pass",
-           got is not None and "am-late" not in got and "am-not-run" not in got
-           and "floor-cc" in got, repr(got))
+           got is not None and "am-late" not in got and "am-not-run" not in got, repr(got))
+    expect("passed: a stale heartbeat clears no floor or registry alert",
+           got == {"heartbeat-missing", "ts-unparseable", "floors-config"}, repr(got))
     got = passed_for(hbfile("2026-09-21T12:30:00Z"))
-    expect("passed: late today -> only am-late is missing", got == ALL - {"am-late"}, repr(got))
+    expect("passed: late today -> neither AM class is cleared", got == ALL - {"am-late", "am-not-run"}, repr(got))
     for ts in ("2026-09-21T04:30:00Z", "2026-09-21T09:14:00Z"):  # 00:30 and 05:14 EDT: a logon push
         alert, body, _, classes = evaluate(hbfile(ts), NOW)
         expect("not run (f): heartbeat from before the cluster starts -> alert",
                alert and cls_of(classes) == ["am-not-run"], body)
         expect("passed: heartbeat from before the cluster starts closes neither AM class",
                passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
-    expect("passed: heartbeat at the 05:15 start is accepted",
-           passed_for(hbfile("2026-09-21T09:15:00Z")) == ALL)
+    for ts in ("2026-09-21T09:16:00Z", "2026-09-21T11:27:18Z", "2026-09-21T11:46:00Z"):
+        alert, body, _, classes = evaluate(hbfile(ts), NOW)  # after the start, not the scheduled push
+        expect("(f): an off-schedule push raises nothing", not alert, body)
+        expect("passed: an off-schedule push clears neither AM class",
+               passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
+    winter = datetime.datetime(2026, 12, 21, 14, 0, tzinfo=UTC)
+    expect("passed: the scheduled push clears every class in winter too",
+           passed_for(hbfile("2026-12-21T11:30:05Z"), winter) == ALL)
+    early = datetime.datetime(2026, 9, 21, 6, 0, tzinfo=UTC)  # manual run, 02:00 EDT
+    alert, body, _, classes = evaluate(hbfile("2026-09-21T05:00:00Z"), early)
+    expect("(f): a manual run before the cluster is due raises nothing", not alert, body)
+    expect("passed: a manual run before the cluster is due clears neither AM class",
+           passed_for(hbfile("2026-09-21T05:00:00Z"), early) == ALL - {"am-late", "am-not-run"})
     alert, body, _, classes = evaluate(hbfile("2027-09-21T11:30:00Z"), NOW)
     expect("(a): heartbeat dated in the future -> alert", alert and cls_of(classes) == ["ts-unparseable"], body)
     expect("passed: heartbeat dated in the future passes no time check",
-           not passed_for(hbfile("2027-09-21T11:30:00Z")) & {"stale", "am-late", "am-not-run"})
+           passed_for(hbfile("2027-09-21T11:30:00Z")) == {"heartbeat-missing", "floors-config"})
     got = passed_for(hbfile("garbage"))
     expect("passed: unreadable time -> no time check passed",
            got is not None and not got & {"stale", "am-late", "am-not-run", "ts-unparseable"}, repr(got))

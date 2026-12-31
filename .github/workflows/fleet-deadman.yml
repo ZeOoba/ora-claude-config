@@ -193,13 +193,16 @@ jobs:
                   lines.append("- AM deadline: `%s` · heartbeat local: `%s`"
                                % (deadline_local.strftime("%Y-%m-%d %H:%M %Z"),
                                   ts_local.strftime("%Y-%m-%d %H:%M %Z")))
-                  checked.add("am-not-run")
+                  # Closing an AM alert needs more than "no failure": a push at logon can land any
+                  # time, so only one from the scheduled 11:30 UTC push counts, once the deadline is past.
+                  on_schedule = (now_local >= deadline_local and ts_local.date() == now_local.date()
+                                 and datetime.time(11, 28) <= ts.time() <= datetime.time(11, 45))
                   if ts_local.date() < now_local.date():  # am-late is NOT checked on this path
                       fail("am-not-run",
                           "AM cluster has NOT run today -- newest heartbeat is from %s "
                           "(machine/Desktop app likely still closed)" % ts_local.date())
-                  elif ts_local < now_local.replace(hour=AM_START_LOCAL_H, minute=AM_START_LOCAL_M,
-                                                    second=0, microsecond=0):
+                  elif now_local >= deadline_local and ts_local < now_local.replace(
+                          hour=AM_START_LOCAL_H, minute=AM_START_LOCAL_M, second=0, microsecond=0):
                       fail("am-not-run",
                           "no heartbeat since the AM cluster was due to start -- newest is %s, "
                           "before %02d:%02d ET" % (ts_local.strftime("%H:%M %Z"),
@@ -213,10 +216,12 @@ jobs:
                           % (ts_local.strftime("%H:%M %Z"),
                              (ts_local - deadline_local).total_seconds() / 60,
                              AM_DEADLINE_LOCAL_H, AM_DEADLINE_LOCAL_M))
-                  else:
-                      checked.add("am-late")
+                  elif on_schedule:
+                      checked.update(("am-late", "am-not-run"))
               except Exception:
                   fail("ts-unparseable", "heartbeat timestamp unparseable or in the future (%r)" % ts_raw)
+              # An old or undated heartbeat still raises these alerts but cannot clear them.
+              fresh = "stale" in checked and "stale" not in classes
               for label in FLEET_LABELS:  # (b)/(c) counts, (e) existence
                   count = section(hb.get("fleets")).get(label)
                   reg = section(section(hb.get("registries")).get(label))
@@ -224,8 +229,9 @@ jobs:
                   lines.append("- %s: count=%s (floor %s) · registry exists=%s · sha256=%s"
                                % (label, count, "n/a" if floor is None else floor,
                                   reg.get("exists"), reg.get("sha256")))
-                  checked.add("registry-" + label)
-                  if floor is not None:
+                  if fresh:
+                      checked.add("registry-" + label)
+                  if fresh and floor is not None:
                       checked.add("floor-" + label)
                   if floor is not None and (not isinstance(count, int) or isinstance(count, bool)
                                             or count < floor):
@@ -308,7 +314,8 @@ jobs:
       # (OI-323: four sat open for weeks). Close a class's issue only when the evaluator says that
       # check ran and passed this time, and only if this workflow's own bot opened the issue.
       - name: Close alerts that recovered
-        if: steps.check.outcome == 'success' && github.ref == 'refs/heads/main'
+        # A re-run checks out the old commit, and so the old floors: it may alert, never close.
+        if: steps.check.outcome == 'success' && github.ref == 'refs/heads/main' && github.run_attempt == 1
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
