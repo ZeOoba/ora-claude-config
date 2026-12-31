@@ -387,7 +387,9 @@ if close_script and script:
                alert and cls_of(classes) == ["am-not-run"], body)
         expect("passed: heartbeat from before the cluster starts closes neither AM class",
                passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
-    for ts in ("2026-09-21T09:16:00Z", "2026-09-21T11:27:18Z", "2026-09-21T11:46:00Z"):
+    # 11:33 to 11:38 UTC are catch-up pushes on real mornings when the brief ran 35 to 95 minutes late.
+    for ts in ("2026-09-21T09:16:00Z", "2026-09-21T11:27:18Z", "2026-09-21T11:29:59Z", "2026-09-21T11:31:00Z",
+               "2026-09-21T11:33:42Z", "2026-09-21T11:34:13Z", "2026-09-21T11:38:31Z", "2026-09-21T11:46:00Z"):
         alert, body, _, classes = evaluate(hbfile(ts), NOW)  # after the start, not the scheduled push
         expect("(f): an off-schedule push raises nothing", not alert, body)
         expect("passed: an off-schedule push clears neither AM class",
@@ -400,6 +402,14 @@ if close_script and script:
     expect("(f): a manual run before the cluster is due raises nothing", not alert, body)
     expect("passed: a manual run before the cluster is due clears neither AM class",
            passed_for(hbfile("2026-09-21T05:00:00Z"), early) == ALL - {"am-late", "am-not-run"})
+    delayed = datetime.datetime(2026, 12, 16, 6, 51, tzinfo=UTC)  # GitHub ran the 12-15 job at 01:51 EST
+    alert, body, _, classes = evaluate(hbfile("2026-12-15T11:30:05Z"), delayed)
+    expect("(f): a run delayed past midnight does not say today's cluster failed", not alert, body)
+    expect("passed: a run delayed past midnight clears neither AM class",
+           passed_for(hbfile("2026-12-15T11:30:05Z"), delayed) == ALL - {"am-late", "am-not-run"})
+    alert, body, _, classes = evaluate(hbfile("2026-12-14T11:30:05Z"), delayed)
+    expect("not run (f): a delayed run still alerts when the day before had no heartbeat",
+           alert and "am-not-run" in cls_of(classes), body)
     alert, body, _, classes = evaluate(hbfile("2027-09-21T11:30:00Z"), NOW)
     expect("(a): heartbeat dated in the future -> alert", alert and cls_of(classes) == ["ts-unparseable"], body)
     expect("passed: heartbeat dated in the future passes no time check",

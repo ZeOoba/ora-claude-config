@@ -194,10 +194,15 @@ jobs:
                                % (deadline_local.strftime("%Y-%m-%d %H:%M %Z"),
                                   ts_local.strftime("%Y-%m-%d %H:%M %Z")))
                   # Closing an AM alert needs more than "no failure": a push at logon can land any
-                  # time, so only one from the scheduled 11:30 UTC push counts, once the deadline is past.
+                  # time (11:33 to 11:38 UTC on three late mornings), so only one stamped like the scheduled
+                  # 11:30:00 UTC push counts, once the deadline is past. It shows the machine was awake on
+                  # schedule, NOT that ora-am-brief ran: the close comment says so.
                   on_schedule = (now_local >= deadline_local and ts_local.date() == now_local.date()
-                                 and datetime.time(11, 28) <= ts.time() <= datetime.time(11, 45))
-                  if ts_local.date() < now_local.date():  # am-late is NOT checked on this path
+                                 and datetime.time(11, 30) <= ts.time() < datetime.time(11, 31))
+                  overdue = now_local >= deadline_local
+                  if (ts_local.date() == now_local.date() - datetime.timedelta(days=1)) and not overdue:
+                      pass  # GitHub can start this run after midnight ET: today's cluster is not due yet
+                  elif ts_local.date() < now_local.date():  # am-late is NOT checked on this path
                       fail("am-not-run",
                           "AM cluster has NOT run today -- newest heartbeat is from %s "
                           "(machine/Desktop app likely still closed)" % ts_local.date())
@@ -334,9 +339,12 @@ jobs:
               ours = (issue.get("author") or {}).get("login") == "app/github-actions"
               if m and ours and m.group(1) in passed:
                   print("class %s: recovered -- closing #%s." % (m.group(1), issue["number"]))
+                  note = "Recovered: this check passed in the latest run. A new failure opens a new issue."
+                  if m.group(1).startswith("am-"):
+                      note = ("Recovered: the scheduled 11:30 UTC heartbeat arrived on time, so the machine was "
+                              "awake. This does not show that ora-am-brief ran. A new failure opens a new issue.")
                   subprocess.run(["gh", "issue", "close", str(issue["number"]), "--repo", repo,
-                                  "--comment", "Recovered: this check passed in the latest run. "
-                                  "A new failure opens a new issue."], check=True)
+                                  "--comment", note], check=True)
           PY
 
       - name: Fail run on alert
