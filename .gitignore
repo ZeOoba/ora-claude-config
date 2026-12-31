@@ -179,6 +179,8 @@ obsidian-fleet-mirror/session-state.d/
 !/scheduled-tasks/_shared/test-deal-clock.py
 # loader the two temp-using tests above import (hooks/tests/private_temp.py)
 !/scheduled-tasks/_shared/private_temp.py
+# (2026-12-30) sole writer of the deal scan's local queue (ora-deal-sourcing-scan v2.23).
+!/scheduled-tasks/_shared/deal-sourcing-local-queue.py
 # Verbatim retired v1.x sections both v2.0 specs cite (worktree, auto-commit, auto-push).
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/
 !/scheduled-tasks/ora-cc-snapshot-refresh/_archive/2026-11-12_retired-sections.md
