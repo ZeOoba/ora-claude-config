@@ -3,7 +3,20 @@ name: ora-deal-sourcing-scan
 description: On-market deal-sourcing scan, Tuesdays and Thursdays 10:45 ET, half of ORA's eleven target markets per run so every market is covered weekly — searches new industrial/flex listings, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-opus-5-6 | set 2026-12-24]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.21, 2026-12-29).
+ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.22, 2026-12-30).
+
+v2.22 — CONSTRUCTION-ADJUSTED BASIS GATE (2026-12-30, PROPOSED: takes effect only when Gabriel merges
+it). STEP 3A now tests basis against the construction-adjusted RCT LOW, the same denominator
+acquisition-underwriting has used since v4.37; the scan had kept the unadjusted tilt-up LOW. Unknown
+type takes the strictest multiplier, as it does there. "Clears at" and "dies above" asks use the same
+denominator, and a type settled later in the run re-runs the test. Vacant or available buildings
+also carry a reported (not gated) lease-up note. NO RCT VALUE, MULTIPLIER VALUE, FLOOR %, SCORE
+WEIGHT, TIER THRESHOLD OR GOVERNOR CHANGED; THE GATE IS STRICTER, so fewer rows read Floor PASS.
+Rule Evidence: RE-SCAN-2.22-1. Incidents: 2. (1) 2026-12-24, an Indianapolis listing whose ledger row
+records that the scan's tilt-up threshold was too loose. (2) 2026-12-29, a South Holland IL listing
+the digest reported as clearing the floor and the SCREEN failed. Re-test of the 2026-12-29 run: 13 of 39
+floor-clearing listings fail on this denominator. Testable: share of scan Floor PASS rows that also
+clear basis at SCREEN. Sunset: the next December back-test.
 
 v2.21 — SOURCE ACCESS REFRESH (2026-12-29, Gabriel in-turn; everything below measured on that day's
 Half A run). STEP 1B-A: the old Crexi URL now lands on an unfiltered national page and is replaced
@@ -1050,7 +1063,15 @@ old $140/$170/$150/$130 constants, the retired C&W-hard figures, or RCT v02.
 
 BASIS TEST (ratified by Gabriel 2026-07-14):
   basis $/SF = (price x 1.02 closing) / FUNCTIONAL SF     <- Step 2.5 SF, not marketed SF
-  CLEARS if  basis $/SF  <=  RCT LOW x (1 - vintage floor)
+  CLEARS if  basis $/SF  <=  ADJUSTED LOW x (1 - vintage floor)
+  ADJUSTED LOW (v2.22) = 0.90 x (market `.point` x construction multiplier). The multiplier comes from
+  the private RCT file's `constructionMultipliers` block: `tilt-precast`, `cmu`, `brick`, `hybrid`, or
+  `pemb` at the band for the subject's SF. UNKNOWN type = the `pemb` value for its SF, never above
+  `unknownCap`; tag the row `[DATA-GAP: construction type]`. Listing wording may set the type here (a
+  photo or county field is stronger); state type, source and multiplier KEY on the row. No RCT adders
+  are applied at scan time. When STEP 3C, STEP 3D or a later run settles the type, re-run this test
+  and TIER ASSIGNMENT. Every "clears at", "would clear" and "dies above" ask uses ADJUSTED LOW.
+  BELOW, "RCT LOW", "LOW" and "the floor" in any basis test mean ADJUSTED LOW.
   Vintage floor = the linear ramp in the private RCT file's `vintageFloor` block (oldest-
   vintage floor % at or before `oldYear`, newest-vintage floor % at or after `newYear`,
   linear between). Year built UNKNOWN -> default to `oldYear` (the oldest-vintage, highest
@@ -1066,9 +1087,11 @@ BASIS TEST (ratified by Gabriel 2026-07-14):
     `vintageFloor` {oldYear, oldPct, newYear, newPct}. Rows are keyed by the cluster's own
     label (e.g. "Columbus OH"); the Maryland/Delmarva leg uses the "Mid-Atlantic" row and
     Chicago–Greater Cook County uses the "Chicago Cook County IL" row.
-    Per-metro floors are computed each run: LOW x (1 - floor%) at each vintage.
+    `constructionMultipliers` {tilt-precast, cmu, brick, hybrid, pemb by SF band, unknownCap} (v2.22).
+    Per-metro floors are computed each run: ADJUSTED LOW x (1 - floor%) at each vintage.
     State `rctVersion` and the private file's path in the digest header.
-    FAIL CLOSED — if the file is missing, unreadable or unparseable, `vintageFloor` is absent,
+    FAIL CLOSED — if the file is missing, unreadable or unparseable, `vintageFloor` or
+    `constructionMultipliers` is absent,
     or a scanned cluster has no row: do NOT compute a basis verdict from memory, a prior
     digest, Notion, a cached copy, any number elsewhere in this spec, or the text of
     `acquisition-underwriting` / any other skill or repo file. Every priced candidate
@@ -1120,13 +1143,14 @@ WHY THE FLOOR IS THE PRIVATE FILE'S RAMP, NOT 25% — READ THIS BEFORE YOU "CORR
   basis bargain partly because it was cheap to build, not because it is mispriced.
   Metal is therefore flattered TWICE: cheap to build, and then credited with a
   discount measured against a more expensive form of construction.
-  RULE: any PEMB/metal candidate that clears the basis floor by less than ~15% is
-  SUSPECT — say so explicitly in the digest and in the Notion record, and do not
-  present its basis discount as clean. A masonry/tilt-up building clearing by the
-  same margin is a genuinely better deal at the same $/SF.
-  We do NOT yet have a sourced PEMB $/SF, so no numeric adjustment is applied —
-  flag it, do not fabricate a multiplier. Sourcing a PEMB shell cost is on the
-  same GC/lender email that would settle soft costs and the small-bay premium.
+  RULE (v2.22): the construction multiplier in the BASIS TEST corrects for this, so the old
+  "SUSPECT below ~15%" margin test is retired. Every multiplier is still [EST]: say so for any
+  PEMB, hybrid or unknown-type row that clears by less than ~5%, and never invent a multiplier
+  that is not in the private file.
+  LEASE-UP NOTE (v2.22; REPORTED, NEVER A GATE): the basis test is price x 1.02 only. When a listing is
+  vacant, offered for sale or lease, or silent on occupancy, add `LEASE-UP CARRY NOT TESTED` to Notes
+  / Flags and to its digest line, because SCREEN adds downtime, TI and commission to all-in and
+  that alone can fail a deal that clears here.
 - PHYSICAL FLOORS (v2.9 — numeric): >=200A power, >=2 stalls/1,000 SF parking, and:
     clear height  <12 ft ............ GATE-FLAGGED (AU Stage 0 Gate 4) → Verdict PASS, listed in
                                       §7d for hand override; never T1/T2 on its own
