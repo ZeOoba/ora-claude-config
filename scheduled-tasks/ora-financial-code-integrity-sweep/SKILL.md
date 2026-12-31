@@ -24,8 +24,10 @@ FINANCIAL-CODE PATHS (the review scope — only changes touching these matter):
                          placeholders over live data is a financial-data defect even though it does
                          no arithmetic; 2026-08-11's HIGH lived in brain.ts)
   server/macro/**, src/analytics/**, server/overlay.ts,
-  src/contracts/warehouse.ts, src/contracts/macro.ts, src/contracts/debt.ts, src/contracts/loan.ts,
-  src/brain/anomaly-insights.ts, src/brain/principal-digest.ts
+  server/**, src/contracts/**, src/modules/acquisitions/**, src/lib/**, src/data/**, functions/api/**,
+  config/*.json         (added 2026-12-31, OI-407: the push gate covers all of these; the four contract
+                         files named here before had fallen behind it)
+  src/brain/**
   server/ar/**, scripts/ar-import-headless.ts, scripts/seed-ar-mappings.ts
                         (added 2026-08-17 — AR aging/delinquency subsystem; computes real per-tenant
                          balances (arBalances[], ~$204,788 on its first live run) that feed the
