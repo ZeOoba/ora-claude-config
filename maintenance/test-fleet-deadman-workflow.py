@@ -109,13 +109,16 @@ class Frozen(datetime.datetime):
         return base.astimezone(tz) if tz else base.replace(tzinfo=None)
 
 
+LAST_DIR = [None]  # where the last evaluate() ran, so tests can read the files it wrote
+
+
 def evaluate(hb, now_utc, write_file=True, ssot="copy"):
     """Run the extracted evaluator in a temp dir; return (alert, body_text, outputs, classes).
 
     ssot: "copy" = the real SSOT at its repo-relative path (as on the runner); None = absent;
     any other str = written verbatim as the SSOT file."""
     cwd = os.getcwd()
-    d = tempfile.mkdtemp()
+    d = LAST_DIR[0] = tempfile.mkdtemp()
     os.makedirs(os.path.join(d, "hb"))
     if write_file:
         with open(os.path.join(d, "hb", "fleet-heartbeat.json"), "w", encoding="utf-8") as f:
@@ -322,13 +325,18 @@ close_script = heredoc(close_steps[0]) if close_steps else ""
 expect("close: step is an extractable python heredoc", bool(close_script))
 
 
-def run_close_step(open_issues, failing):
-    """Execute the close step against a fake `gh`; return the issue numbers it closed."""
-    closed = []
+BOT = {"is_bot": True, "login": "app/github-actions"}
+HUMAN = {"is_bot": False, "login": "someone"}
+
+
+def run_close_step(open_issues, passed):
+    """Execute the close step against a fake `gh`; return (closed issue numbers, gh calls)."""
+    closed, calls = [], []
     real_run = subprocess.run
 
     def fake_run(argv, *a, **kw):
         assert argv[0] == "gh" and argv[1] == "issue", argv
+        calls.append(list(argv))
         if argv[2] == "list":
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(open_issues), stderr="")
         assert argv[2] == "close", argv
@@ -337,8 +345,8 @@ def run_close_step(open_issues, failing):
 
     cwd = os.getcwd()
     d = tempfile.mkdtemp()
-    with open(os.path.join(d, "deadman-classes.json"), "w", encoding="utf-8") as f:
-        json.dump([{"class": c, "reason": "r"} for c in failing], f)
+    with open(os.path.join(d, "deadman-passed.json"), "w", encoding="utf-8") as f:
+        json.dump(sorted(passed), f)
     os.environ["GITHUB_REPOSITORY"] = "o/r"
     subprocess.run = fake_run
     try:
@@ -347,24 +355,87 @@ def run_close_step(open_issues, failing):
     finally:
         subprocess.run = real_run
         os.chdir(cwd)
-    return closed
+    return closed, calls
 
 
-if close_script:
-    OPEN = [{"number": 1, "title": "FLEET DEAD-MAN [stale]: x"},
-            {"number": 2, "title": "FLEET DEAD-MAN [am-late]: x"},
-            {"number": 3, "title": "FLEET DEAD-MAN: legacy title"},
-            {"number": 4, "title": "Something else [stale]"},
-            {"number": 5, "title": "FLEET DEAD-MAN [unknown-class]: x"}]
-    expect("close: healthy run closes known dead-man classes only", run_close_step(OPEN, []) == [1, 2])
-    expect("close: a class still failing stays open", run_close_step(OPEN, ["am-late"]) == [1])
-    for blind in ("heartbeat-missing", "ts-unparseable", "floors-config"):
-        expect("close: %s means some checks never ran -> closes nothing" % blind,
-               run_close_step(OPEN, [blind]) == [])
-    used = set(re.findall(r'fail\("([a-z-]+)"', script)) | {"floor-cc", "floor-lams", "registry-cc", "registry-lams"}
-    used -= {"floor-", "registry-"}
-    listed = set(re.findall(r'"([a-z-]+)"', re.search(r"CLOSABLE = \{(.*?)\}", close_script, re.S).group(1)))
-    expect("close: its class list matches the evaluator's", used == listed, repr(used ^ listed))
+def passed_for(hb, now=NOW, **kw):
+    """Run the real evaluator and return the classes it says passed."""
+    evaluate(hb, now, **kw)
+    path = os.path.join(LAST_DIR[0], "deadman-passed.json")
+    return set(json.load(open(path, encoding="utf-8"))) if os.path.exists(path) else None
+
+
+ALL = {"stale", "am-late", "am-not-run", "floor-cc", "floor-lams", "registry-cc", "registry-lams",
+       "heartbeat-missing", "ts-unparseable", "floors-config"}
+if close_script and script:
+    used = set(re.findall(r'fail\("([a-z-]+)"', script)) - {"floor-", "registry-"}
+    used |= {"floor-cc", "floor-lams", "registry-cc", "registry-lams"}
+    expect("passed: the test's class list matches the evaluator's", used == ALL, repr(used ^ ALL))
+    expect("passed: healthy run passes every class", passed_for(hbfile(OK_TS)) == ALL,
+           repr(passed_for(hbfile(OK_TS))))
+    got = passed_for(hbfile("2026-09-20T11:30:00Z", cc=43))
+    expect("passed: machine down today -> am-late was never checked, so it did not pass",
+           got is not None and "am-late" not in got and "am-not-run" not in got
+           and "floor-cc" in got, repr(got))
+    got = passed_for(hbfile("2026-09-21T12:30:00Z"))
+    expect("passed: late today -> only am-late is missing", got == ALL - {"am-late"}, repr(got))
+    got = passed_for(hbfile("garbage"))
+    expect("passed: unreadable time -> no time check passed",
+           got is not None and not got & {"stale", "am-late", "am-not-run", "ts-unparseable"}, repr(got))
+    got = passed_for(hbfile(OK_TS), ssot=None)
+    expect("passed: unreadable floors -> no floor check passed",
+           got == ALL - {"floors-config", "floor-cc", "floor-lams"}, repr(got))
+    got = passed_for(None, write_file=False)
+    expect("passed: no heartbeat -> only the floors file passed", got == {"floors-config"}, repr(got))
+    for raw in ("null", "[]", "0", "false", '""', '"x"'):
+        try:
+            alert, body, _, classes = evaluate(raw, NOW)
+            expect("(d): heartbeat holding %s -> alert, never healthy" % raw,
+                   alert and cls_of(classes) == ["heartbeat-missing"], body)
+            expect("passed: heartbeat holding %s passes no heartbeat check" % raw,
+                   passed_for(raw) == {"floors-config"})
+        except Exception as e:
+            expect("(d): heartbeat holding %s must not crash the evaluator" % raw, False, repr(e))
+    for key in ("fleets", "registries"):
+        try:
+            alert, body, _, classes = evaluate(dict(hbfile(OK_TS), **{key: ["x"]}), NOW)
+            expect("malformed %s section -> alert, never a crash" % key,
+                   alert and any(c.startswith(("floor-", "registry-")) for c in cls_of(classes)), body)
+        except Exception as e:
+            expect("malformed %s section must not crash the evaluator" % key, False, repr(e))
+
+    def iss(n, title, author=BOT):
+        return {"number": n, "title": title, "author": author}
+
+    OPEN = [iss(1, "FLEET DEAD-MAN [stale]: x"), iss(2, "FLEET DEAD-MAN [am-late]: x"),
+            iss(3, "FLEET DEAD-MAN: legacy title"), iss(4, "Something else [stale]: x"),
+            iss(5, "FLEET DEAD-MAN [unknown-class]: x"),
+            iss(6, "FLEET DEAD-MAN [stale]: my notes", HUMAN),
+            iss(7, "Re: FLEET DEAD-MAN [stale]: x"), iss(8, "FLEET DEAD-MAN [stale] no colon"),
+            iss(9, "FLEET DEAD-MAN [stale]: x", {"is_bot": True, "login": "app/other-bot"}),
+            {"number": 10, "title": "FLEET DEAD-MAN [stale]: author missing"}]
+    closed, calls = run_close_step(OPEN, ALL)
+    expect("close: only the bot's own dead-man issues, only for classes that passed",
+           closed == [1, 2], repr(closed))
+    expect("close: a class that did not pass stays open",
+           run_close_step(OPEN, ALL - {"am-late"})[0] == [1])
+    expect("close: nothing passed -> closes nothing", run_close_step(OPEN, set())[0] == [])
+    lst = calls[0]
+    expect("close: lists only open issues of this repo, with authors",
+           lst[lst.index("--state") + 1] == "open" and lst[lst.index("--repo") + 1] == "o/r"
+           and "author" in lst[lst.index("--json") + 1].split(","), repr(lst))
+    expect("close: every close names this repo",
+           all(c[c.index("--repo") + 1] == "o/r" for c in calls[1:]), repr(calls))
+
+    # end to end: what the evaluator writes is what the close step acts on
+    for label, hb, want in (("null heartbeat", "null", []),
+                            ("machine down today", hbfile("2026-09-20T11:30:00Z"), [])):
+        try:
+            got = passed_for(hb)
+            expect("end to end: %s closes no time alert" % label,
+                   got is not None and run_close_step([OPEN[1]], got)[0] == want, repr(got))
+        except Exception as e:
+            expect("end to end: %s must not crash" % label, False, repr(e))
 
 failed = [l for ok, l in results if not ok]
 print("%d/%d passed" % (len(results) - len(failed), len(results)))
