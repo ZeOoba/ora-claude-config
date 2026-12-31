@@ -504,7 +504,14 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
       Run `absorb` (folds in any leftover deal-sourcing-pending-notion-rows_*.csv, then archives it),
       then `list --out <scratch file>` and read that file (inline output can be cut off). Keep the
       PENDING rows for STEP 4 and record the count in R3. `queue_exists: false` after absorb = an empty
-      queue, not a failure. Name every file absorb lists under `skipped`, with its error, in §7c. Exit 2 or 3 = LOCAL QUEUE UNAVAILABLE: say so in
+      queue, not a failure. ACT ON WHAT ABSORB REPORTS before STEP 4; the
+      files it read are already archived. `price_changes`: already applied; lead the digest with them as
+      with any price change. `needs_review` (NOT applied; `differs` shows [stored, file]): the file is
+      newer when `file_date` is after `stored_date`, or on the same date unless its ask differs and
+      `file_ask_already_in_history` is true. Newer: `upsert` those values with today's `Date Seen`,
+      or, when the row has a `page_id`, update that Notion page. Not newer: leave the stored values.
+      `unplaced` (no SF, several stored rows at that address): find its SF and `upsert` it, else name
+      it in §7c. `skipped` and `archive_failed` files: name each in §7c. Exit 2 or 3 = LOCAL QUEUE UNAVAILABLE: say so in
       R3 and in the digest's first line, and dedupe on Notion alone; refused rows then follow the
       last paragraph of LOCAL QUEUE in STEP 5.
   0d. MONTGOMERY COUNTY MD — run it on the first Maryland half of each calendar month: Maryland is in this run's half
@@ -1566,7 +1573,7 @@ names as unknown (put its content in Notes / Flags). Run `upsert --rows <file>`.
 R10 = `LOCAL QUEUE: <n> new, <n> updated, <n> pending in total`, with the CSV path in the digest.
 Queued rows are invisible to every task that reads only Notion, ora-sourcing-construction-verify
 included: leave them out of `handoff_rows`, and give their T2 UNKNOWN-construction count in §7c. A
-broker not on the roster is listed in the digest as "broker row not created (block limit)".
+broker not on the roster is listed in the digest as "broker row not created", whether its create was refused or UNCERTAIN.
   If the helper exits 2 or 3, fix what it names and run it once more. Still failing: save the rows to
   deal-sourcing-pending-notion-rows_<run date>.csv in the same folder, with the property names as
   columns (the next run absorbs it), R10 = FAILED ("local queue"), and do not write this half's date.
@@ -1809,7 +1816,7 @@ from memory:
      `0 (verified loaded)` or `blocked`, never `not tried`;
   3. every REQUIRED broker-direct page for the half was read or shows a named block;
   4. the full-set dedupe ran (R9) and every surviving candidate was written or updated in
-     Notion, or, when Notion refused creates at the block limit, in the LOCAL QUEUE (STEP 5), and
+     Notion, or, when a create was refused at the block limit or UNCERTAIN, in the LOCAL QUEUE (STEP 5), and
      the writes confirmed (R10); zero candidates is a valid result, an unattempted
      write is not.
 If a line is false, GO BACK and do that work now, then check again. Only a reached numeric cap,
@@ -1821,8 +1828,8 @@ confirmed in the LOCAL QUEUE need no excuse: line 4 is true.
     0d ran it). Never write the date before the send: a run that dies in between would make the
     same-day re-run stop at STEP 0e and the digest would be lost.
     EXCEPTION: when the browser pane was absent for the whole run, or writes failed (a Notion
-    update that failed, or refused rows that did not reach the LOCAL QUEUE), do NOT write the date,
-    so the next run repeats this half. New pages refused at the block limit but confirmed in the
+    update that failed, or refused or UNCERTAIN rows that did not reach the LOCAL QUEUE), do NOT write the date,
+    so the next run repeats this half. New pages refused or UNCERTAIN but confirmed in the
     LOCAL QUEUE are NOT a failure (v2.23): write the date.
   - Otherwise the run is INCOMPLETE: do not write the date, and make the digest's first line
     `INCOMPLETE RUN: <which clusters and steps were not done, and why>`.

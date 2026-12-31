@@ -3,15 +3,19 @@
 
 Sole writer of <dir>/deal-sourcing-local-queue.csv. Commands (all print one JSON object):
   absorb                    fold deal-sourcing-pending-notion-rows_<date>[_vNN].csv files into the
-                            queue (highest version per date), then move them to <dir>/archive
-                            (a file it cannot read stays in place and is reported under "skipped")
+                            queue, then move them to <dir>/archive. For one date the newest version
+                            of a listing wins. The caller must act on what it reports:
+                            skipped       files it cannot read (left in place)
+                            price_changes cuts and raises it applied
+                            needs_review  rows already stored with different values (not applied)
+                            unplaced      rows with no SF that match several stored rows (not added)
   list [--all] [--out FILE] PENDING rows (or every row); --out writes them to FILE as JSON
   upsert --rows FILE.json   JSON list of {Deal Sourcing Log property: value}; adds or updates
   mark-loaded --key KEY --page-id ID   the row now exists in Notion
   correct-ask --key KEY --ask N --reason TEXT   our own recording error: fixes ask AND first ask
-Exit: 0 ok | 2 bad input or unreadable queue (nothing written) | 3 another writer holds the lock.
+Exit: 0 ok | 2 bad input or unreadable queue (queue unchanged) | 3 another writer holds the lock.
 """
-import argparse, copy, csv, io, json, os, re, sys, time
+import argparse, copy, csv, io, json, math, os, re, sys, time
 from datetime import date
 from pathlib import Path
 
@@ -36,7 +40,8 @@ ABBR = {"south": "s", "north": "n", "east": "e", "west": "w", "southeast": "se",
 METROS = ["Columbus OH", "Cincinnati OH", "Indianapolis IN", "Kansas City MO/KS",
           "Maryland (Baltimore/DC)", "Madison WI", "Grand Rapids MI", "Richmond VA",
           "Des Moines IA", "Louisville KY", "Chicago\u2013Greater Cook County IL"]
-UNIT = {"suite": "ste", "building": "bldg"}
+UNIT = {"suite": "ste", "suites": "ste", "unit": "ste", "units": "ste", "#": "ste",
+        "building": "bldg", "lots": "lot"}
 
 
 class Bad(Exception):
@@ -56,21 +61,29 @@ def metro_label(m):
 
 
 def norm(addr):
-    """Street address without city; number ranges ("1700 - 1710") and unit/suite are kept."""
-    s = re.sub(r"(?<=\d)\s*-\s*(?=\d)", "-", undash(addr).strip().lower())
+    """Street address without city; number ranges ("1700 - 1710") and unit/suite/lot are kept."""
+    s = str(addr).strip().lower().replace(".", "")
+    unit = r"(?:units?|suites?|ste|bldg|buildings?|lots?)\b|#"
+    s = re.sub(rf"(^\d+|(?:{unit})\s*\w+)\s*[-\u2010-\u2015]\s*(\d+)", r"\1-\2", s)
+    s = undash(s.replace("\u2014", " - "))
     seg = [x.strip() for x in re.split(r"\s+-\s+|,", s)]
-    s = " ".join([seg[0]] + [x for x in seg[1:] if re.match(r"(unit|suite|ste|bldg|building)\b|#", x)])
+    base = next((i for i, x in enumerate(seg) if not re.match(unit, x)), 0)  # "Building 5, 100 Main St"
+    s = " ".join([seg[base]] + [x for i, x in enumerate(seg) if i != base and re.match(unit, x)])
     words = re.sub(r"[^\w\s#-]", " ", s.replace("#", " # ")).split()
-    return " ".join(UNIT.get(w, ABBR.get(w, w)) for w in words)
+    words = [UNIT.get(w, ABBR.get(w, w)) for w in words]
+    return " ".join(w for i, w in enumerate(words) if not (w == "ste" and words[i - 1:i] == ["ste"]))
 
 
 def num(v):
     if v in (None, ""):
         return None
     try:
-        return float(re.sub(r"[$,\s]", "", str(v)))
+        n = float(re.sub(r"[$,\s]", "", str(v)))
     except ValueError:
+        n = math.nan
+    if not math.isfinite(n):
         raise Bad(f"not a number: {v!r}")
+    return n
 
 
 def text(v):
@@ -81,20 +94,46 @@ def text(v):
     return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
 
 
-def find(rows, addr, metro, sf, ambiguous_ok=False):
+class Ambiguous(Bad):
+    pass
+
+
+def find(rows, addr, metro, sf):
     """The stored row for this property: same address and metro, SF within 2% or unknown."""
     here = [r for r in rows if norm(r[ADDR]) == norm(addr) and metro_key(r[METRO]) == metro_key(metro)]
     b = num(sf)
     if b is not None:
         exact = [r for r in here if num(r[SF]) is not None and abs(num(r[SF]) - b) <= 0.02 * max(num(r[SF]), b)]
         here = exact or [r for r in here if num(r[SF]) is None]
-    if len(here) > 1 and b is None and not ambiguous_ok:
-        raise Bad(f"{addr}: several stored rows share this address; give Total SF")
-    return here[0] if len(here) == 1 or (here and b is not None) else None
+    if len(here) > 1 and b is None:
+        raise Ambiguous(f"{addr}: several stored rows share this address; give Total SF")
+    return here[0] if here else None
 
 
 def provisional(notes):
-    return "PROVISIONAL" in notes and "PROVISIONAL-RESOLVED" not in notes
+    """True only for the scan's own unverified-listing tags, never for the bare word."""
+    return bool(re.search(r"PROVISIONAL-UNRESOLVED|PROVISIONAL ASK|PROVISIONAL \(?index-only", notes)) \
+        and "PROVISIONAL-RESOLVED" not in notes
+
+
+def differs(hit, new):
+    out = {}
+    for c, v in new.items():
+        v = text(v)
+        if not v or c in (ADDR, METRO, "Date Seen", "Ask History", "Source") or c in WRITE_ONCE:
+            continue
+        try:
+            eq = num(hit[c]) == num(v)
+        except Bad:
+            eq = v in hit[c] if c == "Notes / Flags" else hit[c] == v
+        if not eq:
+            out[c] = [hit[c], v]
+    if not out:
+        return {}
+    ask = num(new.get(ASK))
+    return {"differs": out, "stored_date": hit["Last Seen"], "file_date": text(new.get("Date Seen")),
+            "file_ask_already_in_history": ask is not None and bool(
+                re.search(re.escape(f"${ask:,.0f}") + r"(?![\d,])", hit["Ask History"]))}
 
 
 def flags(*vals):
@@ -152,7 +191,13 @@ def upsert(rows, incoming, today, absorbing=False):
             raise Bad(f"address and Metro are required: {new}")
         for c in (SF, ASK, "Ask at First Sighting"):
             num(new.get(c))
-        hit = find(rows, addr, metro, new.get(SF), ambiguous_ok=absorbing)
+        try:
+            hit = find(rows, addr, metro, new.get(SF))
+        except Ambiguous:
+            if not absorbing:
+                raise
+            out.append({"result": "UNPLACED", "row": {k: v for k, v in new.items() if v}})
+            continue
         seen = text(new.get("Date Seen")) or today
         if hit is None:
             r = {c: text(new.get(c)) for c in COLS}
@@ -178,6 +223,7 @@ def upsert(rows, incoming, today, absorbing=False):
         res = {"key": hit["Queue Key"], "result": "UPDATED", "state": hit["Queue State"]}
         if hit["Queue State"] == "LOADED":
             res["result"], res["page_id"] = "LOADED-UPDATE-NOTION", hit["Notion Page ID"]
+            res.update(differs(hit, new))
             out.append(res)
             continue
         if seen < hit["Last Seen"] or (absorbing and seen == hit["Last Seen"]):
@@ -186,6 +232,7 @@ def upsert(rows, incoming, today, absorbing=False):
                 if c not in WRITE_ONCE and c not in (ASK, "Ask History", "Price / SF") and not hit[c]:
                     hit[c] = text(v)
             res["result"] = "OLDER-SIGHTING"
+            res.update(differs(hit, new))
             out.append(res)
             continue
         old_ask, new_ask = num(hit[ASK]), num(new.get(ASK))
@@ -207,7 +254,7 @@ def upsert(rows, incoming, today, absorbing=False):
         hit["Last Seen"] = max(seen, hit["Last Seen"])
         if new_ask is not None and new_ask != old_ask:
             hit["Ask History"] = (hit["Ask History"] + "\n" + f"{seen} ${new_ask:,.0f}").strip()
-            if old_ask is not None and not was_provisional:
+            if old_ask is not None and (hit["Ask at First Sighting"] or not was_provisional):
                 res["result"] = "PRICE-CUT" if new_ask < old_ask else "PRICE-RAISED"
                 res.update(old_ask=old_ask, new_ask=new_ask)
         if not hit["Ask at First Sighting"] and num(hit[ASK]) is not None and not provisional(hit["Notes / Flags"]):
@@ -253,13 +300,14 @@ def pending_rows(d, src, day, ver):
 
 
 def absorb(d, rows, today):
-    """Returns (report, files to archive, skipped files); updates rows in place."""
+    """Returns (report, files to archive); updates rows in place."""
     by_day = {}
     for p in d.glob("deal-sourcing-pending-notion-rows_*.csv"):
         m = re.fullmatch(r"deal-sourcing-pending-notion-rows_(\d{4}-\d\d-\d\d)(?:_v(\d+))?\.csv", p.name)
         if m:
             by_day.setdefault(m[1], []).append((int(m[2] or 1), p))
-    done, moved, skipped = [], [], []
+    rep = {"absorbed": [], "skipped": [], "price_changes": [], "needs_review": [], "unplaced": []}
+    moved = []
     for day in sorted(by_day):
         merged = []  # newest version of a listing wins; listings only in an older version are kept
         good = []
@@ -267,19 +315,27 @@ def absorb(d, rows, today):
             try:
                 inc = pending_rows(d, p, day, ver)
                 upsert(copy.deepcopy(rows), copy.deepcopy(inc), day, absorbing=True)
-                extra = [x for x in inc if not merged or find(
-                    [{**x2, SF: text(x2.get(SF))} for x2 in merged], x[ADDR], x[METRO], x.get(SF), True) is None]
+                extra = []
+                for x in inc:
+                    try:
+                        if find([{**y, SF: text(y.get(SF))} for y in merged], x[ADDR], x[METRO], x.get(SF)) is None:
+                            extra.append(x)
+                    except Ambiguous:
+                        extra.append(x)
             except (Bad, KeyError, ValueError, csv.Error) as e:
-                skipped.append({"file": p.name, "error": f"{type(e).__name__}: {e}"})
+                rep["skipped"].append({"file": p.name, "error": f"{type(e).__name__}: {e}"})
                 continue
             merged += extra
             good.append(p)
         if good:
             res = upsert(rows, merged, day, absorbing=True)
-            done.append({"files": [p.name for p in good], "rows": len(merged),
-                         "new": sum(r["result"] == "NEW" for r in res)})
+            rep["absorbed"].append({"files": [p.name for p in good], "rows": len(merged),
+                                    "new": sum(r["result"] == "NEW" for r in res)})
+            rep["price_changes"] += [r for r in res if r["result"].startswith("PRICE-")]
+            rep["needs_review"] += [r for r in res if r.get("differs")]
+            rep["unplaced"] += [r["row"] for r in res if r["result"] == "UNPLACED"]
             moved += good
-    return done, moved, skipped
+    return rep, moved
 
 
 def main(argv=None):
@@ -333,7 +389,8 @@ def main(argv=None):
             out["results"] = upsert(rows, inc, a.today)
             save(d, rows)
         elif a.cmd == "absorb":
-            out["absorbed"], moved, out["skipped"] = absorb(d, rows, a.today)
+            report, moved = absorb(d, rows, a.today)
+            out.update(report, archive_failed=[])
             if moved:
                 save(d, rows)
                 (d / "archive").mkdir(exist_ok=True)
@@ -342,7 +399,10 @@ def main(argv=None):
                     n = 2
                     while t.exists():
                         t, n = d / "archive" / f"{p.stem}_dup{n}{p.suffix}", n + 1
-                    os.replace(p, t)
+                    try:
+                        os.replace(p, t)
+                    except OSError:  # safe: the next absorb re-reads it and changes nothing
+                        out["archive_failed"].append(p.name)
         else:
             hit = next((r for r in rows if r["Queue Key"] == a.key), None)
             if hit is None:

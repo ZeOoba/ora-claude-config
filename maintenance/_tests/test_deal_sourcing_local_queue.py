@@ -1,3 +1,4 @@
+import private_temp  # noqa: F401  (must come first: keeps temp files in a private folder)
 import csv, importlib.util, io, json, tempfile, unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -193,6 +194,85 @@ class T(unittest.TestCase):
         o = self.run_("list", "--out", str(self.d / "o.json"))[1]
         self.assertNotIn("rows", o)
         self.assertEqual(len(json.loads((self.d / "o.json").read_text(encoding="utf-8"))), 1)
+
+    def test_unrelated_provisional_word_does_not_hide_a_cut(self):
+        self.up(self.row(**{"Notes / Flags": "RCT benchmark [EST] PROVISIONAL"}))
+        self.assertEqual(self.one()["Ask at First Sighting"], "1000000")
+        o = self.up(self.row(**{q.ASK: 800000}))[1]
+        self.assertEqual(o["results"][0]["result"], "PRICE-CUT")
+
+    def test_absorb_reports_what_it_did_not_apply(self):
+        k = self.up(self.row(**{"Notes / Flags": "early"}))[1]["results"][0]["key"]
+        self.pend("2026-12-31", ("10 S Test St", "Columbus OH", 10000, 900000, "", "late note"))
+        o = self.run_("absorb")[1]
+        self.assertEqual(self.one()[q.ASK], "1000000")
+        self.assertEqual((o["needs_review"][0]["key"], o["needs_review"][0]["differs"][q.ASK]), (k, ["1000000", "900000"]))
+        self.assertIn("Notes / Flags", o["needs_review"][0]["differs"])
+        self.run_("mark-loaded", "--key", k, "--page-id", "p1")
+        self.pend("2027-01-05", ("10 S Test St", "Columbus OH", 10000, 700000, "", ""))
+        r = self.run_("absorb")[1]["needs_review"][0]
+        self.assertEqual((r["result"], r["page_id"]), ("LOADED-UPDATE-NOTION", "p1"))
+
+    def test_identical_reabsorb_reports_nothing(self):
+        for _ in range(2):
+            self.pend("2026-12-31", ("10 S Test St", "Columbus OH", 10000, "1000000.0", "", "n"))
+            o = self.run_("absorb")[1]
+        self.assertEqual((o["needs_review"], o["unplaced"], o["total"]), ([], [], 1))
+
+    def test_absorb_ambiguous_row_is_reported_not_added(self):
+        self.up(self.row(), self.row(**{q.SF: 20000}))
+        for _ in range(2):
+            self.pend("2026-12-31", ("10 S Test St", "Columbus OH", "", 5, "", ""))
+            o = self.run_("absorb")[1]
+            self.assertEqual((o["total"], len(o["unplaced"]), o["unplaced"][0][q.ASK]), (2, 1, "5"))
+
+    def test_unit_and_punctuation_spellings(self):
+        for a, b in (("1 Main St, Suite 5", "1 Main St #5"), ("1 N.W. Main St.", "1 NW Main Street"),
+                     ("1 Main St\u2014Town, OH", "1 Main St"), ("1 Main St Unit 5", "1 Main St, Ste. 5, Town")):
+            self.assertEqual(q.norm(a), q.norm(b))
+        for a, b in (("1 Main St, Units A-B", "1 Main St, Units C-D"), ("1 Main St, Lot 1", "1 Main St, Lot 2")):
+            self.assertNotEqual(q.norm(a), q.norm(b))
+
+    def test_non_finite_ask_is_refused(self):
+        k = self.up(self.row())[1]["results"][0]["key"]
+        self.assertEqual(self.run_("correct-ask", "--key", k, "--ask", "nan", "--reason", "x")[0], 2)
+
+    def test_archive_failure_keeps_queue_usable(self):
+        self.pend("2026-12-31", ("10 S Test St", "Columbus OH", 10000, 5, "", ""))
+        real = q.os.replace
+        q.os.replace = lambda a, b: (_ for _ in ()).throw(PermissionError("x")) if "archive" in str(b) else real(a, b)
+        try:
+            rc, o = self.run_("absorb")
+        finally:
+            q.os.replace = real
+        self.assertEqual((rc, o["total"], len(o["archive_failed"])), (0, 1, 1))
+
+    def test_verified_cut_after_a_provisional_resighting_is_reported(self):
+        self.up(self.row())
+        self.up(self.row(**{q.ASK: 900000, "Notes / Flags": "PROVISIONAL ASK"}))
+        o = self.up(self.row(**{q.ASK: 800000, "Notes / Flags": "PROVISIONAL-RESOLVED x"}))[1]["results"][0]
+        self.assertEqual((o["result"], o["new_ask"]), ("PRICE-CUT", 800000))
+        self.assertEqual(self.one()["Ask at First Sighting"], "1000000")
+
+    def test_absorbed_price_change_is_reported(self):
+        self.up(self.row())
+        self.pend("2027-01-05", ("10 S Test St", "Columbus OH", 10000, 800000, "", ""))
+        c = self.run_("absorb")[1]["price_changes"]
+        self.assertEqual([(x["result"], x["old_ask"], x["new_ask"]) for x in c], [("PRICE-CUT", 1000000, 800000)])
+
+    def test_needs_review_carries_dates_and_history(self):
+        self.up(self.row())
+        self.up(self.row(**{q.ASK: 900000}))
+        self.pend("2026-12-31", ("10 S Test St", "Columbus OH", 10000, 1000000, "", ""))
+        r = self.run_("absorb")[1]["needs_review"][0]
+        self.assertEqual((r["stored_date"], r["file_date"], r["file_ask_already_in_history"]),
+                         ("2026-12-31", "2026-12-31", True))
+
+    def test_leading_building_and_trailing_count(self):
+        self.assertNotEqual(q.norm("Building 5, 100 Main St"), q.norm("Building 5, 200 Oak St"))
+        self.assertEqual(q.norm("Building 5, 100 Main St"), q.norm("100 Main St, Bldg 5"))
+        self.assertEqual(q.norm("100 Hwy 61 \u2014 3 Buildings"), q.norm("100 Highway 61"))
+        self.assertNotEqual(q.norm("1 Main St, Units 1 - 5"), q.norm("1 Main St, Unit 1"))
 
 
 if __name__ == "__main__":
