@@ -14,11 +14,12 @@ also carry a reported (not gated) lease-up note. NO RCT VALUE, MULTIPLIER VALUE,
 WEIGHT, TIER THRESHOLD OR GOVERNOR CHANGED. The gate is stricter for block, hybrid, metal and
 unknown types, unchanged for tilt-up/precast, and looser for confirmed brick. The STEP 3B Basis score
 and the "at or above replacement" PASS clause stay on the unadjusted LOW. STEP 4 re-tests rows whose
-type ora-sourcing-construction-verify (v1.3) settles.
+type ora-sourcing-construction-verify (v1.3) settles, and works through rows written before v2.22.
 Rule Evidence: RE-SCAN-2.22-1. Incidents: 2. (1) 2026-12-24, an Indianapolis listing whose ledger row
 records that the scan's tilt-up threshold was too loose. (2) 2026-12-29, a South Holland IL listing
 the digest reported as clearing the floor and the SCREEN failed. Re-test of the 2026-12-29 run: 13 of 39
-floor-clearing listings fail on this denominator. Testable: share of scan Floor PASS rows that also
+floor-clearing listings fail on this denominator (34 new rows, in _state\deal-sourcing-pending-
+notion-rows_2026-12-29_v02.csv, plus 5 existing rows). Testable: share of scan Floor PASS rows that also
 clear basis at SCREEN. Sunset: the next December back-test.
 
 v2.21 — SOURCE ACCESS REFRESH (2026-12-29, Gabriel in-turn; everything below measured on that day's
@@ -1079,12 +1080,14 @@ BASIS TEST (ratified by Gabriel 2026-07-14):
     Masonry walls with a metal roof are `cmu`, NOT `hybrid` (STEP 3B's 3-point "hybrid" is a score
     label only). Any other mix: weight the multipliers by facade share; share not known = the lowest
     multiplier among its parts. A stored 'Masonry / Brick' is `brick` only if the row says brick.
+    A stored 'Hybrid (masonry + metal)' takes its key from the wall findings on the row, by the lines
+    above (masonry walls + metal roof = `cmu`); no wall findings = the lowest multiplier among its parts.
   BAND SF = the lower of the listing's building SF and the county SF, per building (the one known if
   only one is). Under 20,000 = `under20k`; 20,000 to under 40,000 = `under40k`; 40,000 to 50,000 =
   `upTo50k`; above 50,000 = `above50k`, tagged `[EST: outside band]`. The basis $/SF itself still
   divides by FUNCTIONAL SF.
   Listing wording may set the type here (a photo or county field is stronger); state type, source and
-  multiplier KEY on the row. No RCT adders are applied at scan time. When STEP 3C, STEP 3D or STEP 4
+  multiplier KEY on the row as `BASIS KEY: <key>` in Notes / Flags (priced or not). No RCT adders are applied at scan time. When STEP 3C, STEP 3D or STEP 4
   settles the type, re-run this test and TIER ASSIGNMENT. Every "clears at", "would clear" and "dies
   above" ask = ADJUSTED LOW x (1 - vintage floor) x FUNCTIONAL SF / 1.02.
   Wherever a basis floor test in this spec says "RCT LOW" or "LOW", read ADJUSTED LOW. The unadjusted
@@ -1110,8 +1113,8 @@ BASIS TEST (ratified by Gabriel 2026-07-14):
     Per-metro floors are computed each run: ADJUSTED LOW x (1 - floor%) at each vintage.
     State `rctVersion` and the private file's path in the digest header.
     FAIL CLOSED — if the file is missing, unreadable or unparseable, `vintageFloor` or
-    `constructionMultipliers` is absent or missing any key listed above, any of those values is not
-    a positive number, or a scanned cluster has no row or its row lacks `.low` or `.point`: do NOT compute a basis verdict from memory, a prior
+    `constructionMultipliers` is absent or missing any key listed above, a scanned cluster has no row,
+    or any of those values or the row's `.low` or `.point` is missing or not a positive number: do NOT compute a basis verdict from memory, a prior
     digest, Notion, a cached copy, any number elsewhere in this spec, or the text of
     `acquisition-underwriting` / any other skill or repo file. Every priced candidate
     in the affected cluster(s) gets Floor Result `N/A (RCT UNAVAILABLE)`, maximum tier T2
@@ -1380,7 +1383,7 @@ it in §7c, and continue — never fail the run.
 BENCHMARK HONESTY (mandatory in every digest): the denominator is RCT v03 — SOURCED
 from the C&W 2025 guide and ratified by Gabriel 2026-07-14. State in the digest which
 metro floor was applied, and state the discount as a share of TRUE replacement ("this
-deal buys at 34% of all-in replacement cost"), not as a vague "below replacement."
+deal buys at 34% of all-in replacement cost"; say which figure: the construction-adjusted LOW), not as a vague "below replacement."
 Live caveats that must still be surfaced:
 - THE SOFT/PROFIT/FINANCING MULTIPLIER IS AN [EST] — the only unsourced input in
   the RCT (its value: private RCT file / acquisition-underwriting, v2.17). It is deliberately set at the LOW end of the industry range, so the floor
@@ -1459,10 +1462,15 @@ spot. All 144 priced rows were backfilled on 2026-07-14, so the baseline exists:
 On each run:
 - BASIS RE-TEST QUEUE (v2.22; this half's clusters, once per run, whether or not the listing was
   re-sighted): for every active row whose Notes / Flags holds more `BASIS RE-TEST DUE` than `BASIS
-  RE-TESTED` lines, re-run the BASIS TEST with its stored ask and settled Construction Type, update
+  RE-TESTED` lines, re-run the BASIS TEST AFTER any price update this run, with the row's current ask
+  and the KEY BY TYPE map (never the stored label alone), update
   Floor Result, the "clears at" or "dies above" ask and the tier per TIER ASSIGNMENT, and append
   `BASIS RE-TESTED <run date>: <key>, <old> to <new Floor Result>`. An unpriced row gets the new
   "dies above" ask only. RCT unavailable = leave it queued. Name every changed row in the digest.
+  ROWS WRITTEN BEFORE v2.22: an active row with Floor Result PASS or the tag `T1-PENDING-PRICE` and
+  neither a `BASIS KEY` nor a `BASIS RE-TESTED` line joins the same queue. Work at most 40 of these
+  per run, highest score first, no page loads; give the number remaining in the digest until it is 0.
+  Older FAIL-BASIS rows are re-tested when next touched.
 - Existing + unchanged (and not in that queue): skip silently.
 - Existing + PRICE CUT: update `Asking Price` and `Price / SF` ONLY. Leave
   `Ask at First Sighting` untouched (except a PROVISIONAL row being resolved, whose empty
