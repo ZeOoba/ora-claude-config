@@ -120,11 +120,11 @@ Targets:
 
 NEVER scan the live working tree. Both checkouts are shared, single-writer surfaces that another session may be mid-edit in (see CLAUDE.md shared-checkout doctrine). Instead, per repo:
 
-1. Pin the SHA: `git -C <repo> rev-parse HEAD` → record it. Every finding in the report cites this SHA — findings are meaningless without a stable ref.
+1. Pin the tip of the remote default branch, never the local checkout's HEAD, which can be weeks behind (OI-395): `git -C <repo> fetch origin main`, then `git -C <repo> rev-parse origin/main` → record it. If the fetch fails, stop for that repo and report it as not swept; do not fall back to a stale ref. Every finding in the report cites this SHA — findings are meaningless without a stable ref.
 2. Create a disposable detached read-only worktree OUTSIDE the repo:
    `git -C <repo> worktree add --detach "C:\Users\Owner\AppData\Local\Temp\claude\appsec-sweep\<repo-name>-<sha7>" <sha>`
    Do NOT junction or copy `node_modules` into it (worktree junction hazard — see memory `reference_worktree_node_modules_junction_hazard.md`). Lockfile-based audits do not need an install.
-3. Run all working-tree checks against the worktree; run all history checks (`git log -p`, etc.) with `git -C <repo>` — history reads don't touch the working tree and are safe against the shared checkout.
+3. Run all working-tree checks against the worktree; run all history checks with `git -C <repo>` and name the pinned SHA (`git -C <repo> log -p <sha>`), since the default is the local HEAD — history reads don't touch the working tree and are safe against the shared checkout.
 4. On completion, remove the worktree: `git -C <repo> worktree remove "<worktree path>"` (no `--force`; if removal fails because of a stray file, report it in the Notion row and leave it — never force-remove).
 5. Check `git worktree list` first — if a worktree for this sweep already exists (crashed prior run), reuse or remove it cleanly before creating another.
 
