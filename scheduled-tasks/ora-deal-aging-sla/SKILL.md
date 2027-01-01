@@ -96,6 +96,10 @@ For each deal with a qualifying open ask, use `outlook_email_search` to find the
 
 Within the matched thread, find the most recent message **sent by ORA (ggoldberg@ or egoldberg@) to the external counterparty** (not an internal cc, not a reply from the counterparty, not an ORA-internal exchange with our own counsel about the same deal — testing found Eric Goldberg emailing Phil Collins, ORA's OWN transaction counsel, in the same thread as the Seller's counsel exchange; only the outbound leg to the external party counts). Compute days-since as business days (Mon-Fri; do not count Sat/Sun) from that message's `sentDateTime` to today.
 
+**Deal's own thread only.** An outbound counts only if it is in the deal's own thread. Mail to the same counterparty about another property never resets the clock (real case: a 12/26 "confirming receipt" about a different property would have cut 11 business days to 4).
+
+**Partner sends (exception to the sender rule above; Gabriel 2026-12-31).** Mail a deal partner sends on ORA's behalf with ORA cc'd (e.g. a capital partner sending the LOI to the listing broker) counts as ORA outbound.
+
 **The anchor is always the thread's `sentDateTime` — never a date quoted in `Next Action`.** If the tracker text names an anchor date or an elapsed-day count, treat it as a hint about where to search and nothing more, then recompute from scratch and report any disagreement per STEP 3b's embedded-arithmetic mismatch class. **Also check for an inbound reply before concluding the ask is still live:** a `recipient:<domain>` search matches only mail ORA *sent*, so a counterparty's answer will not appear in it. Run the mirrored `sender:<domain>` search too. On 2026-08-03 that is precisely what flipped 754 — seller's counsel had returned the revised PSA 2.5 hours after ORA's own chase on the same day, so the open ask had moved to ORA's court and no nudge was warranted.
 
 If no qualifying outbound message is found at all, do not fabricate a stale-since date — flag the deal as `[NO OUTBOUND FOUND — VERIFY MANUALLY]` in the summary rather than silently treating it as either 0 days or infinitely stale.
@@ -244,6 +248,8 @@ For each breaching, non-suppressed deal, draft a short nudge using the tone/post
 - **lender class** — same professional/neutral posture, referencing the specific term sheet/covenant item outstanding.
 
 Sign as "Gabriel Goldberg, Oxford Realty Advisors" per the Module 2 standard signature block (deal-side relationship correspondence, not landlord-to-tenant mail — the Property→LLC signature roster does not apply here).
+
+**Check for an unsent draft first.** Before creating a nudge, search Outlook Drafts (COM `GetDefaultFolder(16)`) for an unsent draft to the same counterparty on the same deal. If one exists, do not create another; report the deal in STEP 7 as `unsent draft exists` with the draft's save date.
 
 Create each nudge as an Outlook DRAFT via COM — never via `.Send()`. Use exactly this pattern:
 
