@@ -124,7 +124,7 @@ jobs:
         shell: bash
         # tzdata: zoneinfo on Windows has no system tz database (America/New_York lookups
         # raised ZoneInfoNotFoundError on the second CI run).
-        run: python -m pip install --disable-pip-version-check pytest==9.1.1 openpyxl==3.1.5 PyYAML==6.0.3 tzdata==2025.2
+        run: python -m pip install --disable-pip-version-check pytest==9.1.1 openpyxl==3.1.5 PyYAML==6.0.3 tzdata==2025.2 python-docx==1.2.0
 
       # Reproduce the dev-box layout the suite is written against: the repo IS
       # %USERPROFILE%\.claude (tests and probes resolve ~/.claude, and several guards key
