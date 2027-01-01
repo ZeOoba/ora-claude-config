@@ -109,13 +109,16 @@ class Frozen(datetime.datetime):
         return base.astimezone(tz) if tz else base.replace(tzinfo=None)
 
 
+LAST_DIR = [None]  # where the last evaluate() ran, so tests can read the files it wrote
+
+
 def evaluate(hb, now_utc, write_file=True, ssot="copy"):
     """Run the extracted evaluator in a temp dir; return (alert, body_text, outputs, classes).
 
     ssot: "copy" = the real SSOT at its repo-relative path (as on the runner); None = absent;
     any other str = written verbatim as the SSOT file."""
     cwd = os.getcwd()
-    d = tempfile.mkdtemp()
+    d = LAST_DIR[0] = tempfile.mkdtemp()
     os.makedirs(os.path.join(d, "hb"))
     if write_file:
         with open(os.path.join(d, "hb", "fleet-heartbeat.json"), "w", encoding="utf-8") as f:
@@ -310,6 +313,164 @@ if issue_script:
     muts = [c for c in calls if c[0] != "list"]
     expect("dedupe: class match is exact (floor-lams does not match floor-lams-extra)",
            len(muts) == 1 and muts[0][0] == "create", repr(calls))
+
+# --- recovered alerts are closed -----------------------------------------------------------------------
+close_steps = [s for s in steps if s.get("name") == "Close alerts that recovered"]
+expect("close: step present, runs on healthy and failing runs alike",
+       len(close_steps) == 1 and close_steps[0].get("if") == "steps.check.outcome == 'success' && github.ref == 'refs/heads/main' "
+       "&& github.run_attempt == 1")
+expect("close: a failure here cannot hide the alert",
+       bool(close_steps) and close_steps[0].get("continue-on-error") is True
+       and steps.index(close_steps[0]) < [s.get("name") for s in steps].index("Fail run on alert"))
+close_script = heredoc(close_steps[0]) if close_steps else ""
+expect("close: step is an extractable python heredoc", bool(close_script))
+
+
+BOT = {"is_bot": True, "login": "app/github-actions"}
+HUMAN = {"is_bot": False, "login": "someone"}
+
+
+def run_close_step(open_issues, passed):
+    """Execute the close step against a fake `gh`; return (closed issue numbers, gh calls)."""
+    closed, calls = [], []
+    real_run = subprocess.run
+
+    def fake_run(argv, *a, **kw):
+        assert argv[0] == "gh" and argv[1] == "issue", argv
+        calls.append(list(argv))
+        if argv[2] == "list":
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(open_issues), stderr="")
+        assert argv[2] == "close", argv
+        closed.append(int(argv[3]))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    cwd = os.getcwd()
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "deadman-passed.json"), "w", encoding="utf-8") as f:
+        json.dump(sorted(passed), f)
+    os.environ["GITHUB_REPOSITORY"] = "o/r"
+    subprocess.run = fake_run
+    try:
+        os.chdir(d)
+        exec(compile(close_script, "workflow-close-step", "exec"), {"__name__": "__main__"})
+    finally:
+        subprocess.run = real_run
+        os.chdir(cwd)
+    return closed, calls
+
+
+def passed_for(hb, now=NOW, **kw):
+    """Run the real evaluator and return the classes it says passed."""
+    evaluate(hb, now, **kw)
+    path = os.path.join(LAST_DIR[0], "deadman-passed.json")
+    return set(json.load(open(path, encoding="utf-8"))) if os.path.exists(path) else None
+
+
+ALL = {"stale", "am-late", "am-not-run", "floor-cc", "floor-lams", "registry-cc", "registry-lams",
+       "heartbeat-missing", "ts-unparseable", "floors-config"}
+if close_script and script:
+    used = set(re.findall(r'fail\("([a-z-]+)"', script)) - {"floor-", "registry-"}
+    used |= {"floor-cc", "floor-lams", "registry-cc", "registry-lams"}
+    expect("passed: the test's class list matches the evaluator's", used == ALL, repr(used ^ ALL))
+    expect("passed: healthy run passes every class", passed_for(hbfile(OK_TS)) == ALL,
+           repr(passed_for(hbfile(OK_TS))))
+    got = passed_for(hbfile("2026-09-20T11:30:00Z", cc=43))
+    expect("passed: machine down today -> am-late was never checked, so it did not pass",
+           got is not None and "am-late" not in got and "am-not-run" not in got, repr(got))
+    expect("passed: a stale heartbeat clears no floor or registry alert",
+           got == {"heartbeat-missing", "ts-unparseable", "floors-config"}, repr(got))
+    got = passed_for(hbfile("2026-09-21T12:30:00Z"))
+    expect("passed: late today -> neither AM class is cleared", got == ALL - {"am-late", "am-not-run"}, repr(got))
+    for ts in ("2026-09-21T04:30:00Z", "2026-09-21T09:14:00Z"):  # 00:30 and 05:14 EDT: a logon push
+        alert, body, _, classes = evaluate(hbfile(ts), NOW)
+        expect("not run (f): heartbeat from before the cluster starts -> alert",
+               alert and cls_of(classes) == ["am-not-run"], body)
+        expect("passed: heartbeat from before the cluster starts closes neither AM class",
+               passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
+    # 11:33 to 11:38 UTC are catch-up pushes on real mornings when the brief ran 35 to 95 minutes late.
+    for ts in ("2026-09-21T09:16:00Z", "2026-09-21T11:27:18Z", "2026-09-21T11:29:59Z", "2026-09-21T11:31:00Z",
+               "2026-09-21T11:33:42Z", "2026-09-21T11:34:13Z", "2026-09-21T11:38:31Z", "2026-09-21T11:46:00Z"):
+        alert, body, _, classes = evaluate(hbfile(ts), NOW)  # after the start, not the scheduled push
+        expect("(f): an off-schedule push raises nothing", not alert, body)
+        expect("passed: an off-schedule push clears neither AM class",
+               passed_for(hbfile(ts)) == ALL - {"am-late", "am-not-run"})
+    winter = datetime.datetime(2026, 12, 21, 14, 0, tzinfo=UTC)
+    expect("passed: the scheduled push clears every class in winter too",
+           passed_for(hbfile("2026-12-21T11:30:05Z"), winter) == ALL)
+    early = datetime.datetime(2026, 9, 21, 6, 0, tzinfo=UTC)  # manual run, 02:00 EDT
+    alert, body, _, classes = evaluate(hbfile("2026-09-21T05:00:00Z"), early)
+    expect("(f): a manual run before the cluster is due raises nothing", not alert, body)
+    expect("passed: a manual run before the cluster is due clears neither AM class",
+           passed_for(hbfile("2026-09-21T05:00:00Z"), early) == ALL - {"am-late", "am-not-run"})
+    delayed = datetime.datetime(2026, 12, 16, 6, 51, tzinfo=UTC)  # GitHub ran the 12-15 job at 01:51 EST
+    alert, body, _, classes = evaluate(hbfile("2026-12-15T11:30:05Z"), delayed)
+    expect("(f): a run delayed past midnight does not say today's cluster failed", not alert, body)
+    expect("passed: a run delayed past midnight clears neither AM class",
+           passed_for(hbfile("2026-12-15T11:30:05Z"), delayed) == ALL - {"am-late", "am-not-run"})
+    alert, body, _, classes = evaluate(hbfile("2026-12-14T11:30:05Z"), delayed)
+    expect("not run (f): a delayed run still alerts when the day before had no heartbeat",
+           alert and "am-not-run" in cls_of(classes), body)
+    alert, body, _, classes = evaluate(hbfile("2027-09-21T11:30:00Z"), NOW)
+    expect("(a): heartbeat dated in the future -> alert", alert and cls_of(classes) == ["ts-unparseable"], body)
+    expect("passed: heartbeat dated in the future passes no time check",
+           passed_for(hbfile("2027-09-21T11:30:00Z")) == {"heartbeat-missing", "floors-config"})
+    got = passed_for(hbfile("garbage"))
+    expect("passed: unreadable time -> no time check passed",
+           got is not None and not got & {"stale", "am-late", "am-not-run", "ts-unparseable"}, repr(got))
+    got = passed_for(hbfile(OK_TS), ssot=None)
+    expect("passed: unreadable floors -> no floor check passed",
+           got == ALL - {"floors-config", "floor-cc", "floor-lams"}, repr(got))
+    got = passed_for(None, write_file=False)
+    expect("passed: no heartbeat -> only the floors file passed", got == {"floors-config"}, repr(got))
+    for raw in ("null", "[]", "0", "false", '""', '"x"'):
+        try:
+            alert, body, _, classes = evaluate(raw, NOW)
+            expect("(d): heartbeat holding %s -> alert, never healthy" % raw,
+                   alert and cls_of(classes) == ["heartbeat-missing"], body)
+            expect("passed: heartbeat holding %s passes no heartbeat check" % raw,
+                   passed_for(raw) == {"floors-config"})
+        except Exception as e:
+            expect("(d): heartbeat holding %s must not crash the evaluator" % raw, False, repr(e))
+    for key in ("fleets", "registries"):
+        try:
+            alert, body, _, classes = evaluate(dict(hbfile(OK_TS), **{key: ["x"]}), NOW)
+            expect("malformed %s section -> alert, never a crash" % key,
+                   alert and any(c.startswith(("floor-", "registry-")) for c in cls_of(classes)), body)
+        except Exception as e:
+            expect("malformed %s section must not crash the evaluator" % key, False, repr(e))
+
+    def iss(n, title, author=BOT):
+        return {"number": n, "title": title, "author": author}
+
+    OPEN = [iss(1, "FLEET DEAD-MAN [stale]: x"), iss(2, "FLEET DEAD-MAN [am-late]: x"),
+            iss(3, "FLEET DEAD-MAN: legacy title"), iss(4, "Something else [stale]: x"),
+            iss(5, "FLEET DEAD-MAN [unknown-class]: x"),
+            iss(6, "FLEET DEAD-MAN [stale]: my notes", HUMAN),
+            iss(7, "Re: FLEET DEAD-MAN [stale]: x"), iss(8, "FLEET DEAD-MAN [stale] no colon"),
+            iss(9, "FLEET DEAD-MAN [stale]: x", {"is_bot": True, "login": "app/other-bot"}),
+            {"number": 10, "title": "FLEET DEAD-MAN [stale]: author missing"}]
+    closed, calls = run_close_step(OPEN, ALL)
+    expect("close: only the bot's own dead-man issues, only for classes that passed",
+           closed == [1, 2], repr(closed))
+    expect("close: a class that did not pass stays open",
+           run_close_step(OPEN, ALL - {"am-late"})[0] == [1])
+    expect("close: nothing passed -> closes nothing", run_close_step(OPEN, set())[0] == [])
+    lst = calls[0]
+    expect("close: lists only open issues of this repo, with authors",
+           lst[lst.index("--state") + 1] == "open" and lst[lst.index("--repo") + 1] == "o/r"
+           and "author" in lst[lst.index("--json") + 1].split(","), repr(lst))
+    expect("close: every close names this repo",
+           all(c[c.index("--repo") + 1] == "o/r" for c in calls[1:]), repr(calls))
+
+    # end to end: what the evaluator writes is what the close step acts on
+    for label, hb, want in (("null heartbeat", "null", []),
+                            ("machine down today", hbfile("2026-09-20T11:30:00Z"), [])):
+        try:
+            got = passed_for(hb)
+            expect("end to end: %s closes no time alert" % label,
+                   got is not None and run_close_step([OPEN[1]], got)[0] == want, repr(got))
+        except Exception as e:
+            expect("end to end: %s must not crash" % label, False, repr(e))
 
 failed = [l for ok, l in results if not ok]
 print("%d/%d passed" % (len(results) - len(failed), len(results)))

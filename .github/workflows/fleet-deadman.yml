@@ -46,7 +46,8 @@
 # On failure it opens ONE GitHub issue PER FAILURE CLASS (stale, am-late, am-not-run,
 # floor-cc, floor-lams, registry-cc, registry-lams, heartbeat-missing, ts-unparseable,
 # floors-config), titled "FLEET DEAD-MAN [<class>]: ...", and comments on that class's open
-# issue on repeat. CHANGED 2026-11-05: the old dedupe matched any open "FLEET DEAD-MAN:"
+# issue on repeat, then closes it on the first run where that check passes (2026-12-31).
+# CHANGED 2026-11-05: the old dedupe matched any open "FLEET DEAD-MAN:"
 # title, so every later failure (e.g. the floor drift from 2026-09-22) was appended as a
 # comment to issue #19, opened 2026-07-19 for a stale heartbeat, and a new failure class
 # never opened its own issue or email. That legacy "FLEET DEAD-MAN:" title no longer
@@ -117,13 +118,19 @@ jobs:
           # GitHub issue, a false negative costs another silent 3-6h gap.
           AM_TZ = ZoneInfo("America/New_York")
           AM_DEADLINE_LOCAL_H, AM_DEADLINE_LOCAL_M = 8, 0
+          # First AM task. The push also runs at logon, so a 00:30 heartbeat says nothing about the cluster.
+          AM_START_LOCAL_H, AM_START_LOCAL_M = 5, 15
 
           reasons, lines = [], []
           classes = {}  # failure class -> first reason; one GitHub issue per class
+          checked = set()  # classes whose check really ran; the close step needs this
 
           def fail(cls, reason):
               reasons.append(reason)
               classes.setdefault(cls, reason)
+
+          def section(value):  # a malformed section reads as empty, so its checks fail loudly
+              return value if isinstance(value, dict) else {}
 
           # (g) floors from the SSOT -- fail CLOSED on anything but non-negative ints
           FLOORS = None
@@ -136,6 +143,7 @@ jobs:
                       raise ValueError("floor %s=%r is not a non-negative int" % (k, v))
               lines.append("- floors: %s (from `%s`)"
                            % (", ".join("%s>=%d" % kv for kv in FLOORS.items()), FLOORS_PATH))
+              checked.add("floors-config")
           except Exception as e:
               FLOORS = None
               fail("floors-config", "fleet floors unreadable from `%s` (%s: %s) -- count checks "
@@ -144,7 +152,11 @@ jobs:
           hb = None
           try:
               with open(HB_PATH, encoding="utf-8") as f:
-                  hb = json.load(f)
+                  loaded = json.load(f)
+              if not isinstance(loaded, dict):  # `null` would otherwise skip every check
+                  raise TypeError("heartbeat is not a JSON object")
+              hb = loaded
+              checked.add("heartbeat-missing")
           except FileNotFoundError:  # (d) branch absent (never published) or file not on it
               fail("heartbeat-missing",
                    "heartbeat file missing or unparseable (FileNotFoundError): branch "
@@ -163,6 +175,9 @@ jobs:
                       tzinfo=datetime.timezone.utc)
                   age_h = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 3600
                   lines.append("- heartbeat age: %.1fh (max %dh)" % (age_h, MAX_AGE_H))
+                  if age_h < -1:
+                      raise ValueError("heartbeat is dated in the future")
+                  checked.update(("stale", "ts-unparseable"))
                   if age_h > MAX_AGE_H:
                       fail("stale", "heartbeat stale (%.1fh > %dh)" % (age_h, MAX_AGE_H))
                   # --- (f) AM cluster completed late / not at all ---
@@ -178,10 +193,25 @@ jobs:
                   lines.append("- AM deadline: `%s` · heartbeat local: `%s`"
                                % (deadline_local.strftime("%Y-%m-%d %H:%M %Z"),
                                   ts_local.strftime("%Y-%m-%d %H:%M %Z")))
-                  if ts_local.date() < now_local.date():
+                  # Closing an AM alert needs more than "no failure": a push at logon can land any
+                  # time (11:33 to 11:38 UTC on three late mornings), so only one stamped like the scheduled
+                  # 11:30:00 UTC push counts, once the deadline is past. It shows the machine was awake on
+                  # schedule, NOT that ora-am-brief ran: the close comment says so.
+                  on_schedule = (now_local >= deadline_local and ts_local.date() == now_local.date()
+                                 and datetime.time(11, 30) <= ts.time() < datetime.time(11, 31))
+                  overdue = now_local >= deadline_local
+                  if (ts_local.date() == now_local.date() - datetime.timedelta(days=1)) and not overdue:
+                      pass  # GitHub can start this run after midnight ET: today's cluster is not due yet
+                  elif ts_local.date() < now_local.date():  # am-late is NOT checked on this path
                       fail("am-not-run",
                           "AM cluster has NOT run today -- newest heartbeat is from %s "
                           "(machine/Desktop app likely still closed)" % ts_local.date())
+                  elif now_local >= deadline_local and ts_local < now_local.replace(
+                          hour=AM_START_LOCAL_H, minute=AM_START_LOCAL_M, second=0, microsecond=0):
+                      fail("am-not-run",
+                          "no heartbeat since the AM cluster was due to start -- newest is %s, "
+                          "before %02d:%02d ET" % (ts_local.strftime("%H:%M %Z"),
+                                                  AM_START_LOCAL_H, AM_START_LOCAL_M))
                   elif ts_local > deadline_local:
                       fail("am-late",
                           "AM cluster completed LATE -- heartbeat pushed %s, %.0f min past "
@@ -191,15 +221,23 @@ jobs:
                           % (ts_local.strftime("%H:%M %Z"),
                              (ts_local - deadline_local).total_seconds() / 60,
                              AM_DEADLINE_LOCAL_H, AM_DEADLINE_LOCAL_M))
+                  elif on_schedule:
+                      checked.update(("am-late", "am-not-run"))
               except Exception:
-                  fail("ts-unparseable", "heartbeat timestamp unparseable (%r)" % ts_raw)
+                  fail("ts-unparseable", "heartbeat timestamp unparseable or in the future (%r)" % ts_raw)
+              # An old or undated heartbeat still raises these alerts but cannot clear them.
+              fresh = "stale" in checked and "stale" not in classes
               for label in FLEET_LABELS:  # (b)/(c) counts, (e) existence
-                  count = (hb.get("fleets") or {}).get(label)
-                  reg = (hb.get("registries") or {}).get(label) or {}
+                  count = section(hb.get("fleets")).get(label)
+                  reg = section(section(hb.get("registries")).get(label))
                   floor = FLOORS[label] if FLOORS is not None else None
                   lines.append("- %s: count=%s (floor %s) · registry exists=%s · sha256=%s"
                                % (label, count, "n/a" if floor is None else floor,
                                   reg.get("exists"), reg.get("sha256")))
+                  if fresh:
+                      checked.add("registry-" + label)
+                  if fresh and floor is not None:
+                      checked.add("floor-" + label)
                   if floor is not None and (not isinstance(count, int) or isinstance(count, bool)
                                             or count < floor):
                       fail("floor-" + label,
@@ -227,6 +265,9 @@ jobs:
           # one entry per failure class, consumed by the issue step (one issue per class)
           with open("deadman-classes.json", "w", encoding="utf-8") as f:
               json.dump([{"class": c, "reason": r} for c, r in classes.items()], f)
+          # classes whose check ran AND passed -- the only ones the close step may close
+          with open("deadman-passed.json", "w", encoding="utf-8") as f:
+              json.dump(sorted(checked - set(classes)), f)
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write("alert=%s\n" % str(alert).lower())
@@ -272,6 +313,38 @@ jobs:
                   print("class %s: no open issue -- creating %r." % (cls, title))
                   subprocess.run(["gh", "issue", "create", "--repo", repo, "--title", title,
                                   "--body-file", "deadman-body.md"], check=True)
+          PY
+
+      # An issue left open after recovery turns the next incident into one more comment on it
+      # (OI-323: four sat open for weeks). Close a class's issue only when the evaluator says that
+      # check ran and passed this time, and only if this workflow's own bot opened the issue.
+      - name: Close alerts that recovered
+        # A re-run checks out the old commit, and so the old floors: it may alert, never close.
+        if: steps.check.outcome == 'success' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with open("deadman-passed.json", encoding="utf-8") as f:
+              passed = set(json.load(f))
+          res = subprocess.run(["gh", "issue", "list", "--repo", repo, "--state", "open",
+                                "--limit", "500", "--json", "number,title,author"],
+                               capture_output=True, text=True, check=True)
+          for issue in json.loads(res.stdout or "[]"):
+              m = re.match(r"FLEET DEAD-MAN \[([a-z-]+)\]:", issue["title"])
+              ours = (issue.get("author") or {}).get("login") == "app/github-actions"
+              if m and ours and m.group(1) in passed:
+                  print("class %s: recovered -- closing #%s." % (m.group(1), issue["number"]))
+                  note = "Recovered: this check passed in the latest run. A new failure opens a new issue."
+                  if m.group(1).startswith("am-"):
+                      note = ("Recovered: the scheduled 11:30 UTC heartbeat arrived on time, so the machine was "
+                              "awake. This does not show that ora-am-brief ran. A new failure opens a new issue.")
+                  subprocess.run(["gh", "issue", "close", str(issue["number"]), "--repo", repo,
+                                  "--comment", note], check=True)
           PY
 
       - name: Fail run on alert
