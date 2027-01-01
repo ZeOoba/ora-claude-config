@@ -55,6 +55,14 @@ class NotionFallbackTest(unittest.TestCase):
         self.assertIn("Line with bold.", text)
         self.assertEqual(doc.tables[0].rows[1].cells[1].text, "2")
 
+    def test_dash_only_data_row_is_kept(self):
+        r = self.publish(body=self.body("| A | B |\n|:--|--:|\n| - | - |\n| 1 | 2 |\n"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        import docx
+        table = docx.Document(str(self.out / "2027-01-04_Daily-Brief_Report_v01.docx")).tables[0]
+        self.assertEqual([[c.text for c in row.cells] for row in table.rows],
+                         [["A", "B"], ["-", "-"], ["1", "2"]])
+
     def add(self, row):
         p = self.work / "row.json"
         p.write_text(json.dumps(row), encoding="utf-8")
