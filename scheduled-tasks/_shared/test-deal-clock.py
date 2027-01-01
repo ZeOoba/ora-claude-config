@@ -522,5 +522,69 @@ class Cli(unittest.TestCase):
             self.assertEqual(len(json.loads(cp.stdout)["files"]), 1)
 
 
+class RelativePaths(unittest.TestCase):
+    """Cached facts store "Business/<deal>" paths. They resolve against ROOT, never the
+    caller's working directory (2026-12-31: a run from another folder reported both
+    executed PSAs as PSA_MISSING)."""
+
+    def setUp(self):
+        self.old_cwd, self.old_root = os.getcwd(), getattr(dc, "ROOT", None)
+        self.elsewhere = tempfile.mkdtemp()
+        os.chdir(self.elsewhere)
+        dc.ROOT = TMP
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        dc.ROOT = self.old_root
+        shutil.rmtree(self.elsewhere, ignore_errors=True)
+
+    def relative_deal(self):
+        return deal([], complete=True, folder="Synthetic Deal A",
+                    instruments=[{"file": "Synthetic Deal A/PSA Executed.pdf", "md5": PSA_MD5}])
+
+    def test_relative_paths_resolve_from_any_cwd(self):
+        result = dc.compute_deal(self.relative_deal(), TODAY)
+        self.assertEqual(result["deal_status"], "OK", result["reason"])
+
+    def test_same_named_folder_in_cwd_does_not_win(self):
+        os.makedirs("Synthetic Deal A")
+        with open(os.path.join("Synthetic Deal A", "PSA Executed.pdf"), "wb") as f:
+            f.write(b"a different paper")
+        result = dc.compute_deal(self.relative_deal(), TODAY)
+        self.assertEqual(result["deal_status"], "OK", result["reason"])
+
+    def test_describe_relative_folder_keeps_relative_paths(self):
+        desc = dc.describe_folder("Synthetic Deal A")
+        self.assertEqual(desc["folder"], "Synthetic Deal A")
+        self.assertEqual(desc["folder_fingerprint"], FINGERPRINT)
+        self.assertEqual([x["file"] for x in desc["files"]],
+                         [os.path.join("Synthetic Deal A", "PSA Executed.pdf")])
+
+
+class RootDefinition(unittest.TestCase):
+    """The tests above overwrite dc.ROOT; these check how ROOT itself is set."""
+
+    def root_seen(self, value):
+        env = dict(os.environ)
+        env.pop("ORA_ONEDRIVE_ROOT", None)
+        if value is not None:
+            env["ORA_ONEDRIVE_ROOT"] = value
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('d', sys.argv[1]);"
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.ROOT)")
+        cp = subprocess.run([sys.executable, "-c", code, dc.__file__], env=env, cwd=TMP,
+                            capture_output=True, text=True, check=True)
+        return cp.stdout.strip()
+
+    def test_default_root_is_the_onedrive_folder(self):
+        self.assertEqual(self.root_seen(None), os.path.join(
+            os.path.expanduser("~"), "OneDrive - Oxford Capital Partners"))
+
+    def test_env_override_is_honoured(self):
+        self.assertEqual(self.root_seen(TMP), TMP)
+
+    def test_relative_env_override_is_ignored(self):
+        self.assertEqual(self.root_seen("some-folder"), self.root_seen(None))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
