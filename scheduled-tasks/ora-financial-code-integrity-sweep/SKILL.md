@@ -24,8 +24,10 @@ FINANCIAL-CODE PATHS (the review scope — only changes touching these matter):
                          placeholders over live data is a financial-data defect even though it does
                          no arithmetic; 2026-08-11's HIGH lived in brain.ts)
   server/macro/**, src/analytics/**, server/overlay.ts,
-  src/contracts/warehouse.ts, src/contracts/macro.ts, src/contracts/debt.ts, src/contracts/loan.ts,
-  src/brain/anomaly-insights.ts, src/brain/principal-digest.ts
+  server/**, src/contracts/**, src/modules/acquisitions/**, src/lib/**, src/data/**, functions/api/**,
+  config/*.json         (added 2026-12-31, OI-407: the push gate covers all of these; the four contract
+                         files named here before had fallen behind it)
+  src/brain/**
   server/ar/**, scripts/ar-import-headless.ts, scripts/seed-ar-mappings.ts
                         (added 2026-08-17 — AR aging/delinquency subsystem; computes real per-tenant
                          balances (arBalances[], ~$204,788 on its first live run) that feed the
@@ -85,11 +87,24 @@ FINANCIAL-CODE PATHS (the review scope — only changes touching these matter):
 
 STEPS:
 1. PRE-FLIGHT: confirm the repo exists and git works. If not, write a Notion completion row (see step 6's create guard) noting the failure and STOP (do not fabricate a result).
-2. SCOPE THE WINDOW: compute the review range. Run BOTH logs — the unscoped one is not optional:
-     git log --since="7 days ago" --pretty=format:"%h %ad %s" --date=short
-     git log --since="7 days ago" --pretty=format:"%h %ad %s" --date=short -- <financial paths above>
-   and
-     git diff --stat "@{7 days ago}"..HEAD -- <financial paths above>
+2. SCOPE THE WINDOW: compute the review range on `origin/main`, never the
+   local checkout: the shared checkout can sit behind, and a sweep of its HEAD misses merged commits.
+   If the fetch fails, treat the run as a TOOLING ERROR (step 8). Run BOTH logs — the unscoped one is not optional:
+     git fetch origin main
+     git log origin/main --since="7 days ago" --pretty=format:"%h %ad %s" --date=short
+     git log origin/main --since="7 days ago" --pretty=format:"%h %ad %s" --date=short -- <financial paths above>
+   and, as TWO separate commands (never nest the first in the second: a wrapper that changes folder
+   later expands it in the wrong folder, the base comes back empty and git diffs the wrong range
+   without failing):
+     git rev-list -1 --before=7.days.ago origin/main
+     git diff --stat <that sha>..origin/main -- <financial paths above>
+   If the first prints no sha, treat the run as a TOOLING ERROR (step 8).
+   Then give the lenses the same files the diff shows: the workflow reads files on disk, so make a
+   detached worktree at the fetched commit and pass its path as `repo` in step 4:
+     git worktree add --detach C:/Users/Owner/ora-worktrees/fin-sweep-<run date> origin/main
+   When the run ends, on every path: if it holds a `node_modules` link, remove only the link first
+   (`cmd /c rmdir <that path>\node_modules`, no `/s`), because removing the worktree can delete the
+   real folder through it; then `git worktree remove <that path>` (no `--force`, never a recursive delete); if git refuses, leave it and name it in the Notion row.
    Capture the commit list, the changed-file list, and the diffstat.
    2a. SCOPE-STALENESS GATE (mandatory, added 2026-08-11 after this failed twice): compare the two
    logs. If the SCOPED log is empty while the UNSCOPED log is not, do NOT conclude "clean week" —
@@ -106,7 +121,7 @@ STEPS:
    POSITIVE claim that the window was reviewed — never write one to record that the scope matched
    nothing.
 4. RUN THE ADVERSARIAL WORKFLOW: if there ARE financial-code changes, invoke the saved refute workflow via the Workflow tool:
-     Workflow({ scriptPath: "C:\\Users\\Owner\\oxford-command-center\\.claude\\workflows\\refute-financial-change.js", args: { changeSet: "<PROSE: list the commits (hash + subject), the changed files, and the diffstat from step 2. Tell the refuters to review the COMMITTED diff for the exact range with: git diff <oldest-sha>^..HEAD -- <the financial paths>. Summarize what each changed file does.>", greenContext: "These changes already passed the gate when merged. Probe the EDGES the test corpus does not exercise — a green gate does not prove correctness on unencountered data. Hunt for: governor-invariant bypass (DSCR<1.25 / LTV>0.40 ever persisted), NOI sign/double-count, basis-mixing, non-total-order comparators, null/empty-cohort/singleton gaps, atomicity holes." } })
+     Workflow({ scriptPath: "C:\\Users\\Owner\\oxford-command-center\\.claude\\workflows\\refute-financial-change.js", args: { repo: "<the detached worktree from step 2>", changeSet: "<PROSE: list the commits (hash + subject), the changed files, and the diffstat from step 2. Tell the refuters to review the COMMITTED diff for the exact range with: git diff <oldest-sha>^..origin/main -- <the financial paths>. Summarize what each changed file does.>", greenContext: "These changes already passed the gate when merged. Probe the EDGES the test corpus does not exercise — a green gate does not prove correctness on unencountered data. Hunt for: governor-invariant bypass (DSCR<1.25 / LTV>0.40 ever persisted), NOI sign/double-count, basis-mixing, non-total-order comparators, null/empty-cohort/singleton gaps, atomicity holes." } })
    The workflow runs its default lens set on `opus` (Opus 5.6 floor; Fable retired 2026-10-05), retrying a failed lens once on opus, and returns { verdicts, anyRealDefect, worstSeverityRank, succeeded, allFailed, lensCount, clean } (`lensCount` = lenses run; `clean` = every lens succeeded AND none set foundRealDefect AND worstSeverityRank < 2 (medium). `worstSeverityRank` spans each lens's maxSeverity AND every finding's severity; ranks: none 0, low 1, medium 2, high 3, critical 4. An older workflow copy may not return `clean`/`lensCount`; if absent, derive them (an older copy also computes worstSeverityRank from maxSeverity only; recompute it from every findings[].severity so steps 4-6 agree): lensCount = number of lenses run, clean = succeeded === lensCount AND anyRealDefect=false AND worstSeverityRank < 2).
 5. INTERPRET: if allFailed=true, treat this as a TOOLING ERROR (every lens failed on both the first attempt and the opus retry) — do NOT report CLEAN, skip to step 8. Otherwise collect every verdict where foundRealDefect=true AND every finding of severity medium or higher in ANY verdict (a lens can set foundRealDefect=false yet report a medium+ finding — that run is NOT CLEAN; worstSeverityRank >= 2 with no foundRealDefect = "NOT CLEAN — medium+ finding(s)"). For each, capture lens, title, severity, concreteTrigger, detail, suggestedFix. If succeeded is below lensCount, note the partial coverage (which lens(es) failed) in the Notion row even when the covered lenses are clean — a partial sweep is not the same claim as a full one.
 6. NOTION COMPLETION ROW (ALWAYS): write a row to the Ops Hub (Notion parent page 32b6ecd8-9e59-81f2-b329-df3fd0e25062, full UUID) — this guard covers every completion-row write in this file (steps 1, 3, 8 too): if the create errors or returns a grace/quota notice, look for it — `notion-fetch` the parent for a child carrying this run's date, then search by that date + task name (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the row is UNVERIFIED — say so in the run output and send the step-7 email as a TOOLING ERROR. Quota errors → `notion-quota-fallback` skill. The row records: date (the run date computed once at run start with `date '+%A %Y-%m-%d'`, date part, reused verbatim), commits reviewed (count + hashes), result (CLEAN only when `clean`=true / N DEFECTS FOUND / NOT CLEAN — medium+ finding(s) / TOOLING ERROR / PARTIAL — N of lensCount lenses), worst severity, and a one-line summary. Never fabricate — if a step failed, say so in the row.
