@@ -4,7 +4,7 @@ Gabriel, 2026-12-31: run outputs go to OneDrive, not Notion. The workspace is ou
 of free blocks, so `notion-create-pages` fails. **Updating an existing Notion page
 still works and is unchanged.** These rules replace every instruction, in a task
 spec or a skill it runs, to create a Notion page, child page or database row.
-Do not call `notion-create-pages`, and do not treat its absence as a failure. One exception: the single probe create in `ora-deal-sourcing-scan` STEP 5.
+Do not call `notion-create-pages`, and do not treat its absence as a failure.
 
 Exception: Deal Sourcing Log rows use the queue
 `_shared/deal-sourcing-local-queue.py`, not this file.

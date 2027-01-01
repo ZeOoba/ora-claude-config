@@ -3,7 +3,16 @@ name: ora-deal-sourcing-scan
 description: On-market deal-sourcing scan, Tuesdays and Thursdays 10:45 ET, half of ORA's eleven target markets per run so every market is covered weekly — searches new industrial/flex listings, applies the basis/physical hard floors as a GATE, scores survivors, dedupes against the Notion Deal Sourcing Log, mechanically detects price cuts off the stored first-sighting ask, and emails a ranked digest. Restored 2026-07-07; re-enabled 2026-10-30 (Deal Sourcing Expansion Plan Phase 0, Gabriel in-turn); re-enabled 2026-11-14 on v2.18 (Gabriel in-turn). [MODEL: claude-opus-5-6 | set 2026-12-24]
 ---
 
-ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.23, 2026-12-30).
+ORA ON-MARKET DEAL-SOURCING SCAN — twice-weekly run, half the markets each (v2.24, 2027-01-01).
+
+v2.24 — NEW ROWS GO TO THE LOCAL QUEUE, ALWAYS (2027-01-01, Gabriel in chat: "Keep the queue";
+ratified by his merge). Cause: Notion accepted that day's probe page, and v2.23 then told the run to
+create its rows in Notion and load 100 queued ones, while `_shared/NOTION-FALLBACK.md` (2026-12-31)
+said queue only. The queue is now a choice, not a fallback: no probe, no Notion creates, no automatic
+load. Updates to existing Notion rows are unchanged. WHERE AN OLDER NOTE OR STEP SAYS TO
+CREATE, LOG OR WRITE A NEW ROW IN NOTION, READ "write it to the LOCAL QUEUE". NO SCORE, WEIGHT, FLOOR, RCT VALUE, TIER RULE,
+PAGE-LOAD CAP OR GOVERNOR CHANGED. Known cost, accepted: tasks that read only Notion do not see queued rows,
+and no Broker Relationships rows are created.
 
 v2.23 — LOCAL QUEUE WHILE NOTION REFUSES NEW PAGES (2026-12-30, Gabriel in-turn "yes, draft the pull
 request"; ratified by his merge). Cause: the Notion workspace is on the Free Plan at its block limit and Gabriel
@@ -458,7 +467,7 @@ RUN ORDER & BUDGET (v2.8 — the order IS the fix; do not re-sequence)
     R5 browser pass (Crexi · LoopNet · JS broker-direct) · R5b secondary marketplaces
     (Moody's CRE · Brevitas, rotating, v2.19) · R6 provisional detail
     resolution · R7 construction — T1 in-run · R8 construction — handoff list ·
-    R9 full-set dedupe · R10 Notion writes · R11 Step 5B tracker cross-writes ·
+    R9 full-set dedupe · R10 record writes (queue + Notion) · R11 Step 5B tracker cross-writes ·
     R12 own-portfolio guard · R13 carry-forward file written · R14 done-marker written.
   NO EARLY STOP (v2.20). A step may stop for budget ONLY when one of the numeric caps above is
     reached, and its receipt then states `used/cap` (e.g. "30/30 loads"). "Budget", "context",
@@ -497,7 +506,7 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
       (absent on first run = empty list; that is not a failure). Each entry
       {id, market, descriptor, source_url, first_seen, attempts, last_attempt, reason} is
       queued for STEP 1B-B detail resolution this run.
-  0c-2. LOCAL QUEUE (v2.23) — Deal Sourcing Log rows Notion refused to create. Helper (the ONLY
+  0c-2. LOCAL QUEUE (v2.23; sole home of new rows since v2.24) — Deal Sourcing Log rows not in Notion. Helper (the ONLY
       writer; never edit the CSV by hand or with another script):
         python C:/Users/Owner/.claude/scheduled-tasks/_shared/deal-sourcing-local-queue.py <command>
       State: C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\_state\deal-sourcing-local-queue.csv
@@ -512,7 +521,7 @@ Compute the run date once (`date '+%A %Y-%m-%d'`) and the day-of-month.
       or, when the row has a `page_id`, update that Notion page. Not newer: leave the stored values.
       `unplaced` (no SF, several stored rows at that address): find its SF and `upsert` it, else name
       it in §7c. `skipped` and `archive_failed` files: name each in §7c. Exit 2 or 3 = LOCAL QUEUE UNAVAILABLE: say so in
-      R3 and in the digest's first line, and dedupe on Notion alone; refused rows then follow the
+      R3 and in the digest's first line, and dedupe on Notion alone; new rows then follow the
       last paragraph of LOCAL QUEUE in STEP 5.
   0d. MONTGOMERY COUNTY MD — run it on the first Maryland half of each calendar month: Maryland is in this run's half
       (STEP 0e) and `montgomery` in the half-state file is not the current YYYY-MM (missing = run it). Decide
@@ -1517,7 +1526,7 @@ On each run:
   `Asking Price` and `Ask at First Sighting`, and say so in Notes. Otherwise the
   formula fires a phantom "RAISED x%" signal on what was actually our data error —
   this happened on 3255 N 7th St Trafficway, corrected 2026-07-14.
-- New: create a record. Never create duplicates. Also check the Acquisition
+- New: write a LOCAL QUEUE row (STEP 5), never a Notion page. Never create duplicates. Also check the Acquisition
   Pipeline Tracker (bcfe4a03) so active deals are not re-surfaced as leads — against the
   STEP 0a fetch already in context (v2.8); do not re-pull it here.
 
@@ -1545,27 +1554,17 @@ when one of these is true:
   Report it once per run under "OWN-ASSET ROWS IN SOURCING LOG" for Gabriel to retire —
   never flip Status unattended.
 
-STEP 5 — WRITE TO NOTION (canonical record — write BEFORE email)
-CREATE-VERIFY (Deal Sourcing Log rows AND new Broker Relationships rows): if a create returns a grace/quota notice or no page ID, look for it — query the data source for the row's natural key (address / `Listing URL`; `Broker Name` + `Company / Brokerage`), then search by that key (search lags: a miss alone is not proof) — a match created at/after the create call is this run's row, use it; never blind-retry a create (it produced a duplicate). After a grace/quota notice with no match, do not retry: the create is UNVERIFIED — name it under the digest's coverage gaps, and handle it as UNCERTAIN under BLOCK LIMIT below (v2.23). Quota errors → `notion-quota-fallback` skill.
-BLOCK LIMIT (v2.21, changed v2.23): Notion can refuse NEW pages because the workspace is at its plan's
-block limit (`entitlement_required`; a creation limit, not the query quota above). KEEP UPDATING
-existing rows (price cuts, re-sightings, resolutions, STEP 5B) either way.
-  PROBE, once per run: attempt ONE real create, the oldest PENDING queue row, or this run's first new
-  row when the queue is empty. First look the row up in Notion by address, Metro and SF within 2%
-  (the STEP 4 key; Gabriel may have added it by hand): found = no create; `mark-loaded` it if it came from the queue, update it, and
-  probe with the next row. Never create a test page.
-  REFUSED: attempt no more creates this run, Broker Relationships rows included. Run the CREATE-VERIFY
-  lookup once on the refused row, then use LOCAL QUEUE below. State the limit in one digest line;
-  Gabriel chose on 2026-12-30 to stay on the Free Plan, so do not suggest upgrading or clean-up.
-  UNCERTAIN (no page ID and CREATE-VERIFY finds no match): save the row to the LOCAL QUEUE with the note
-  `CREATE UNVERIFIED <run date>` (a queue row simply stays PENDING and gets that note), attempt no more
-  creates this run, and queue the rest. Once read back it counts as written; the next run's lookup
-  finds the page if it did land.
-  ACCEPTED: creates work. `mark-loaded` the probe row if it came from the queue, write this run's rows
-  as usual, then load up to 100 more PENDING queue rows, oldest first, each looked up in Notion first,
-  created with its stored first-sighting fields unchanged, and `mark-loaded` with its page ID. Give the
-  number still queued. A create refused partway: stop, and queue the rest.
-LOCAL QUEUE (v2.23): write every row that was not created to a JSON file, one object per row, keyed by
+STEP 5 — WRITE THE RECORDS (new rows to the LOCAL QUEUE, existing rows in Notion — write BEFORE email)
+NO NOTION CREATES (v2.24, replaces the v2.21 BLOCK LIMIT probe and CREATE-VERIFY): do not call
+`notion-create-pages`, not even once to test whether creates work, and do not load queued rows into
+Notion. Only Gabriel starts a load; when he does: oldest first, look each row up in Notion first (STEP 4
+key), create it with its stored first-sighting fields unchanged, `mark-loaded` with its page ID, and stop
+at the first refusal. KEEP UPDATING existing Notion rows (price cuts, re-sightings,
+resolutions, basis re-tests, STEP 5B). Before queueing a new row, run the STEP 4 match: a row already in
+Notion is updated there; if the same property is also in the queue, `mark-loaded` the queue row with that
+page's ID. Notion query quota errors → `notion-quota-fallback` skill. Do not suggest upgrading the
+Notion plan or clean-up.
+LOCAL QUEUE (v2.23): write every new row to a JSON file, one object per row, keyed by
 the exact Deal Sourcing Log property names in this step, with `Metro` = the canonical cluster label and
 the broker as "Name, Firm" in `Broker / Contact`. Leave out `Broker (Linked)` and any property the helper
 names as unknown (put its content in Notes / Flags). Run `upsert --rows <file>`. Then run
@@ -1573,11 +1572,11 @@ names as unknown (put its content in Notes / Flags). Run `upsert --rows <file>`.
 R10 = `LOCAL QUEUE: <n> new, <n> updated, <n> pending in total`, with the CSV path in the digest.
 Queued rows are invisible to every task that reads only Notion, ora-sourcing-construction-verify
 included: leave them out of `handoff_rows`, and give their T2 UNKNOWN-construction count in §7c. A
-broker not on the roster is listed in the digest as "broker row not created", whether its create was refused or UNCERTAIN.
+broker not on the roster is listed in the digest as "broker row not created".
   If the helper exits 2 or 3, fix what it names and run it once more. Still failing: save the rows to
   deal-sourcing-pending-notion-rows_<run date>.csv in the same folder, with the property names as
   columns (the next run absorbs it), R10 = FAILED ("local queue"), and do not write this half's date.
-Create/update Deal Sourcing Log records: Deal Name / Address; Metro / Submarket;
+Fields, for a new queue row or an update to a Notion row: Deal Name / Address; Metro / Submarket;
 Source (v2.10 — per SOURCE MAPPING below; never 'Other' by default); **`Listing URL`** (the working public URL captured in Step 1 — field added
 2026-08-12; before that STEP 1 was told to capture a URL for every listing and STEP 5 had
 NOWHERE TO WRITE IT, so every run captured one and silently discarded it. That is why no
@@ -1669,7 +1668,9 @@ NEVER CREATE A DUPLICATE WHEN A MATCH EXISTS. If two existing rows both match, l
 one with the higher `Tier` and report the duplicate pair in the digest — do not merge
 them unattended.
 
-CREATING A NEW BROKER ROW (only when no match exists). Write ONLY these properties —
+CREATING A NEW BROKER ROW — SUSPENDED (v2.24: no Notion creates). The rules below apply only if
+Gabriel turns creates back on. Until then, name the broker in `Broker / Contact` and in the digest.
+(Only when no match exists.) Write ONLY these properties —
 they are the ones that actually exist in this DB (schema read 2026-09-19); inventing a
 property or a select option will fail the write:
   - `Broker Name`          (title)        — the agent's full name. Required.
@@ -1815,8 +1816,8 @@ from memory:
   2. STEP 1B-A was attempted for every cluster in the half: each F2 cell reads `N listings`,
      `0 (verified loaded)` or `blocked`, never `not tried`;
   3. every REQUIRED broker-direct page for the half was read or shows a named block;
-  4. the full-set dedupe ran (R9) and every surviving candidate was written or updated in
-     Notion, or, when a create was refused at the block limit or UNCERTAIN, in the LOCAL QUEUE (STEP 5), and
+  4. the full-set dedupe ran (R9) and every surviving candidate was written to the
+     LOCAL QUEUE (new) or updated where it already is, Notion or queue (STEP 5), and
      the writes confirmed (R10); zero candidates is a valid result, an unattempted
      write is not.
 If a line is false, GO BACK and do that work now, then check again. Only a reached numeric cap,
@@ -1828,9 +1829,9 @@ confirmed in the LOCAL QUEUE need no excuse: line 4 is true.
     0d ran it). Never write the date before the send: a run that dies in between would make the
     same-day re-run stop at STEP 0e and the digest would be lost.
     EXCEPTION: when the browser pane was absent for the whole run, or writes failed (a Notion
-    update that failed, or refused or UNCERTAIN rows that did not reach the LOCAL QUEUE), do NOT write the date,
-    so the next run repeats this half. New pages refused or UNCERTAIN but confirmed in the
-    LOCAL QUEUE are NOT a failure (v2.23): write the date.
+    update that failed, or new rows that did not reach the LOCAL QUEUE), do NOT write the date,
+    so the next run repeats this half. New rows confirmed in the LOCAL QUEUE are complete (v2.24): write
+    the date.
   - Otherwise the run is INCOMPLETE: do not write the date, and make the digest's first line
     `INCOMPLETE RUN: <which clusters and steps were not done, and why>`.
 
@@ -1909,7 +1910,7 @@ Body order:
         - listings with a NAMED listing agent;
         - count of `AGENT NOT CAPTURED`, broken out by reason (aggregator blocked /
           detail page not loaded / no agent shown / OM-or-email with no agent named);
-        - NEW Broker Relationships rows created this run.
+        - brokers not on the roster ("broker row not created"; none are created since v2.24).
       Also name here, when they occur: the 25-row cap being hit and the names not
       created; any missing `Markets` select option (e.g. a market outside the 14 current options);
       and any duplicate broker rows found while matching. This section is the audit
