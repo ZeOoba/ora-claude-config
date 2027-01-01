@@ -29,7 +29,8 @@ the absolute-vs-relative rel-target count this probe returns.
 EXIT CODES:
   0 = clean (no absolute worksheet rel targets)
   1 = CORRUPT (absolute rel targets present -- exceljs WILL fail to parse)
-  2 = could not evaluate (missing/unreadable/not a zip). Deliberately distinct from
+  2 = could not evaluate (missing/unreadable/not a zip, a rels part that cannot be
+      read, or no internal targets to check). Deliberately distinct from
       1: "cannot verify" is not "confirmed broken", and a caller must be able to tell
       a real defect from a sync gap. Mirrors the verified-null-vs-inferred-null rule.
 
@@ -55,7 +56,8 @@ import zipfile
 DEFAULT_PATH = ("C:\\Users\\Owner\\OneDrive - Oxford Capital Partners\\"
                 "Business\\Property Financials\\Master Excel Company Wide -- Oxford.xlsx")
 
-TARGET_RE = re.compile(r'Target="([^"]+)"')
+REL_RE = re.compile(r"<Relationship\b[^>]*>")
+TARGET_RE = re.compile(r'\bTarget="([^"]+)"')
 APPLICATION_RE = re.compile(r"<Application>(.*?)</Application>", re.DOTALL)
 LASTMOD_RE = re.compile(r"<cp:lastModifiedBy>(.*?)</cp:lastModifiedBy>", re.DOTALL)
 MODIFIED_RE = re.compile(r"<dcterms:modified[^>]*>(.*?)</dcterms:modified>", re.DOTALL)
@@ -110,9 +112,17 @@ def probe(path):
 
         rels = [n for n in zf.namelist()
                 if n.endswith(".rels") and "/worksheets/" in n]
+        unreadable = []
         for name in rels:
-            body = _text(zf, name)
-            for target in TARGET_RE.findall(body):
+            try:
+                body = zf.read(name).decode("utf-8", "replace")
+            except Exception:
+                unreadable.append(name)
+                continue
+            # External links (web addresses) are not the defect and prove nothing.
+            targets = [t for rel in REL_RE.findall(body) if 'TargetMode="External"' not in rel
+                       for t in TARGET_RE.findall(rel)]
+            for target in targets:
                 result["totalTargets"] += 1
                 if target.startswith("/"):
                     result["absoluteTargets"] += 1
@@ -120,12 +130,14 @@ def probe(path):
                     if sheet not in result["offendingSheets"]:
                         result["offendingSheets"].append(sheet)
 
+    if unreadable and not result["absoluteTargets"]:
+        result["detail"] = "could not read %d rels part(s), first: %s" % (len(unreadable), unreadable[0])
+        return result
+
     if result["totalTargets"] == 0:
-        # No worksheet rels at all is unusual but not itself the defect; say so
-        # rather than reporting a false clean.
-        result["status"] = "clean"
-        result["detail"] = ("no worksheet relationship targets found -- nothing to "
-                            "check (unusual, but not the openpyxl defect)")
+        # The Master Workbook has these; finding none means nothing was checked.
+        result["detail"] = ("no worksheet relationship targets found -- nothing was "
+                            "checked (not the openpyxl defect, but not a clean result)")
         return result
 
     if result["absoluteTargets"]:

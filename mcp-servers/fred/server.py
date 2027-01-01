@@ -143,17 +143,19 @@ def fred_observations(series_id: str, start_date: str = "", end_date: str = "",
 
 @mcp.tool()
 def fred_latest(series_id: str) -> dict:
-    """Convenience: return the single most recent observation for a series —
-    e.g. 'what is the 10-Yr Treasury right now' -> fred_latest("DGS10")."""
+    """Convenience: return the most recent published value for a series, with its date
+    and units — e.g. 'what is the 10-Yr Treasury right now' -> fred_latest("DGS10").
+    FRED gives "." for a day with no value (a holiday); those days are skipped."""
     data = _get("series/observations",
-                {"series_id": series_id, "sort_order": "desc", "limit": 1})
+                {"series_id": series_id, "sort_order": "desc", "limit": 15})
     if "error" in data:
         return data
-    obs = data.get("observations", [])
+    obs = [o for o in data.get("observations", []) if o.get("value") not in (None, "", ".")]
     if not obs:
-        return {"note": f"No observations for '{series_id}'."}
-    return {"series_id": series_id, "date": obs[0].get("date"),
-            "value": obs[0].get("value")}
+        return {"note": f"No published value in the latest observations for '{series_id}'."}
+    info = _get("series", {"series_id": series_id})
+    return {"series_id": series_id, "date": obs[0].get("date"), "value": obs[0].get("value"),
+            "units": ((info.get("seriess") or [{}])[0]).get("units")}
 
 
 if __name__ == "__main__":
