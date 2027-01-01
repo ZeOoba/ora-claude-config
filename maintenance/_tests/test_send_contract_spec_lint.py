@@ -56,6 +56,7 @@ Known limits (a lint, not a proof; every one is documented so nobody mistakes a 
 The review gate and the ratified spec batch remain the authority.
 
 Run: python maintenance/_tests/test_send_contract_spec_lint.py   (exit 0 = pass)
+     --specs-only lints the in-repo specs without the self-tests (used by the pre-commit hook).
 """
 import bisect
 import glob
@@ -478,6 +479,43 @@ def failing(rows):
     return [r[0] for r in rows if not r[1]]
 
 
+# --- in-repo specs (gating) --------------------------------------------------------------------
+def lint_repo_specs():
+    """The gating check: every in-repo spec against the rules."""
+    print("\nin-repo specs")
+    specs = sorted(glob.glob(os.path.join(SCHED, "*", "SKILL.md")))
+    present = {os.path.basename(os.path.dirname(p)) for p in specs}
+    check("found in-repo specs to lint", len(specs) >= 40, "found %d" % len(specs))
+    for name in sorted(WAIVED_GENERIC_RETRY - present):
+        check("waived spec exists: %s" % name, False, "stale waiver: spec is gone, remove it")
+    for name in sorted(WAIVED_PENDING_LANDING & present):
+        check("pending-landing spec %s is now in the repo" % name, False,
+              "it landed: move it from WAIVED_PENDING_LANDING to WAIVED_GENERIC_RETRY")
+    for name in sorted(set(REVIEWED_NOT_SEND_EXIT) - present):
+        check("reviewed spec exists: %s" % name, False, "stale review entry: spec is gone, remove it")
+
+    for path in specs:
+        name = os.path.basename(os.path.dirname(path))
+        for label, ok, detail in evaluate(name, read_spec(path), WAIVED_GENERIC_RETRY, WAIVED_PENDING_LANDING,
+                                          REVIEWED_NOT_SEND_EXIT):
+            if not ok:
+                check(label, False, detail)
+            elif label.startswith("L4"):
+                check(label, True)
+    print("  INFO  ratchet baseline: %d in-repo specs waived (generic retry), %d pending landing" % (
+        len(WAIVED_GENERIC_RETRY & present), len(WAIVED_PENDING_LANDING)))
+
+
+def finish():
+    print("\nsend-contract spec lint: %d failure(s)" % len(failures))
+    sys.exit(1 if failures else 0)
+
+
+# --specs-only (the pre-commit hook, when the lint itself is unchanged): skip the self-tests below.
+if "--specs-only" in sys.argv[1:]:
+    lint_repo_specs()
+    finish()
+
 # --- classifier fixtures (real spec wording, 2026-10-18) -------------------------------------
 print("\nclassifier fixtures")
 FIXTURES = [
@@ -825,29 +863,7 @@ with tempfile.TemporaryDirectory() as _td:
     check("temp tree: UTF-16 spec is decoded and flagged (L1)",
           failing(evaluate("ora-y", read_spec(_p[1]), E, E, {})) == ["L1 ora-y does not retry an explicit exit 5/6"])
 
-# --- in-repo specs (gating) --------------------------------------------------------------------
-print("\nin-repo specs")
-specs = sorted(glob.glob(os.path.join(SCHED, "*", "SKILL.md")))
-present = {os.path.basename(os.path.dirname(p)) for p in specs}
-check("found in-repo specs to lint", len(specs) >= 40, "found %d" % len(specs))
-for name in sorted(WAIVED_GENERIC_RETRY - present):
-    check("waived spec exists: %s" % name, False, "stale waiver: spec is gone, remove it")
-for name in sorted(WAIVED_PENDING_LANDING & present):
-    check("pending-landing spec %s is now in the repo" % name, False,
-          "it landed: move it from WAIVED_PENDING_LANDING to WAIVED_GENERIC_RETRY")
-for name in sorted(set(REVIEWED_NOT_SEND_EXIT) - present):
-    check("reviewed spec exists: %s" % name, False, "stale review entry: spec is gone, remove it")
-
-for path in specs:
-    name = os.path.basename(os.path.dirname(path))
-    for label, ok, detail in evaluate(name, read_spec(path), WAIVED_GENERIC_RETRY, WAIVED_PENDING_LANDING,
-                                      REVIEWED_NOT_SEND_EXIT):
-        if not ok:
-            check(label, False, detail)
-        elif label.startswith("L4"):
-            check(label, True)
-print("  INFO  ratchet baseline: %d in-repo specs waived (generic retry), %d pending landing" % (
-    len(WAIVED_GENERIC_RETRY & present), len(WAIVED_PENDING_LANDING)))
+lint_repo_specs()
 
 # --- LAMS (report only; not in this repo) ------------------------------------------------------
 if os.path.isdir(LAMS):
@@ -858,5 +874,4 @@ if os.path.isdir(LAMS):
             print("  INFO  %s: explicit=%s generic=%s force=%s" % (
                 os.path.basename(os.path.dirname(path)), h["explicit"], h["generic"], h["force"]))
 
-print("\nsend-contract spec lint: %d failure(s)" % len(failures))
-sys.exit(1 if failures else 0)
+finish()

@@ -4,7 +4,9 @@ Run: python hooks/tests/test-git-precommit-send-lint.py   (exit 0 = all pass)
 Builds a throwaway git repo holding the real lint and the hook, with its own empty
 core.hooksPath so no real ORA hook fires inside it.
 """
+import contextlib
 import importlib.util
+import io
 import private_temp  # noqa: F401  (removes this run's temp files on exit)
 import os
 import shutil
@@ -203,6 +205,56 @@ try:
     git(repo, "add", "-A")
     rc, out = run_hook(repo)
     check("unstaged lint crashing -> fail-open with a warning", rc == 0 and "crashed" in out, (rc, out))
+    check("a crash is reported as a crash, with its exit code and last line",
+          "timed out" not in out and "exit 1" in out and "broken lint" in out, (rc, out))
+
+    # 11. spec commits run the spec checks only; a staged lint still runs its self-tests too
+    ARGV_STUB = ("import sys\nprint('  FAIL  argv=' + ','.join(sys.argv[1:]))\n"
+                 "print('send-contract spec lint: 1 failure(s)')\nsys.exit(1)\n")
+    repo = make_repo(); repos.append(repo)
+    lint_in_repo = os.path.join(repo, "maintenance", "_tests", os.path.basename(LINT))
+    with open(lint_in_repo, "w", encoding="utf-8") as f:
+        f.write(ARGV_STUB)
+    git(repo, "add", "-A")
+    rc, out = run_hook(repo)
+    check("lint staged -> full lint (no --specs-only)", rc == 10 and "argv=\n" in out, (rc, out))
+    git(repo, "commit", "-q", "--no-verify", "-m", "stub lint")
+    write(repo, "ora-spec-only-task", GOOD)
+    git(repo, "add", "-A")
+    rc, out = run_hook(repo)
+    check("only specs staged -> lint gets --specs-only", rc == 0 and "argv=--specs-only" in out, (rc, out))
+
+    # 12. the real lint under --specs-only skips its self-tests but still checks the specs
+    def run_lint(*a):
+        return subprocess.run([sys.executable, LINT, *a], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=180)
+    full, fast = run_lint(), run_lint("--specs-only")
+    check("--specs-only skips fixtures, self-tests and LAMS",
+          "classifier fixtures" in full.stdout and "classifier fixtures" not in fast.stdout
+          and "scanner self-tests" not in fast.stdout and "LAMS specs" not in fast.stdout, fast.stdout)
+    check("--specs-only still lints the in-repo specs and prints the summary",
+          "in-repo specs" in fast.stdout and "ratchet baseline" in fast.stdout
+          and "send-contract spec lint: " in fast.stdout and fast.returncode == full.returncode,
+          (fast.returncode, full.returncode, fast.stdout))
+
+    # 13. a timeout is reported as a timeout
+    with open(lint_in_repo, "w", encoding="utf-8") as f:
+        f.write("import time\ntime.sleep(30)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "--no-verify", "-m", "slow lint")
+    write(repo, "ora-slow-task", GOOD)
+    git(repo, "add", "-A")
+    hook.TIMEOUT_S = 2
+    err, cwd = io.StringIO(), os.getcwd()
+    try:
+        os.chdir(repo)
+        with contextlib.redirect_stderr(err):
+            rc = hook.run()
+    finally:
+        os.chdir(cwd)
+    out = err.getvalue()
+    check("a timeout is reported as a timeout, not a crash",
+          rc == 0 and "timed out after 2s" in out and "crashed" not in out, (rc, out))
 finally:
     for r in repos:
         shutil.rmtree(r, ignore_errors=True)
