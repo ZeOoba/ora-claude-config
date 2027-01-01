@@ -137,8 +137,10 @@ def markdown_to_docx(md):
             while i < len(lines) and lines[i].strip().startswith("|"):
                 block.append(lines[i].strip())
                 i += 1
-            rows = [[c.strip() for c in r.strip("|").split("|")] for r in block
-                    if not re.fullmatch(r"\|[\s:|-]+\|?", r)]
+            # Only the second line can be the header separator; a later row of
+            # dashes is data.
+            rows = [[c.strip() for c in r.strip("|").split("|")] for n, r in enumerate(block)
+                    if not (n == 1 and re.fullmatch(r"\|[\s:|-]+\|?", r))]
             if rows:
                 width = max(len(r) for r in rows)
                 table = doc.add_table(rows=len(rows), cols=width)
