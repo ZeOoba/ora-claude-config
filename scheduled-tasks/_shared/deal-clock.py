@@ -23,6 +23,9 @@ Facts JSON:
         {"id": "closing", ...}
       ]}]}
 
+Relative "folder" and instrument paths resolve against ROOT (the OneDrive root; override with
+ORA_ONEDRIVE_ROOT), never the caller's working directory.
+
 A deadline is a fixed "date" or "anchor" + integer "days" (negative allowed); "roll"
 applies to either. An executed deal must extract or declare "absent" every STANDARD_ID;
 "effective_date" and "closing" can never be absent. A missing, unparsable or cyclic
@@ -68,6 +71,17 @@ INSTRUMENT_NAME = re.compile(
 INSTRUMENT_EXT = (".pdf", ".docx", ".doc")
 EXIT_MALFORMED = 3   # facts file is not valid JSON / schema -> caller may rebuild the cache
 EXIT_DID_NOT_RUN = 4  # could not read the facts file or an unexpected failure -> keep the cache
+
+
+# Cached facts store "Business/<deal>" paths relative to this root.
+# A relative override would bring the working directory back in, so it is ignored.
+_ENV_ROOT = os.environ.get("ORA_ONEDRIVE_ROOT", "")
+ROOT = _ENV_ROOT if os.path.isabs(_ENV_ROOT) else os.path.join(
+    os.path.expanduser("~"), "OneDrive - Oxford Capital Partners")
+
+
+def _abs(path):
+    return path if os.path.isabs(path) else os.path.join(ROOT, path)
 
 
 class InputError(ValueError):
@@ -158,18 +172,21 @@ def md5_file(path):
 def describe_folder(folder):
     """Every contract-instrument-looking file under a deal folder (recursive), with md5s and
     a fingerprint of the whole set (relative path + md5). Raises OSError if unreadable."""
-    if not os.path.isdir(folder):
-        raise FileNotFoundError(folder)
+    real = _abs(folder)
+    if not os.path.isdir(real):
+        raise FileNotFoundError(real)
     files = []
 
     def _raise(err):  # an unlistable subfolder must not silently drop out of the fingerprint
         raise err
-    for root, dirs, names in os.walk(folder, onerror=_raise):
+    for root, dirs, names in os.walk(real, onerror=_raise):
         dirs.sort()
         for name in sorted(names):
             if name.lower().endswith(INSTRUMENT_EXT) and INSTRUMENT_NAME.search(name):
                 p = os.path.join(root, name)
-                files.append({"file": p, "md5": md5_file(p)})
+                # report paths in the caller's form (relative stays relative)
+                shown = os.path.join(folder, os.path.relpath(p, real))
+                files.append({"file": shown, "md5": md5_file(p)})
     rel = [f"{os.path.relpath(f['file'], folder).replace(os.sep, '/')}|{f['md5']}" for f in files]
     fp = hashlib.sha256("\n".join(sorted(rel)).encode("utf-8")).hexdigest()
     return {"folder": folder, "folder_fingerprint": fp, "files": files}
@@ -286,14 +303,15 @@ def _provenance_status(deal):
     """(status, reason): PSA_MISSING / PSA_CHANGED / PSA_UNREADABLE / None, from the
     folder fingerprint and each instrument's md5. An IO error stays per-deal."""
     try:
-        if not os.path.isdir(deal["folder"]):
-            return "PSA_MISSING", f"deal folder not found: {deal['folder']}"
+        if not os.path.isdir(_abs(deal["folder"])):
+            return "PSA_MISSING", f"deal folder not found: {_abs(deal['folder'])}"
         if describe_folder(deal["folder"])["folder_fingerprint"] != deal["folder_fingerprint"]:
             return "PSA_CHANGED", "contract-file set in the deal folder changed since extraction"
         for i in deal.get("instruments") or []:
-            if not os.path.isfile(i["file"]):
+            path = _abs(i["file"])
+            if not os.path.isfile(path):
                 return "PSA_MISSING", f"instrument not found: {i['file']}"
-            if md5_file(i["file"]).lower() != i["md5"].lower():
+            if md5_file(path).lower() != i["md5"].lower():
                 return "PSA_CHANGED", f"instrument changed: {i['file']}"
     except OSError as e:
         return "PSA_UNREADABLE", f"{type(e).__name__}: {e}"
