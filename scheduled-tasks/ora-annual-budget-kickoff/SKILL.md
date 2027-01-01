@@ -31,13 +31,13 @@ If a Notion query hits a quota/usage limit, follow the `notion-quota-fallback` s
 ## 4. Outputs
 - Workbook: `C:\Users\Owner\OneDrive - Oxford Capital Partners\Claude_Workspace\outputs\{YYYY-MM-DD}_FY{FY}_Operating-Budget_v01.xlsx` (per-property tabs + consolidated; revenue, OpEx, NOI, capex, debt service, cash flow before distributions; a Sources & Gaps tab). Use the xlsx skill; ORA Style Guide v1.0+; run the 16-point QC gate and record the result in the workbook.
 - Executive summary memo (DOCX) beside it, same naming with `_Memo_v01.docx`.
-- Notion: one summary page under Operations Hub `32b6ecd89e5981f2b329df3fd0e25062` titled `FY{FY} Operating Budget — Draft ({YYYY-MM-DD})`. If create-pages returns no page ID, look for the page (notion-fetch the Ops Hub parent for an exact-title child created at/after the call, then title search) before any retry; never blind-retry. After a grace-period/quota notice with no match, do not retry — mark the Notion step UNVERIFIED in the email.
+- Summary file, not a Notion page (Gabriel 2026-12-31): `python C:/Users/Owner/.claude/scheduled-tasks/_shared/notion_fallback.py publish --topic Operating-Budget-Draft --date <YYYY-MM-DD> --body-file <temp .md>`. Exit codes and the failure rule: `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md`.
 
 ## 5. Email (internal, pre-authorized)
-Send ONLY via `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1` with `-To "ggoldberg@oxfordra.net"` (no Cc — the egoldberg cc is sanctioned for ora-am-brief alone), `-Subject "FY{FY} Operating Budget — draft ready ({YYYY-MM-DD})"`, body = executive summary + file paths + QUESTIONS FOR GABRIEL, attach the memo DOCX, and pass `-DedupTaskId ora-annual-budget-kickoff -DedupPeriodKey {YYYY-MM-DD}`. On non-zero exit: flag loudly in the Notion page and final report; do not halt.
+Send ONLY via `C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1` with `-To "ggoldberg@oxfordra.net"` (no Cc — the egoldberg cc is sanctioned for ora-am-brief alone), `-Subject "FY{FY} Operating Budget — draft ready ({YYYY-MM-DD})"`, body = executive summary + file paths + QUESTIONS FOR GABRIEL, attach the memo DOCX, and pass `-DedupTaskId ora-annual-budget-kickoff -DedupPeriodKey {YYYY-MM-DD}`. On non-zero exit: flag loudly in a `run-log` row and the final report; do not halt.
 
 ## 6. Log
 Append one entry via `python C:/Users/Owner/.claude/maintenance/append-event-log.py` with header `## {YYYY-MM-DD} — FY{FY} budget kickoff draft` stating outputs, QC result, and gap count. On exit 1 (malformed header), match the newest existing heading format; do not retry blindly.
 
 ## 7. Final report
-Run date, guard outcome, files written, Notion page URL or UNVERIFIED, email exit code, QC gate result, and the QUESTIONS FOR GABRIEL list.
+Run date, guard outcome, files written, summary file path or FAILED, email exit code, QC gate result, and the QUESTIONS FOR GABRIEL list.

@@ -30,7 +30,7 @@ Compute once at start: `date '+%A %Y-%m-%d'`. Reuse that exact value in every ti
 4. Email via Outlook COM: `powershell -File C:/Users/Owner/.claude/scheduled-tasks/_shared/send-via-outlook.ps1` TO `ggoldberg@oxfordra.net` ONLY.
    Subject: `Estimated tax — pay $<federal next-due amount> federal / $<MD amount> MD by <due date> (<run date>)`.
    Body: the report's "Next due" lines for each jurisdiction, then the full report attached, then QUESTIONS FOR GABRIEL. On exit 2 or 4: retry once, then record the failure loudly in the Notion completion row; do not halt. On exit 5 or 6 (or any code other than 2 or 4) do NOT retry: flag it loudly in the run summary and in the Notion completion row and the guard close-out, and never resend (exit 6 = send state unknown — the message MAY have gone out), per rules.md §2. Close the guard `fail` on exit 5, but on exit 6 close it `complete` with no `--email-sent-at` (never `fail`: a same-day re-fire would send the message again).
-5. Completion row: append a one-line status to the Operations Hub (`32b6ecd8…`) automation log per the fleet convention. Notion create without a page ID: look under the known parent before any retry (register-scheduled-task step 3, rule B).
+5. Completion row (standing, Gabriel 2026-12-31): no Notion write. Append a one-line `run-log` row per `C:\Users\Owner\.claude\scheduled-tasks\_shared\NOTION-FALLBACK.md`; wherever this file says "Notion completion row", it means that row.
 
 ## Never
 - Never fabricate a payment, a prior-year figure or a projection driver. Missing data goes to QUESTIONS FOR GABRIEL.
