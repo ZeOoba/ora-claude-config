@@ -130,8 +130,11 @@ def run():
         git("checkout-index", f"--prefix={tmp}/", "--stdin", "-z",
             stdin="\0".join([LINT, *files]) + "\0")
         env = dict(os.environ, HOME=tmp, USERPROFILE=tmp)   # -I ignores PYTHON* vars; the lint sets UTF-8 itself
+        # The lint's self-tests only matter when the lint itself changes; for a spec commit they
+        # are about half the run, so skip them (pre-push and CI run everything).
+        args = [] if lint_staged else ["--specs-only"]
         try:
-            r = subprocess.run([sys.executable, "-I", os.path.join(tmp, *LINT.split("/"))],
+            r = subprocess.run([sys.executable, "-I", os.path.join(tmp, *LINT.split("/")), *args],
                                capture_output=True, text=True, encoding="utf-8",
                                errors="replace", timeout=TIMEOUT_S, env=env, cwd=tmp)
             out = r.stdout + r.stderr
@@ -139,15 +142,16 @@ def run():
             # (failures). An uncaught error ALSO exits 1, so the exit code alone cannot tell
             # a crash from a finding (re-review 2026-11-14): no summary line = crashed.
             crashed = r.returncode not in (0, 1) or not SUMMARY_RE.search(out)
+            last = (out.strip().splitlines() or ["no output"])[-1][:160]
+            why = f"crashed (exit {r.returncode}: {last})"
         except subprocess.TimeoutExpired:
-            out, crashed = "", True
+            out, crashed, why = "", True, f"timed out after {TIMEOUT_S}s"
         if crashed and lint_staged:
-            print("send-lint pre-commit: BLOCKED -- the staged lint script crashed or timed "
-                  f"out (limit {TIMEOUT_S}s); a broken lint must not land.", file=sys.stderr)
+            print(f"send-lint pre-commit: BLOCKED -- the staged lint script {why}; "
+                  "a broken lint must not land.", file=sys.stderr)
             return BLOCK
         if crashed:
-            warn(f"lint crashed or timed out (limit {TIMEOUT_S}s); not blocking "
-                 "(pre-push and CI still run it)")
+            warn(f"lint {why}; not blocking (pre-push and CI still run it)")
             return 0
         block, other = blocking_failures(out, tasks, lint_staged)
         for f in other:
