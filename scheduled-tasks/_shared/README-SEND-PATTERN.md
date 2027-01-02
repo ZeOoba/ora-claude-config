@@ -16,20 +16,19 @@ continuation and silently buffers the send until a stray blank line flushes it
 1. Write the HTML body to a file with a DIRECT file write
    (Desktop Commander `write_file`), e.g. `%TEMP%\ora-<task>-<date>.html`.
    This never crosses a shell quoting/continuation boundary.
-2. Send via the generic wrapper, invoked ONE-SHOT (`start_process`, runs and exits):
+2. Send via `send-via-outlook.ps1`, invoked ONE-SHOT (`start_process`, runs and exits):
 
    ```
    powershell.exe -NoProfile -ExecutionPolicy Bypass `
-     -File "C:\Users\Owner\.claude\scheduled-tasks\_shared\Send-OraReport.ps1" `
+     -File "C:\Users\Owner\.claude\scheduled-tasks\_shared\send-via-outlook.ps1" `
+     -To "ggoldberg@oxfordra.net" `
      -Subject "ORA <Report> -- <date>" `
      -BodyFile "C:\...\ora-<task>-<date>.html"
    ```
    Add `-Cc "egoldberg@oxfordra.net"` ONLY for the Daily Brief. The Weekly Principal
    Digest instead uses `-To "egoldberg@oxfordra.net" -Cc "ggoldberg@oxfordra.net"`.
-   These are the only two routing-canon exceptions (CLAUDE.md). `-To` defaults to ggoldberg@oxfordra.net. Use `-DryRun` to validate
-   the body build without sending. The wrapper prints `SENDEXIT=<code>` and exits
-   with it: 0 = sent OK, 1 = usage, 2 = Outlook COM failure (historical; this wrapper is retired and
-   `send-via-outlook.ps1` does not print SENDEXIT -- read its exit code directly).
+   These are the only two routing-canon exceptions (CLAUDE.md). `-To` is required. Use `-WhatIf` to check
+   the call without sending. Read the exit code directly; the script does not print it.
 
    `send-via-outlook.ps1` exit codes (R-05 contract, 0-7): 0 = sent OK (or DEDUP-SKIP in contract
    mode), 1 = usage error, 2 = Outlook COM failure before Send() or Send() rejected with
@@ -51,8 +50,7 @@ continuation and silently buffers the send until a stray blank line flushes it
 
 ## Scripts in this folder
 - `send-via-outlook.ps1`     — canonical Outlook COM sender (do not modify; the SOLE send path).
-- `Send-OraReport.ps1`       — generic one-shot wrapper over the sender (-BodyFile/-BodyHtml, -Cc, -DryRun).
-- `Send-OutreachQueueEmail.ps1` — task-specific wrapper that builds the owner-outreach body from scalar args.
+- `Send-OraReport.ps1` and `Send-OutreachQueueEmail.ps1` were archived 2026-07-29; do not call them.
 
 ## Fleet send-path status
 **Composio fallbacks swept fleet-wide 2026-06-15.** Every active emailing task now names
@@ -60,9 +58,3 @@ continuation and silently buffers the send until a stray blank line flushes it
 send route remains). Surviving "Composio"/"Rube" strings are intentional keepers only:
 doctrine "retired — never reference" notes, the two auditors' pattern definitions
 (`ora-skill-text-audit`, `ora-skill-store-drift-check`), and tooling-sweep search topics.
-
-Wrapper adoption (preferred invocation; the rest call `send-via-outlook.ps1 -BodyFile` directly):
-- [x] ora-owner-outreach-queue-refresh — Send-OutreachQueueEmail.ps1 (2026-06-15).
-- [x] ora-am-brief — Block B Send-OraReport.ps1; Blocks A/C/D on send-via-outlook.ps1 (2026-06-15).
-- [ ] remaining emailing tasks — already file-based `-BodyFile`; move to Send-OraReport.ps1
-      opportunistically on next touch. Execution-time `>>` risk is eliminated by this pattern.
